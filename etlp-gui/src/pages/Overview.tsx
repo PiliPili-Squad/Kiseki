@@ -50,6 +50,7 @@ type SyncOutcome =
           url: string | null;
           open_mapping?: boolean;
           mapping_hint?: string | null;
+          search_url?: string | null;
       }
     | { kind: "no_op" };
 
@@ -729,6 +730,10 @@ export default function Overview({
                                                         ? (r.outcome.mapping_hint ??
                                                           undefined)
                                                         : undefined;
+                                                const searchUrl =
+                                                    r.outcome.kind === "failed"
+                                                        ? (r.outcome.search_url ?? null)
+                                                        : null;
 
                                                 const inner = (
                                                     <span className="recent-sync-pill-text">
@@ -753,6 +758,66 @@ export default function Overview({
                                                         >
                                                             {inner}
                                                         </button>
+                                                    );
+                                                }
+                                                if (canJumpMapping && searchUrl) {
+                                                    const searchTip =
+                                                        formatSyncPillTooltip(searchUrl);
+                                                    return (
+                                                        <span
+                                                            key={`${rec.id}-p-${r.platform}-${idx}`}
+                                                            role="group"
+                                                            className={`${cls} recent-sync-pill-split`}
+                                                        >
+                                                            <button
+                                                                type="button"
+                                                                className="recent-sync-pill-half recent-sync-pill-half-main"
+                                                                title={t(
+                                                                    "ov_recent_sync_open_mapping_tip",
+                                                                )}
+                                                                onClick={() =>
+                                                                    onOpenBangumiMapping(
+                                                                        mappingHint,
+                                                                    )
+                                                                }
+                                                            >
+                                                                {inner}
+                                                            </button>
+                                                            <span
+                                                                className="recent-sync-pill-divider"
+                                                                aria-hidden="true"
+                                                            />
+                                                            <button
+                                                                type="button"
+                                                                className="recent-sync-pill-half recent-sync-pill-half-search"
+                                                                title={searchTip}
+                                                                aria-label={`${pillText} (${searchTip})`}
+                                                                onClick={() =>
+                                                                    void handleOpenSyncUrl(
+                                                                        searchUrl,
+                                                                    )
+                                                                }
+                                                            >
+                                                                <svg
+                                                                    viewBox="0 0 16 16"
+                                                                    width="12"
+                                                                    height="12"
+                                                                    fill="none"
+                                                                    stroke="currentColor"
+                                                                    strokeWidth="1.6"
+                                                                    strokeLinecap="round"
+                                                                    strokeLinejoin="round"
+                                                                    aria-hidden="true"
+                                                                >
+                                                                    <circle
+                                                                        cx="7"
+                                                                        cy="7"
+                                                                        r="4.5"
+                                                                    />
+                                                                    <path d="M10.5 10.5L13.5 13.5" />
+                                                                </svg>
+                                                            </button>
+                                                        </span>
                                                     );
                                                 }
                                                 if (canJumpMapping) {

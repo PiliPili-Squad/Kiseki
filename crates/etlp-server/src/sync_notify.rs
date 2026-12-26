@@ -100,6 +100,10 @@ pub enum SyncOutcome {
         /// Optional provider prefix to prefill in Bangumi ID Mapping.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mapping_hint: Option<String>,
+        /// Optional Bangumi search URL paired with `open_mapping` so Overview
+        /// can offer a side-by-side search action without overriding mapping jump.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        search_url: Option<String>,
     },
     /// Intentional no-op (disabled, unconfigured, skipped).
     NoOp,
@@ -1745,6 +1749,7 @@ mod tests {
             url: None,
             open_mapping: false,
             mapping_hint: None,
+            search_url: None,
         };
 
         let mixed = sample_batch(ok.clone(), fail.clone());
@@ -1877,6 +1882,7 @@ mod tests {
                     url: None,
                     open_mapping: false,
                     mapping_hint: None,
+                    search_url: None,
                 },
             },
             SyncPlatformResult {
@@ -1891,6 +1897,7 @@ mod tests {
                     url: None,
                     open_mapping: false,
                     mapping_hint: None,
+                    search_url: None,
                 },
             },
             SyncPlatformResult {
@@ -1901,6 +1908,7 @@ mod tests {
                     url: None,
                     open_mapping: false,
                     mapping_hint: None,
+                    search_url: None,
                 },
             },
             SyncPlatformResult {
@@ -1911,6 +1919,7 @@ mod tests {
                     url: None,
                     open_mapping: false,
                     mapping_hint: None,
+                    search_url: None,
                 },
             },
         ];
@@ -2062,6 +2071,7 @@ mod tests {
                         url: None,
                         open_mapping: false,
                         mapping_hint: None,
+                        search_url: None,
                     },
                 }],
             }],
@@ -2130,6 +2140,42 @@ mod tests {
     }
 
     #[test]
+    fn failed_search_url_serde_is_backward_compatible() {
+        let legacy_json = r#"{"kind":"failed","target_title":"Show","reason":"未匹配到条目（可加 ID 映射）","url":null,"open_mapping":true}"#;
+        let parsed: SyncOutcome = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(
+            parsed,
+            SyncOutcome::Failed {
+                target_title: "Show".to_owned(),
+                reason: REASON_UNMATCHED.to_owned(),
+                url: None,
+                open_mapping: true,
+                mapping_hint: None,
+                search_url: None,
+            }
+        );
+        let serialized = serde_json::to_string(&parsed).unwrap();
+        assert!(!serialized.contains("search_url"));
+
+        let with_search = SyncOutcome::Failed {
+            target_title: "Show".to_owned(),
+            reason: REASON_UNMATCHED.to_owned(),
+            url: None,
+            open_mapping: true,
+            mapping_hint: None,
+            search_url: Some(
+                "https://bgm.tv/subject_search/Show?cat=2".to_owned(),
+            ),
+        };
+        let serialized_with = serde_json::to_string(&with_search).unwrap();
+        assert!(serialized_with.contains("search_url"));
+        assert_eq!(
+            serde_json::from_str::<SyncOutcome>(&serialized_with).unwrap(),
+            with_search
+        );
+    }
+
+    #[test]
     fn media_base_title_strips_pipe_when_series_name_missing() {
         assert_eq!(media_base_title("  MyShow  ", "ignored|noise"), "MyShow");
         assert_eq!(
@@ -2163,6 +2209,7 @@ mod tests {
                         url: Some("https://bgm.tv/subject/590553".to_owned()),
                         open_mapping: false,
                         mapping_hint: None,
+                        search_url: None,
                     },
                 }],
             }],
@@ -2195,6 +2242,7 @@ mod tests {
                             url: None,
                             open_mapping: false,
                             mapping_hint: None,
+                            search_url: None,
                         },
                     }],
                 },
@@ -2215,6 +2263,7 @@ mod tests {
                             url: None,
                             open_mapping: false,
                             mapping_hint: None,
+                            search_url: None,
                         },
                     }],
                 },
@@ -2272,6 +2321,7 @@ mod tests {
                             url: None,
                             open_mapping: false,
                             mapping_hint: None,
+                            search_url: None,
                         },
                     }],
                 },
@@ -2292,6 +2342,7 @@ mod tests {
                             url: None,
                             open_mapping: false,
                             mapping_hint: None,
+                            search_url: None,
                         },
                     }],
                 },

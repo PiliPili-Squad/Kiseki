@@ -2060,6 +2060,72 @@ body.platform-windows .content {
     border-color: color-mix(in srgb, var(--red) 45%, transparent);
 }
 
+.recent-sync-pill-split {
+    padding: 0;
+    gap: 0;
+    align-items: stretch;
+    overflow: hidden;
+    min-width: 0;
+}
+
+.recent-sync-pill-half {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: none;
+    color: inherit;
+    font: inherit;
+    line-height: inherit;
+    cursor: pointer;
+    transition:
+        background-color 140ms ease,
+        color 140ms ease;
+}
+
+.recent-sync-pill-half:focus-visible {
+    outline: none;
+}
+
+.recent-sync-pill-half-main {
+    padding: 4px 8px 4px 11px;
+    min-width: 0;
+    flex: 0 1 auto;
+    overflow: hidden;
+}
+
+.recent-sync-pill-divider {
+    width: 1px;
+    align-self: stretch;
+    flex: 0 0 auto;
+    background: color-mix(in srgb, var(--text-3) 26%, transparent);
+    transition: background-color 140ms ease;
+}
+
+.recent-sync-pill-half-search {
+    flex: 0 0 auto;
+    padding: 0 9px 0 7px;
+    color: var(--text-3);
+}
+
+.recent-sync-pill-split.is-fail:has(.recent-sync-pill-half:hover),
+.recent-sync-pill-split.is-fail:has(.recent-sync-pill-half:focus-visible) {
+    border-color: color-mix(in srgb, var(--red) 45%, transparent);
+}
+
+.recent-sync-pill-split.is-fail:has(.recent-sync-pill-half:hover)
+    .recent-sync-pill-divider,
+.recent-sync-pill-split.is-fail:has(.recent-sync-pill-half:focus-visible)
+    .recent-sync-pill-divider {
+    background: color-mix(in srgb, var(--red) 45%, transparent);
+}
+
+.recent-sync-pill-split.is-fail .recent-sync-pill-half:hover,
+.recent-sync-pill-split.is-fail .recent-sync-pill-half:focus-visible {
+    color: var(--red);
+    background: var(--red-soft);
+}
+
 .recent-sync-pill-text {
     overflow: hidden;
     text-overflow: ellipsis;

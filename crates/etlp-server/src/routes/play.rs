@@ -3107,6 +3107,7 @@ impl TraktGroupReport {
                 url: self.url,
                 open_mapping: false,
                 mapping_hint: None,
+                search_url: None,
             }
         } else {
             SyncOutcome::NoOp
@@ -3201,6 +3202,7 @@ impl BangumiSubjectReport {
                 url,
                 open_mapping: false,
                 mapping_hint: None,
+                search_url: None,
             }
         } else if self.has_already_watched() {
             let parts = crate::sync_notify::build_episode_summary_parts(
@@ -3484,6 +3486,11 @@ impl SyncBatchReport {
                     } else {
                         None
                     };
+                let search_url = if g.open_mapping {
+                    crate::sync_notify::bangumi_search_url(&series_title)
+                } else {
+                    None
+                };
                 bgm_results.push(SyncPlatformResult {
                     platform: SyncPlatform::Bangumi,
                     outcome: SyncOutcome::Failed {
@@ -3492,6 +3499,7 @@ impl SyncBatchReport {
                         url: fallback_url,
                         open_mapping: g.open_mapping,
                         mapping_hint: g.mapping_hint,
+                        search_url,
                     },
                 });
             }
@@ -8864,7 +8872,7 @@ mod tests {
             ..Default::default()
         };
 
-        // 1. Plain search timeout gets clean series_title (no S1) + search URL.
+        // 1. Plain search timeout gets clean series_title (no S1) + search URL (no split search_url).
         let mut r_search = super::SyncBatchReport::default();
         r_search.group_mut(&data).push_bangumi_search_error(
             "请求超时",
@@ -8874,13 +8882,14 @@ mod tests {
         let s_search = r_search.into_summary();
         assert!(matches!(
             s_search.items.first().and_then(|i| i.results.first()).map(|r| &r.outcome),
-            Some(crate::sync_notify::SyncOutcome::Failed { target_title, url, open_mapping, .. })
+            Some(crate::sync_notify::SyncOutcome::Failed { target_title, url, open_mapping, search_url, .. })
                 if target_title == "铁旅！邂逅铁道少女"
                     && !open_mapping
+                    && search_url.is_none()
                     && url.as_deref().is_some_and(|u| u.starts_with("https://bgm.tv/subject_search/") && u.ends_with("?cat=2"))
         ));
 
-        // 2. Real HTTP 404 (REASON_UNMATCHED) routes to open_mapping with url=None.
+        // 2. Real HTTP 404 (REASON_UNMATCHED) routes to open_mapping with url=None and search_url populated.
         let mut r_404 = super::SyncBatchReport::default();
         r_404.group_mut(&data).push_bangumi_search_error(
             crate::sync_notify::REASON_UNMATCHED,
@@ -8897,11 +8906,12 @@ mod tests {
             Some(crate::sync_notify::SyncOutcome::Failed {
                 url: None,
                 open_mapping: true,
+                search_url: Some(su),
                 ..
-            })
+            }) if su == "https://bgm.tv/subject_search/%E9%93%81%E6%97%85%EF%BC%81%E9%82%82%E9%80%85%E9%93%81%E9%81%93%E5%B0%91%E5%A5%B3?cat=2"
         ));
 
-        // 3. open_mapping + search timeout keeps url=None so mapping jump wins.
+        // 3. open_mapping + search timeout keeps url=None so mapping jump wins, while exposing search_url.
         let mut r_mixed = super::SyncBatchReport::default();
         let g = r_mixed.group_mut(&data);
         g.push_bangumi_unmatched(&provider_ids, Some(1));
@@ -8909,8 +8919,10 @@ mod tests {
         let s_mixed = r_mixed.into_summary();
         assert!(matches!(
             s_mixed.items.first().and_then(|i| i.results.first()).map(|r| &r.outcome),
-            Some(crate::sync_notify::SyncOutcome::Failed { url: None, open_mapping: true, reason, .. })
-                if reason.contains("未匹配到条目") && reason.contains("请求超时")
+            Some(crate::sync_notify::SyncOutcome::Failed { url: None, open_mapping: true, reason, search_url: Some(su), .. })
+                if reason.contains("未匹配到条目")
+                    && reason.contains("请求超时")
+                    && su == "https://bgm.tv/subject_search/%E9%93%81%E6%97%85%EF%BC%81%E9%82%82%E9%80%85%E9%93%81%E9%81%93%E5%B0%91%E5%A5%B3?cat=2"
         ));
 
         // 4. verify_token / series_lookup_err via push_bangumi_error stay non-clickable.
@@ -8926,8 +8938,42 @@ mod tests {
             Some(crate::sync_notify::SyncOutcome::Failed {
                 url: None,
                 open_mapping: false,
+                search_url: None,
                 ..
             })
         ));
+
+        // 5. open_mapping with empty or path-traversal series titles omits search_url.
+        for bad_title in ["", "   ", ".", ".."] {
+            let bad_data = PlaybackData {
+                item_type: "Episode".into(),
+                series_name: bad_title.into(),
+                media_title: bad_title.into(),
+                season_number: Some(1),
+                index: Some(1),
+                ..Default::default()
+            };
+            let mut r_bad = super::SyncBatchReport::default();
+            r_bad
+                .group_mut(&bad_data)
+                .push_bangumi_unmatched(&provider_ids, Some(1));
+            let s_bad = r_bad.into_summary();
+            assert!(
+                matches!(
+                    s_bad
+                        .items
+                        .first()
+                        .and_then(|i| i.results.first())
+                        .map(|r| &r.outcome),
+                    Some(crate::sync_notify::SyncOutcome::Failed {
+                        url: None,
+                        open_mapping: true,
+                        search_url: None,
+                        ..
+                    })
+                ),
+                "expected search_url=None for bad title {bad_title:?}"
+            );
+        }
     }
 }
