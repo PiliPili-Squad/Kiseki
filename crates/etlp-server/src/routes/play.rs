@@ -2883,7 +2883,7 @@ async fn scrobble_stop_with_fallback(
                         item = %data.media_title,
                         "trakt scrobble stop returned 404 and no show+episode fallback available"
                     );
-                    Some(crate::sync_notify::REASON_UNMATCHED)
+                    Some(crate::sync_notify::REASON_TRAKT_UNMATCHED)
                 }
                 Err(reason) => {
                     warn!(
@@ -3059,18 +3059,23 @@ impl TraktGroupReport {
     }
 
     fn push_error(&mut self, reason: &'static str) {
+        let reason = if reason == crate::sync_notify::REASON_UNMATCHED {
+            crate::sync_notify::REASON_TRAKT_UNMATCHED
+        } else {
+            reason
+        };
         if !self.errors.contains(&reason) {
             self.errors.push(reason);
         }
     }
 
     fn into_outcome(self, is_movie: bool) -> crate::sync_notify::SyncOutcome {
-        use crate::sync_notify::{REASON_UNMATCHED, SyncOutcome};
+        use crate::sync_notify::{REASON_TRAKT_UNMATCHED, SyncOutcome};
         let has_err = self.unmatched || !self.errors.is_empty();
         let reason = if !self.errors.is_empty() {
             self.errors.join(" / ")
         } else {
-            REASON_UNMATCHED.to_owned()
+            REASON_TRAKT_UNMATCHED.to_owned()
         };
         if self.has_progress() {
             let parts = crate::sync_notify::build_episode_summary_parts(
@@ -3408,6 +3413,40 @@ impl SyncGroupReport {
                 self.is_movie,
             );
         }
+    }
+
+    async fn record_bangumi_subject_error(
+        &mut self,
+        api: &etlp_sync::BangumiApi,
+        subject_id: u64,
+        fallback_title: &str,
+        reason: &'static str,
+        provider_ids: &std::collections::BTreeMap<String, String>,
+        season_number: Option<i64>,
+    ) {
+        if reason == crate::sync_notify::REASON_UNMATCHED
+            && !self
+                .bangumi_subjects
+                .get(&subject_id)
+                .is_some_and(|sr| sr.has_progress() || sr.has_already_watched())
+        {
+            if let Some(prev) = self.bangumi_subjects.remove(&subject_id) {
+                for err in prev.errors {
+                    self.push_bangumi_error(err);
+                }
+            }
+            self.push_bangumi_unmatched(provider_ids, season_number);
+            return;
+        }
+        let title = fetch_bangumi_title(api, subject_id, fallback_title).await;
+        let sr = self.bangumi_subject_mut(subject_id);
+        if sr.target_title.is_empty()
+            || sr.target_title == fallback_title
+            || title != fallback_title
+        {
+            sr.target_title = title;
+        }
+        sr.push_error(reason);
     }
 }
 
@@ -3763,7 +3802,7 @@ async fn sync_trakt(
                             );
                         } else {
                             report.group_mut(data).trakt_mut().push_error(
-                                crate::sync_notify::REASON_UNMATCHED,
+                                crate::sync_notify::REASON_TRAKT_UNMATCHED,
                             );
                         }
                     }
@@ -4250,19 +4289,19 @@ async fn sync_bangumi_with_base_urls(
                              movie subject {}: {e}",
                             t.subject_id
                         );
-                        let resolved_title = fetch_bangumi_title(
-                            &api,
-                            t.subject_id,
-                            &movie_title,
-                        )
-                        .await;
-                        let sr = report
+                        let reason =
+                            crate::sync_notify::classify_sync_error(&e);
+                        report
                             .group_mut(data)
-                            .bangumi_subject_mut(t.subject_id);
-                        sr.target_title = resolved_title;
-                        sr.push_error(crate::sync_notify::classify_sync_error(
-                            &e,
-                        ));
+                            .record_bangumi_subject_error(
+                                &api,
+                                t.subject_id,
+                                &movie_title,
+                                reason,
+                                &data.provider_ids,
+                                None,
+                            )
+                            .await;
                     }
                 }
                 Ok(MovieSyncOutcome::AlreadyWatched) => {
@@ -4288,14 +4327,18 @@ async fn sync_bangumi_with_base_urls(
                         "bangumi movie sync error for subject {}: {e}",
                         t.subject_id
                     );
-                    let resolved_title =
-                        fetch_bangumi_title(&api, t.subject_id, &movie_title)
-                            .await;
-                    let sr = report
+                    let reason = crate::sync_notify::classify_sync_error(&e);
+                    report
                         .group_mut(data)
-                        .bangumi_subject_mut(t.subject_id);
-                    sr.target_title = resolved_title;
-                    sr.push_error(crate::sync_notify::classify_sync_error(&e));
+                        .record_bangumi_subject_error(
+                            &api,
+                            t.subject_id,
+                            &movie_title,
+                            reason,
+                            &data.provider_ids,
+                            None,
+                        )
+                        .await;
                 }
             }
             continue;
@@ -4556,19 +4599,19 @@ async fn sync_bangumi_with_base_urls(
                                 &data.series_name,
                                 &data.media_title,
                             );
-                            let title = fetch_bangumi_title(
-                                &api,
-                                t.subject_id,
-                                &fallback,
-                            )
-                            .await;
-                            let sr = report
+                            let reason =
+                                crate::sync_notify::classify_sync_error(&e);
+                            report
                                 .group_mut(data)
-                                .bangumi_subject_mut(t.subject_id);
-                            sr.target_title = title;
-                            sr.push_error(
-                                crate::sync_notify::classify_sync_error(&e),
-                            );
+                                .record_bangumi_subject_error(
+                                    &api,
+                                    t.subject_id,
+                                    &fallback,
+                                    reason,
+                                    &series_provider_ids,
+                                    data.season_number,
+                                )
+                                .await;
                         }
                     }
                 }
@@ -4730,7 +4773,6 @@ async fn sync_bangumi_with_base_urls(
                     .collect();
                 if !bf_res.marked_indices.is_empty()
                     || !already_watched_current.is_empty()
-                    || bf_res.error.is_some()
                 {
                     let fallback = crate::sync_notify::media_base_title(
                         &anchor_data.series_name,
@@ -4751,9 +4793,23 @@ async fn sync_bangumi_with_base_urls(
                         }
                     }
                     sr.already_watched_eps.extend(already_watched_current);
-                    if let Some(reason) = bf_res.error {
-                        sr.push_error(reason);
-                    }
+                }
+                if let Some(reason) = bf_res.error {
+                    let fallback = crate::sync_notify::media_base_title(
+                        &anchor_data.series_name,
+                        &anchor_data.media_title,
+                    );
+                    report
+                        .group_mut(anchor_data)
+                        .record_bangumi_subject_error(
+                            &api,
+                            t.subject_id,
+                            &fallback,
+                            reason,
+                            &series_provider_ids,
+                            anchor_data.season_number,
+                        )
+                        .await;
                 }
                 // If no episode belonged to the anchor collection (e.g. only
                 // earlier split-arc episodes were pending) and the current
@@ -4777,19 +4833,19 @@ async fn sync_bangumi_with_base_urls(
                                 &anchor_data.series_name,
                                 &anchor_data.media_title,
                             );
-                            let title = fetch_bangumi_title(
-                                &api,
-                                t.subject_id,
-                                &fallback,
-                            )
-                            .await;
-                            let sr = report
+                            let reason =
+                                crate::sync_notify::classify_sync_error(&e);
+                            report
                                 .group_mut(anchor_data)
-                                .bangumi_subject_mut(t.subject_id);
-                            sr.target_title = title;
-                            sr.push_error(
-                                crate::sync_notify::classify_sync_error(&e),
-                            );
+                                .record_bangumi_subject_error(
+                                    &api,
+                                    t.subject_id,
+                                    &fallback,
+                                    reason,
+                                    &series_provider_ids,
+                                    anchor_data.season_number,
+                                )
+                                .await;
                         }
                     }
                 }
@@ -4908,7 +4964,6 @@ async fn sync_bangumi_with_base_urls(
                 .collect();
             if !bf_res.marked_indices.is_empty()
                 || !already_watched_current.is_empty()
-                || bf_res.error.is_some()
             {
                 let fallback = crate::sync_notify::media_base_title(
                     &anchor_data.series_name,
@@ -4928,9 +4983,23 @@ async fn sync_bangumi_with_base_urls(
                     }
                 }
                 sr.already_watched_eps.extend(already_watched_current);
-                if let Some(reason) = bf_res.error {
-                    sr.push_error(reason);
-                }
+            }
+            if let Some(reason) = bf_res.error {
+                let fallback = crate::sync_notify::media_base_title(
+                    &anchor_data.series_name,
+                    &anchor_data.media_title,
+                );
+                report
+                    .group_mut(anchor_data)
+                    .record_bangumi_subject_error(
+                        &api,
+                        t.subject_id,
+                        &fallback,
+                        reason,
+                        &series_provider_ids,
+                        anchor_data.season_number,
+                    )
+                    .await;
             }
             if pending.contains_key(&rem_index) {
                 let _ = pending.remove(&rem_index);
@@ -4951,13 +5020,18 @@ async fn sync_bangumi_with_base_urls(
                         &anchor_data.series_name,
                         &anchor_data.media_title,
                     );
-                    let title =
-                        fetch_bangumi_title(&api, *subject_id, &fallback).await;
-                    let sr = report
+                    let reason = crate::sync_notify::classify_sync_error(&e);
+                    report
                         .group_mut(anchor_data)
-                        .bangumi_subject_mut(*subject_id);
-                    sr.target_title = title;
-                    sr.push_error(crate::sync_notify::classify_sync_error(&e));
+                        .record_bangumi_subject_error(
+                            &api,
+                            *subject_id,
+                            &fallback,
+                            reason,
+                            &series_provider_ids,
+                            anchor_data.season_number,
+                        )
+                        .await;
                 }
             }
         }
@@ -8975,5 +9049,177 @@ mod tests {
                 "expected search_url=None for bad title {bad_title:?}"
             );
         }
+    }
+
+    #[test]
+    fn trakt_unmatched_omits_bangumi_mapping_hint() {
+        let data = PlaybackData {
+            item_type: "Episode".into(),
+            series_name: "Demo Show".into(),
+            season_number: Some(1),
+            index: Some(1),
+            ..Default::default()
+        };
+
+        // 1. Trakt not_found (`unmatched = true`) uses clean Trakt reason.
+        let mut r_unmatched = super::SyncBatchReport::default();
+        r_unmatched.group_mut(&data).trakt_mut().unmatched = true;
+        let s_unmatched = r_unmatched.into_summary();
+        assert!(matches!(
+            s_unmatched
+                .items
+                .first()
+                .and_then(|i| i.results.first())
+                .map(|r| &r.outcome),
+            Some(crate::sync_notify::SyncOutcome::Failed {
+                reason,
+                open_mapping: false,
+                search_url: None,
+                ..
+            }) if reason == crate::sync_notify::REASON_TRAKT_UNMATCHED
+                && !reason.contains("ID 映射")
+        ));
+
+        // 2. HTTP 404 classified as Bangumi REASON_UNMATCHED is normalized on Trakt.
+        let mut r_404 = super::SyncBatchReport::default();
+        r_404
+            .group_mut(&data)
+            .trakt_mut()
+            .push_error(crate::sync_notify::REASON_UNMATCHED);
+        let s_404 = r_404.into_summary();
+        assert!(matches!(
+            s_404
+                .items
+                .first()
+                .and_then(|i| i.results.first())
+                .map(|r| &r.outcome),
+            Some(crate::sync_notify::SyncOutcome::Failed {
+                reason,
+                open_mapping: false,
+                ..
+            }) if reason == crate::sync_notify::REASON_TRAKT_UNMATCHED
+                && !reason.contains("ID 映射")
+        ));
+    }
+
+    #[tokio::test]
+    async fn bangumi_write_phase_404_routes_to_mapping_split_pill()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let proxy = etlp_sync::SyncProxy::new(None, None, false);
+        let api = etlp_sync::BangumiApi::new(
+            "u",
+            "t",
+            false,
+            "http://127.0.0.1:9",
+            etlp_sync::new_bgm_read_cache(),
+            proxy,
+        )?;
+        let data = PlaybackData {
+            item_type: "Episode".into(),
+            series_name: "铁旅！邂逅铁道少女".into(),
+            season_number: Some(1),
+            index: Some(1),
+            ..Default::default()
+        };
+        let mut provider_ids = std::collections::BTreeMap::new();
+        provider_ids.insert("Tmdb".to_owned(), "12345".to_owned());
+
+        // 1. Pure write-phase 404 routes to open_mapping + search_url (no dead subject link).
+        let mut r_404 = super::SyncBatchReport::default();
+        r_404
+            .group_mut(&data)
+            .record_bangumi_subject_error(
+                &api,
+                999999,
+                "铁旅！邂逅铁道少女",
+                crate::sync_notify::REASON_UNMATCHED,
+                &provider_ids,
+                Some(1),
+            )
+            .await;
+        let s_404 = r_404.into_summary();
+        assert_eq!(s_404.items.first().map(|i| i.results.len()), Some(1));
+        assert!(matches!(
+            s_404
+                .items
+                .first()
+                .and_then(|i| i.results.first())
+                .map(|r| &r.outcome),
+            Some(crate::sync_notify::SyncOutcome::Failed {
+                target_title,
+                reason,
+                url: None,
+                open_mapping: true,
+                mapping_hint: Some(hint),
+                search_url: Some(su),
+            }) if target_title == "铁旅！邂逅铁道少女"
+                && reason == crate::sync_notify::REASON_UNMATCHED
+                && hint == "tmdb:12345|type:tv|S1 -> bgm:"
+                && su.starts_with("https://bgm.tv/subject_search/")
+                && su.ends_with("?cat=2")
+        ));
+
+        // 2. Write-phase 404 after prior progress stays Partial with working subject URL.
+        let mut r_partial = super::SyncBatchReport::default();
+        {
+            let sr = r_partial.group_mut(&data).bangumi_subject_mut(590553);
+            sr.target_title = "已有中文标题".to_owned();
+            sr.current_eps.push(1);
+        }
+        r_partial
+            .group_mut(&data)
+            .record_bangumi_subject_error(
+                &api,
+                590553,
+                "铁旅！邂逅铁道少女",
+                crate::sync_notify::REASON_UNMATCHED,
+                &provider_ids,
+                Some(1),
+            )
+            .await;
+        let s_partial = r_partial.into_summary();
+        assert!(matches!(
+            s_partial
+                .items
+                .first()
+                .and_then(|i| i.results.first())
+                .map(|r| &r.outcome),
+            Some(crate::sync_notify::SyncOutcome::Partial {
+                target_title,
+                url: Some(url),
+                ..
+            }) if target_title == "已有中文标题"
+                && url == "https://bgm.tv/subject/590553"
+        ));
+
+        // 3. Non-404 write-phase error keeps direct subject URL (open_mapping=false).
+        let mut r_timeout = super::SyncBatchReport::default();
+        r_timeout
+            .group_mut(&data)
+            .record_bangumi_subject_error(
+                &api,
+                590553,
+                "铁旅！邂逅铁道少女",
+                "请求超时",
+                &provider_ids,
+                Some(1),
+            )
+            .await;
+        let s_timeout = r_timeout.into_summary();
+        assert!(matches!(
+            s_timeout
+                .items
+                .first()
+                .and_then(|i| i.results.first())
+                .map(|r| &r.outcome),
+            Some(crate::sync_notify::SyncOutcome::Failed {
+                reason,
+                url: Some(url),
+                open_mapping: false,
+                search_url: None,
+                ..
+            }) if reason == "请求超时" && url == "https://bgm.tv/subject/590553"
+        ));
+        Ok(())
     }
 }

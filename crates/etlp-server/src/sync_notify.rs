@@ -412,6 +412,10 @@ pub fn classify_media_server_error(err: &etlp_net::NetError) -> &'static str {
 /// Return the standard concise reason when no Bangumi subject matched.
 pub const REASON_UNMATCHED: &str = "未匹配到条目（可加 ID 映射）";
 
+/// Return the standard concise reason when no Trakt item matched
+/// (distinct from [`REASON_UNMATCHED`] because Trakt has no ID Mapping).
+pub const REASON_TRAKT_UNMATCHED: &str = "未匹配到条目";
+
 /// Return the standard concise reason when a media-server series lookup
 /// returns HTTP 404 (distinct from [`REASON_UNMATCHED`] because adding a
 /// Bangumi ID mapping cannot fix a missing media-server item).

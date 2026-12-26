@@ -486,6 +486,13 @@ export default function Overview({
                                 const bgmCount = actionable.filter(
                                     (r) => r.platform === "bangumi",
                                 ).length;
+                                const hasNewCurrent = actionable.some(
+                                    (r) =>
+                                        r.outcome.kind === "succeeded" &&
+                                        (Boolean(r.outcome.current_summary.trim()) ||
+                                            (r.outcome.backfill_count === 0 &&
+                                                !r.outcome.backfill_summary.trim())),
+                                );
 
                                 const subParts: string[] = [];
                                 const timeStr = formatSyncTime(rec.timestamp_ms);
@@ -494,8 +501,15 @@ export default function Overview({
                                     subParts.push(t("ov_recent_sync_failed"));
                                 } else if (allAlready) {
                                     subParts.push(t("ov_recent_sync_already"));
-                                } else if (!watchedToken && rec.backfill_count > 0) {
+                                } else if (!hasNewCurrent && rec.backfill_count > 0) {
                                     subParts.push(t("ov_recent_sync_backfill"));
+                                    if (bgmCount > 1) {
+                                        subParts.push(
+                                            t("ov_recent_sync_multi_bgm", {
+                                                count: String(bgmCount),
+                                            }),
+                                        );
+                                    }
                                 } else {
                                     subParts.push(t("ov_recent_sync_completed"));
                                     if (bgmCount > 1) {
