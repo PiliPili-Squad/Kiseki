@@ -127,13 +127,13 @@
 
     const TEXT = Object.freeze({
         "zh-Hans": {
-            normalTitle: "Kiseki 启动！",
-            normalBody: "正在将播放请求交给 Kiseki 处理。",
-            serviceTitle: "无法连接 Kiseki",
-            serviceBody: "请先启动 Kiseki 配套程序。",
+            normalTitle: "Kiseki · Aligned",
+            normalBody: "Handing off to Kiseki — this moment stays.",
+            serviceTitle: "Kiseki · Offline",
+            serviceBody: "Start the companion app and try again.",
             serviceHelp: "请先打开 Kiseki 服务，再重新尝试播放。",
-            errorTitle: "无法连接 Kiseki",
-            errorBody: "Kiseki 配套程序出现问题，请检查后重试。",
+            errorTitle: "Kiseki · Offline",
+            errorBody: "Start the companion app and try again.",
             portTitle: "端口设置",
             portBody: "脚本端口必须和配套程序设置端口一致。",
             invalidPort: "端口无效，请输入 1 到 65535 之间的整数。",
@@ -160,13 +160,13 @@
                 "请输入 Kiseki 端口。\n脚本端口必须和配套程序设置端口一致。",
         },
         "zh-Hant": {
-            normalTitle: "Kiseki 啟動！",
-            normalBody: "正在將播放請求交給 Kiseki 處理。",
-            serviceTitle: "無法連線 Kiseki",
-            serviceBody: "請先啟動 Kiseki 配套程式。",
+            normalTitle: "Kiseki · Aligned",
+            normalBody: "Handing off to Kiseki — this moment stays.",
+            serviceTitle: "Kiseki · Offline",
+            serviceBody: "Start the companion app and try again.",
             serviceHelp: "請先開啟 Kiseki 服務，再重新嘗試播放。",
-            errorTitle: "無法連線 Kiseki",
-            errorBody: "Kiseki 配套程式發生問題，請檢查後重試。",
+            errorTitle: "Kiseki · Offline",
+            errorBody: "Start the companion app and try again.",
             portTitle: "連接埠設定",
             portBody: "腳本連接埠必須和配套程式設定連接埠一致。",
             invalidPort: "連接埠無效，請輸入 1 到 65535 之間的整數。",
@@ -197,14 +197,13 @@
                 "腳本連接埠必須和配套程式設定連接埠一致。",
         },
         en: {
-            normalTitle: "Kiseki, start!",
-            normalBody: "Handing playback over to Kiseki.",
-            serviceTitle: "Cannot connect to Kiseki",
-            serviceBody: "Please start the Kiseki companion app first.",
+            normalTitle: "Kiseki · Aligned",
+            normalBody: "Handing off to Kiseki — this moment stays.",
+            serviceTitle: "Kiseki · Offline",
+            serviceBody: "Start the companion app and try again.",
             serviceHelp: "Open the Kiseki service first, then try again.",
-            errorTitle: "Cannot connect to Kiseki",
-            errorBody:
-                "The Kiseki companion app has a problem. Check it and try again.",
+            errorTitle: "Kiseki · Offline",
+            errorBody: "Start the companion app and try again.",
             portTitle: "Port setting",
             portBody:
                 "The userscript port must match the companion app port setting.",
@@ -811,76 +810,233 @@
 
         const cssText = `
 @keyframes kisekiNoticeIn {
-    from { opacity: 0; transform: translate3d(24px, 12px, 0) scale(0.98); }
+    from { opacity: 0; transform: translate3d(20px, 12px, 0) scale(0.97); }
     to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 @keyframes kisekiNoticeOut {
     from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-    to { opacity: 0; transform: translate3d(18px, 8px, 0) scale(0.98); }
+    to { opacity: 0; transform: translate3d(14px, 6px, 0) scale(0.98); }
+}
+@keyframes kisekiOrbitFlowEmby {
+    0% { stroke-dashoffset: 0; opacity: 0; }
+    12% { opacity: 1; }
+    72% { opacity: 0.95; }
+    100% { stroke-dashoffset: -1780; opacity: 0.2; }
+}
+@keyframes kisekiOrbitFlowMpv {
+    0% { stroke-dashoffset: 0; opacity: 0; }
+    12% { opacity: 1; }
+    72% { opacity: 0.95; }
+    100% { stroke-dashoffset: 1780; opacity: 0.2; }
+}
+@keyframes kisekiStarIgnite {
+    0% { opacity: 0.22; transform: scale(0.68); }
+    38% { opacity: 0.35; transform: scale(0.76); }
+    58% { opacity: 1; transform: scale(1.18); }
+    78% { opacity: 0.9; transform: scale(0.96); }
+    100% { opacity: 0.92; transform: scale(1); }
+}
+@keyframes kisekiStarBreathe {
+    0%, 100% { opacity: 0.92; transform: scale(1); }
+    50% { opacity: 0.68; transform: scale(0.94); }
+}
+@keyframes kisekiAmbientPulse {
+    0% { opacity: 0.15; }
+    55% { opacity: 0.85; }
+    100% { opacity: 0.45; }
+}
+@keyframes kisekiProgressTrail {
+    from { transform: scaleX(1); opacity: 0.92; }
+    to { transform: scaleX(0); opacity: 0.35; }
+}
+@keyframes kisekiOfflineShake {
+    0% { transform: translate3d(0, 0, 0); }
+    24% { transform: translate3d(0, 0, 0); }
+    34% { transform: translate3d(-18px, 0, 0); }
+    44% { transform: translate3d(14px, 0, 0); }
+    54% { transform: translate3d(-8px, 0, 0); }
+    64% { transform: translate3d(4px, 0, 0); }
+    74% { transform: translate3d(0, 0, 0); }
+    100% { transform: translate3d(0, 0, 0); }
+}
+@keyframes kisekiOfflineStallEmby {
+    0% { stroke-dashoffset: 120; opacity: 0; }
+    18% { opacity: 0.78; }
+    46% { stroke-dashoffset: -340; opacity: 0.55; }
+    68% { stroke-dashoffset: -380; opacity: 0; }
+    100% { stroke-dashoffset: -380; opacity: 0; }
+}
+@keyframes kisekiOfflineStallMpv {
+    0% { stroke-dashoffset: -120; opacity: 0; }
+    18% { opacity: 0.78; }
+    46% { stroke-dashoffset: 340; opacity: 0.55; }
+    68% { stroke-dashoffset: 380; opacity: 0; }
+    100% { stroke-dashoffset: 380; opacity: 0; }
+}
+@keyframes kisekiStarFizzle {
+    0% { opacity: 0.65; transform: scale(0.95); }
+    18% { opacity: 0.18; transform: scale(0.82); }
+    32% { opacity: 0.52; transform: scale(0.92); }
+    52% { opacity: 0.14; transform: scale(0.76); }
+    66% { opacity: 0.30; transform: scale(0.82); }
+    100% { opacity: 0.16; transform: scale(0.78); }
 }
 #${IDS.notice} {
     position: fixed;
     right: 28px;
     bottom: 28px;
     z-index: 2147483647;
-    width: min(340px, calc(100vw - 32px));
+    width: min(352px, calc(100vw - 32px));
     min-height: 92px;
     overflow: hidden;
     border-radius: 18px;
-    color: #ffffff;
-    background: #111827;
-    box-shadow: 0 22px 50px rgba(0, 0, 0, 0.34);
-    animation: kisekiNoticeIn 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: #f8fafc;
+    background: rgba(15, 16, 20, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    backdrop-filter: blur(18px) saturate(1.25);
+    -webkit-backdrop-filter: blur(18px) saturate(1.25);
+    box-shadow:
+        0 22px 52px rgba(0, 0, 0, 0.48),
+        0 0 0 1px rgba(252, 231, 233, 0.05) inset;
+    animation: kisekiNoticeIn 260ms cubic-bezier(0.2, 0.85, 0.25, 1);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
 }
 #${IDS.notice}.kiseki-notice-hide {
-    animation: kisekiNoticeOut 180ms ease-in forwards;
+    animation: kisekiNoticeOut 200ms ease-in forwards;
 }
-.kiseki-notice-bg {
-    position: absolute;
-    inset: -28px;
-    background-image: var(--kiseki-notice-icon);
-    background-size: cover;
-    background-position: center;
-    filter: blur(22px) saturate(1.18);
-    opacity: 0.62;
-    transform: scale(1.08);
-}
-.kiseki-notice-shade {
+.kiseki-notice-aurora {
     position: absolute;
     inset: 0;
-    background: linear-gradient(90deg, rgba(10, 10, 12, 0.72), rgba(10, 10, 12, 0.38));
+    pointer-events: none;
+    background:
+        radial-gradient(circle at 14% 50%, rgba(252, 231, 233, 0.18) 0%, transparent 48%),
+        radial-gradient(circle at 26% 18%, rgba(140, 226, 198, 0.15) 0%, transparent 54%),
+        radial-gradient(circle at 28% 84%, rgba(184, 163, 235, 0.17) 0%, transparent 54%);
+    animation: kisekiAmbientPulse 1200ms ease-out forwards;
+}
+#${IDS.notice}.kiseki-notice-error .kiseki-notice-aurora {
+    background:
+        radial-gradient(circle at 14% 50%, rgba(248, 113, 113, 0.22) 0%, transparent 52%),
+        radial-gradient(circle at 28% 84%, rgba(184, 163, 235, 0.08) 0%, transparent 54%);
 }
 .kiseki-notice-content {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 15px;
     min-height: 92px;
-    padding: 16px 18px;
+    padding: 16px 18px 18px;
 }
-.kiseki-notice-icon {
+.kiseki-notice-icon-box {
     width: 58px;
     height: 58px;
     flex: 0 0 auto;
     border-radius: 15px;
-    box-shadow: 0 10px 22px rgba(0, 0, 0, 0.28);
+    overflow: hidden;
+    background: linear-gradient(180deg, #16171a 0%, #101113 100%);
+    box-shadow:
+        0 10px 24px rgba(0, 0, 0, 0.42),
+        0 0 0 1px rgba(255, 255, 255, 0.08) inset;
+}
+.kiseki-notice-icon-box svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.kiseki-beam-emby {
+    fill: none;
+    stroke: #b9f4e2;
+    stroke-width: 24;
+    stroke-linecap: round;
+    stroke-dasharray: 260 1520;
+    filter: drop-shadow(0 0 16px rgba(140, 226, 198, 0.85));
+    animation: kisekiOrbitFlowEmby 1150ms cubic-bezier(0.32, 0.08, 0.2, 1) forwards;
+}
+.kiseki-beam-mpv {
+    fill: none;
+    stroke: #d7cbff;
+    stroke-width: 24;
+    stroke-linecap: round;
+    stroke-dasharray: 260 1520;
+    filter: drop-shadow(0 0 16px rgba(184, 163, 235, 0.85));
+    animation: kisekiOrbitFlowMpv 1150ms 70ms cubic-bezier(0.32, 0.08, 0.2, 1) forwards;
+}
+.kiseki-star-group {
+    transform-box: view-box;
+    transform-origin: 284px 512px;
+    filter: drop-shadow(0 0 18px rgba(252, 231, 233, 0.8));
+    animation:
+        kisekiStarIgnite 920ms cubic-bezier(0.22, 1, 0.36, 1) forwards,
+        kisekiStarBreathe 2000ms 920ms ease-in-out infinite;
+}
+#${IDS.notice}.kiseki-notice-error .kiseki-orbits-wrap {
+    animation: kisekiOfflineShake 950ms cubic-bezier(0.36, 0.07, 0.19, 0.97) forwards;
+}
+#${IDS.notice}.kiseki-notice-error .kiseki-orbit-base {
+    opacity: 0.44;
+    filter: saturate(0.45);
+}
+#${IDS.notice}.kiseki-notice-error .kiseki-beam-emby {
+    stroke: #fca5a5;
+    stroke-dasharray: 140 1640;
+    filter: drop-shadow(0 0 12px rgba(248, 113, 113, 0.7));
+    animation: kisekiOfflineStallEmby 1050ms ease-out forwards;
+}
+#${IDS.notice}.kiseki-notice-error .kiseki-beam-mpv {
+    stroke: #f87171;
+    stroke-dasharray: 140 1640;
+    filter: drop-shadow(0 0 12px rgba(248, 113, 113, 0.7));
+    animation: kisekiOfflineStallMpv 1050ms 60ms ease-out forwards;
+}
+#${IDS.notice}.kiseki-notice-error .kiseki-star-group {
+    filter: drop-shadow(0 0 10px rgba(248, 113, 113, 0.55));
+    animation: kisekiStarFizzle 1250ms ease-out forwards;
 }
 .kiseki-notice-title {
-    font-size: 20px;
-    font-weight: 800;
-    line-height: 1.2;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    line-height: 1.28;
+    color: #ffffff;
 }
 .kiseki-notice-subtitle {
     margin-top: 4px;
-    font-size: 13px;
-    line-height: 1.35;
-    opacity: 0.86;
+    font-size: 12.5px;
+    line-height: 1.42;
+    color: rgba(226, 232, 240, 0.78);
+}
+.kiseki-notice-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    transform-origin: left center;
+    background: linear-gradient(90deg, #8ce2c6 0%, #fce7e9 48%, #b8a3eb 100%);
+    animation: kisekiProgressTrail 2600ms linear forwards;
+}
+#${IDS.notice}.kiseki-notice-error .kiseki-notice-bar {
+    background: linear-gradient(90deg, rgba(248, 113, 113, 0.85), rgba(184, 163, 235, 0.35));
 }
 @media (max-width: 520px) {
     #${IDS.notice} {
         right: 16px;
         bottom: 16px;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    #${IDS.notice},
+    .kiseki-notice-aurora,
+    .kiseki-orbits-wrap,
+    .kiseki-beam-emby,
+    .kiseki-beam-mpv,
+    .kiseki-star-group,
+    .kiseki-notice-bar {
+        animation: none !important;
+    }
+    .kiseki-beam-emby,
+    .kiseki-beam-mpv {
+        display: none !important;
     }
 }
 `;
@@ -999,9 +1155,197 @@
         return node.closest(selector);
     }
 
+    function createSvgElement(tag, attrs, children) {
+        const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        if (attrs) {
+            for (const [key, value] of Object.entries(attrs)) {
+                el.setAttribute(key, String(value));
+            }
+        }
+        if (children) {
+            for (const child of children) {
+                el.appendChild(child);
+            }
+        }
+        return el;
+    }
+
+    function createLinearGradient(id, coords, stops) {
+        return createSvgElement(
+            "linearGradient",
+            {
+                id,
+                gradientUnits: "userSpaceOnUse",
+                x1: coords[0],
+                y1: coords[1],
+                x2: coords[2],
+                y2: coords[3],
+            },
+            stops.map(([offset, color, opacity]) =>
+                createSvgElement("stop", {
+                    offset,
+                    "stop-color": color,
+                    "stop-opacity": opacity,
+                })
+            )
+        );
+    }
+
+    function buildNoticeIconSvg() {
+        const defs = createSvgElement("defs", null, [
+            createSvgElement(
+                "radialGradient",
+                { id: "kiseki-kn-amb", cx: "0.277", cy: "0.50", r: "0.34" },
+                [
+                    createSvgElement("stop", {
+                        offset: "0%",
+                        "stop-color": "#FCE7E9",
+                        "stop-opacity": "0.14",
+                    }),
+                    createSvgElement("stop", {
+                        offset: "100%",
+                        "stop-color": "#FCE7E9",
+                        "stop-opacity": "0",
+                    }),
+                ]
+            ),
+            createLinearGradient(
+                "kiseki-kn-og1",
+                [-10, -185, 10, 185],
+                [
+                    ["0%", "#CEF7EA", "0.98"],
+                    ["14%", "#B3F0DD", "1"],
+                    ["38%", "#8CE2C6", "0.90"],
+                    ["58%", "#79CBB2", "0.68"],
+                    ["78%", "#6AC0A6", "0.34"],
+                    ["92%", "#67BFA4", "0.14"],
+                    ["100%", "#67BFA4", "0.12"],
+                ]
+            ),
+            createLinearGradient(
+                "kiseki-kn-og2",
+                [-10, 185, 10, -185],
+                [
+                    ["0%", "#E3D9FA", "0.98"],
+                    ["14%", "#CEC0F3", "1"],
+                    ["38%", "#B8A3EB", "0.90"],
+                    ["58%", "#A792DC", "0.68"],
+                    ["78%", "#9A82D7", "0.34"],
+                    ["92%", "#9880D6", "0.14"],
+                    ["100%", "#9880D6", "0.12"],
+                ]
+            ),
+            createLinearGradient(
+                "kiseki-kn-gh",
+                [114, 512, 454, 512],
+                [
+                    ["0%", "#FCE7E9", "0"],
+                    ["22%", "#FCE7E9", "0.38"],
+                    ["46%", "#FCE7E9", "0.98"],
+                    ["50%", "#FCE7E9", "1"],
+                    ["54%", "#FCE7E9", "0.98"],
+                    ["78%", "#FCE7E9", "0.38"],
+                    ["100%", "#FCE7E9", "0"],
+                ]
+            ),
+            createLinearGradient(
+                "kiseki-kn-gv",
+                [284, 321.6, 284, 702.4],
+                [
+                    ["0%", "#FCE7E9", "0"],
+                    ["22%", "#FCE7E9", "0.38"],
+                    ["46%", "#FCE7E9", "0.98"],
+                    ["50%", "#FCE7E9", "1"],
+                    ["54%", "#FCE7E9", "0.98"],
+                    ["78%", "#FCE7E9", "0.38"],
+                    ["100%", "#FCE7E9", "0"],
+                ]
+            ),
+        ]);
+
+        const embyOrbit = createSvgElement(
+            "g",
+            { transform: "translate(512 512) rotate(-45)" },
+            [
+                createSvgElement("ellipse", {
+                    class: "kiseki-orbit-base",
+                    cx: 0,
+                    cy: 0,
+                    rx: 414,
+                    ry: 175,
+                    fill: "none",
+                    stroke: "url(#kiseki-kn-og1)",
+                    "stroke-width": 28,
+                }),
+                createSvgElement("ellipse", {
+                    class: "kiseki-beam-emby",
+                    cx: 0,
+                    cy: 0,
+                    rx: 414,
+                    ry: 175,
+                }),
+            ]
+        );
+
+        const mpvOrbit = createSvgElement(
+            "g",
+            { transform: "translate(512 512) rotate(45)" },
+            [
+                createSvgElement("ellipse", {
+                    class: "kiseki-orbit-base",
+                    cx: 0,
+                    cy: 0,
+                    rx: 414,
+                    ry: 175,
+                    fill: "none",
+                    stroke: "url(#kiseki-kn-og2)",
+                    "stroke-width": 28,
+                }),
+                createSvgElement("ellipse", {
+                    class: "kiseki-beam-mpv",
+                    cx: 0,
+                    cy: 0,
+                    rx: 414,
+                    ry: 175,
+                }),
+            ]
+        );
+
+        const starGroup = createSvgElement("g", { class: "kiseki-star-group" }, [
+            createSvgElement("path", {
+                d: "M 114,512 Q 253.4,503.4 284,488 Q 314.6,503.4 454,512 Q 314.6,520.6 284,536 Q 253.4,520.6 114,512 Z",
+                fill: "url(#kiseki-kn-gh)",
+            }),
+            createSvgElement("path", {
+                d: "M 284,321.6 Q 292.7,477.7 308,512 Q 292.7,546.3 284,702.4 Q 275.4,546.3 260,512 Q 275.4,477.7 284,321.6 Z",
+                fill: "url(#kiseki-kn-gv)",
+            }),
+        ]);
+
+        const orbitsWrap = createSvgElement(
+            "g",
+            { class: "kiseki-orbits-wrap" },
+            [embyOrbit, mpvOrbit, starGroup]
+        );
+
+        return createSvgElement(
+            "svg",
+            { viewBox: "0 0 1024 1024", "aria-hidden": "true" },
+            [
+                defs,
+                createSvgElement("rect", {
+                    width: 1024,
+                    height: 1024,
+                    fill: "url(#kiseki-kn-amb)",
+                }),
+                orbitsWrap,
+            ]
+        );
+    }
+
     function showNotice(kind, detail, params) {
         const notice = noticeContent(kind, detail, params);
-        showNoticeFrame(notice.title, notice.body);
+        showNoticeFrame(notice.title, notice.body, notice.isError);
     }
 
     function noticeContent(kind, detail, params) {
@@ -1009,27 +1353,31 @@
             return {
                 title: t("normalTitle"),
                 body: t("normalBody"),
+                isError: false,
             };
         }
         if (kind === "service") {
             return {
                 title: t("serviceTitle"),
                 body: t("serviceBody", params),
+                isError: true,
             };
         }
         if (kind === "plain") {
             return {
                 title: t("portTitle"),
                 body: detail || t("portBody", params),
+                isError: false,
             };
         }
         return {
             title: t("errorTitle"),
-            body: t("errorBody"),
+            body: detail || t("errorBody"),
+            isError: true,
         };
     }
 
-    function showNoticeFrame(titleText, bodyText) {
+    function showNoticeFrame(titleText, bodyText, isError) {
         const render = () => {
             installNoticeStyle();
 
@@ -1038,14 +1386,16 @@
                 existing.remove();
             }
 
-            const notice = createElement("div", "", "");
+            const notice = createElement(
+                "div",
+                isError ? "kiseki-notice-error" : "",
+                ""
+            );
             notice.id = IDS.notice;
-            notice.style.setProperty("--kiseki-notice-icon", `url("${ASSETS.icon}")`);
 
-            const bg = createElement("div", "kiseki-notice-bg", "");
-            const shade = createElement("div", "kiseki-notice-shade", "");
+            const aurora = createElement("div", "kiseki-notice-aurora", "");
             const content = createElement("div", "kiseki-notice-content", "");
-            const icon = createElement("img", "kiseki-notice-icon", "");
+            const iconBox = createElement("div", "kiseki-notice-icon-box", "");
             const textWrap = createElement("div", "", "");
             const title = createElement("div", "kiseki-notice-title", titleText);
             const desc = createElement(
@@ -1053,18 +1403,16 @@
                 "kiseki-notice-subtitle",
                 bodyText || ""
             );
+            const bar = createElement("div", "kiseki-notice-bar", "");
 
-            icon.src = ASSETS.icon;
-            icon.alt = "kiseki";
-            icon.decoding = "async";
-
+            iconBox.appendChild(buildNoticeIconSvg());
             textWrap.appendChild(title);
             textWrap.appendChild(desc);
-            content.appendChild(icon);
+            content.appendChild(iconBox);
             content.appendChild(textWrap);
-            notice.appendChild(bg);
-            notice.appendChild(shade);
+            notice.appendChild(aurora);
             notice.appendChild(content);
+            notice.appendChild(bar);
             document.body.appendChild(notice);
 
             window.setTimeout(() => {
