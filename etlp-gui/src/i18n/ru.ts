@@ -401,6 +401,10 @@ export const ru: typeof zhCN = {
     ov_update_dismiss: "Пропустить эту версию",
     ov_update_downloading: "Загрузка обновления…",
     ov_update_failed: "Ошибка обновления",
+    ov_update_rate_limited:
+        "Достигнут лимит запросов GitHub. Повторите позже или смените сетевой узел.",
+    ov_update_checksum_mismatch:
+        "Ошибка проверки целостности пакета (несовпадение SHA-256). Установка отменена; повторите попытку.",
     ov_update_extracting: "Распаковка обновления…",
     ov_update_installing: "Установка новой версии…",
     sys_privacy: "Конфиденциальность",

@@ -400,6 +400,10 @@ export const sk: typeof zhCN = {
     ov_update_dismiss: "Ignorovať túto verziu",
     ov_update_downloading: "Sťahovanie aktualizácie…",
     ov_update_failed: "Aktualizácia zlyhala",
+    ov_update_rate_limited:
+        "Bol dosiahnutý limit požiadaviek GitHub. Skúste to znova neskôr alebo prepnite sieťový uzol.",
+    ov_update_checksum_mismatch:
+        "Overenie integrity balíka zlyhalo (nezhoda SHA-256). Inštalácia bola zrušená; skúste to znova.",
     ov_update_extracting: "Rozbaľovanie aktualizácie…",
     ov_update_installing: "Inštaluje sa nová verzia…",
     sys_privacy: "Súkromie",

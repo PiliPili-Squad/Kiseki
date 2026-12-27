@@ -420,6 +420,9 @@ export const zhCN = {
     ov_update_installing: "新版本开始安装…",
     ov_update_completed: "已更新至 {version}",
     ov_update_in_progress: "更新正在进行中，请稍候",
+    ov_update_rate_limited: "GitHub 请求过于频繁，请稍后再试或切换网络节点",
+    ov_update_checksum_mismatch:
+        "安装包完整性校验失败（SHA-256 不匹配），已取消安装，请重试",
     sys_privacy: "隐私",
     sys_no_progress: "禁止上报播放进度",
     sys_no_progress_desc: "开启后不向 Emby/Jellyfin 服务器发送播放进度",

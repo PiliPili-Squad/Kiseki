@@ -384,6 +384,10 @@ export const he: typeof zhCN = {
     ov_update_dismiss: "דלג על גרסה זו",
     ov_update_downloading: "מוריד עדכון…",
     ov_update_failed: "העדכון נכשל",
+    ov_update_rate_limited:
+        "הגעת למגבלת הבקשות של GitHub. נסה שוב מאוחר יותר או החלף צומת רשת.",
+    ov_update_checksum_mismatch:
+        "אימות שלמות חבילת העדכון נכשל (אי-התאמת SHA-256). ההתקנה בוטלה; נסה שוב.",
     ov_update_extracting: "מחלץ עדכון…",
     ov_update_installing: "מתקין את הגרסה החדשה…",
     sys_privacy: "פרטיות",

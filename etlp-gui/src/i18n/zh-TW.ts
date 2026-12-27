@@ -408,6 +408,9 @@ export const zhTW: typeof zhCN = {
     ov_update_installing: "新版本開始安裝…",
     ov_update_completed: "已更新至 {version}",
     ov_update_in_progress: "更新正在進行中，請稍候",
+    ov_update_rate_limited: "GitHub 請求過於頻繁，請稍後再試或切換網路節點",
+    ov_update_checksum_mismatch:
+        "安裝包完整性校驗失敗（SHA-256 不相符），已取消安裝，請重試",
     sys_privacy: "隱私",
     sys_no_progress: "停用播放進度回報",
     sys_no_progress_desc: "開啟後不向 Emby/Jellyfin 伺服器傳送播放進度",

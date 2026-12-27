@@ -399,6 +399,10 @@ export const id: typeof zhCN = {
     ov_update_dismiss: "Lewati Versi Ini",
     ov_update_downloading: "Mengunduh pembaruan…",
     ov_update_failed: "Pembaruan gagal",
+    ov_update_rate_limited:
+        "Batas permintaan GitHub tercapai. Coba lagi nanti atau ganti node jaringan.",
+    ov_update_checksum_mismatch:
+        "Verifikasi integritas paket gagal (SHA-256 tidak cocok). Pemasangan dibatalkan; silakan coba lagi.",
     ov_update_extracting: "Mengekstrak pembaruan…",
     ov_update_installing: "Memasang versi baru…",
     sys_privacy: "Privasi",

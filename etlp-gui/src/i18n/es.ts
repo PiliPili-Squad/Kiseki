@@ -407,6 +407,10 @@ export const es: typeof zhCN = {
     ov_update_dismiss: "Descartar esta versión",
     ov_update_downloading: "Descargando actualización…",
     ov_update_failed: "Error al actualizar",
+    ov_update_rate_limited:
+        "Se alcanzó el límite de solicitudes de GitHub. Inténtalo más tarde o cambia de nodo de red.",
+    ov_update_checksum_mismatch:
+        "Error al verificar la integridad del paquete (SHA-256 no coincide). Instalación cancelada; inténtalo de nuevo.",
     ov_update_extracting: "Extrayendo actualización…",
     ov_update_installing: "Instalando la nueva versión…",
     sys_privacy: "Privacidad",

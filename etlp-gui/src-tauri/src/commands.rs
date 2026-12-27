@@ -2515,15 +2515,16 @@ const NIGHTLY_GITHUB_REPO: &str = "PiliPili-Squad/etlp";
 const NIGHTLY_TAG: &str = "nightly";
 const BUILD_CHANNEL: &str = env!("ETLP_BUILD_CHANNEL");
 const BUILD_SHA: &str = env!("ETLP_BUILD_SHA");
-const GITHUB_LATEST_RELEASE_API: &str =
-    "https://api.github.com/repos/%s/releases/latest";
-const GITHUB_TAGGED_RELEASE_API: &str =
-    "https://api.github.com/repos/%s/releases/tags/%s";
+const GITHUB_WEB_BASE: &str = "https://github.com";
+const GITHUB_API_BASE: &str = "https://api.github.com";
 const GITHUB_LATEST_RELEASE_PAGE: &str =
     "https://github.com/%s/releases/latest";
 const GITHUB_TAGGED_RELEASE_PAGE: &str =
     "https://github.com/%s/releases/tag/%s";
-const GITHUB_API_RETRY_LIMIT: usize = 5;
+const GITHUB_API_RETRY_LIMIT: usize = 3;
+const GITHUB_RETRY_BASE_DELAY_MS: u64 = 300;
+const ERR_UPDATE_RATE_LIMITED: &str = "github rate limited";
+const ERR_UPDATE_CHECKSUM_MISMATCH: &str = "update checksum mismatch";
 
 /// Result of an update check surfaced to the frontend.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -2647,16 +2648,6 @@ struct GithubReleaseAsset {
     browser_download_url: String,
     #[serde(default)]
     label: Option<String>,
-}
-
-fn latest_release_api_url_for(repo: &str) -> String {
-    GITHUB_LATEST_RELEASE_API.replace("%s", repo)
-}
-
-fn tagged_release_api_url_for(repo: &str, tag: &str) -> String {
-    GITHUB_TAGGED_RELEASE_API
-        .replacen("%s", repo, 1)
-        .replacen("%s", tag, 1)
 }
 
 fn latest_release_page_url_for(repo: &str) -> String {
@@ -2957,35 +2948,585 @@ fn available_asset_summary(release: &GithubRelease) -> String {
     }
 }
 
-async fn github_release(api: &str) -> Result<GithubRelease, String> {
-    let client = build_proxied_http_client()?;
+#[derive(Debug, Clone)]
+struct UpdateEndpoints {
+    web_base: String,
+    api_base: String,
+}
+
+impl UpdateEndpoints {
+    fn github() -> Self {
+        Self {
+            web_base: GITHUB_WEB_BASE.to_owned(),
+            api_base: GITHUB_API_BASE.to_owned(),
+        }
+    }
+
+    fn latest_release_page(&self, repo: &str) -> String {
+        format!("{}/{repo}/releases/latest", self.web_base)
+    }
+
+    fn tagged_release_page(&self, repo: &str, tag: &str) -> String {
+        format!("{}/{repo}/releases/tag/{tag}", self.web_base)
+    }
+
+    fn release_download(
+        &self,
+        repo: &str,
+        tag: &str,
+        filename: &str,
+    ) -> String {
+        format!(
+            "{}/{repo}/releases/download/{tag}/{filename}",
+            self.web_base
+        )
+    }
+
+    fn latest_release_api(&self, repo: &str) -> String {
+        format!("{}/repos/{repo}/releases/latest", self.api_base)
+    }
+
+    fn tagged_release_api(&self, repo: &str, tag: &str) -> String {
+        format!("{}/repos/{repo}/releases/tags/{tag}", self.api_base)
+    }
+}
+
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+struct UpdateMeta {
+    #[serde(default)]
+    schema: u32,
+    #[serde(default)]
+    channel: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    tag: String,
+    #[serde(default)]
+    sha: Option<String>,
+    filename: String,
+    #[serde(default)]
+    sha256: Option<String>,
+    #[serde(default)]
+    size: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct GithubLatestWebJson {
+    tag_name: String,
+}
+
+#[derive(Debug, Clone)]
+enum UpdateFetchError {
+    RateLimited { status: u16, url: String },
+    Other(String),
+}
+
+impl UpdateFetchError {
+    fn is_rate_limited(&self) -> bool {
+        matches!(self, Self::RateLimited { .. })
+    }
+
+    fn into_message(self) -> String {
+        match self {
+            Self::RateLimited { status, url } => {
+                format!("{ERR_UPDATE_RATE_LIMITED} (HTTP {status}): {url}")
+            }
+            Self::Other(msg) => msg,
+        }
+    }
+}
+
+fn is_rate_limited_status(status: u16) -> bool {
+    status == 403 || status == 429
+}
+
+fn should_retry_net_error(err: &etlp_net::NetError) -> bool {
+    match err {
+        etlp_net::NetError::Status { status, .. } => *status >= 500,
+        etlp_net::NetError::Request { .. } => true,
+        etlp_net::NetError::Build(_) | etlp_net::NetError::Decode { .. } => {
+            false
+        }
+    }
+}
+
+fn update_meta_filename(target_id: &str) -> String {
+    format!("update-meta-{target_id}.json")
+}
+
+fn is_safe_asset_filename(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..")
+        && !name.chars().any(char::is_control)
+}
+
+fn normalize_sha256(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(trimmed.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+fn tag_from_redirect_location(location: &str) -> Option<String> {
+    let (_, after) = location.split_once("/releases/tag/")?;
+    let trimmed = after
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('/')
+        .trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+async fn fetch_json_with_policy<T: serde::de::DeserializeOwned>(
+    client: &HttpClient,
+    url: &str,
+    treat_404_as_none: bool,
+) -> Result<Option<T>, UpdateFetchError> {
     let mut last_error = String::new();
     for attempt in 1..=GITHUB_API_RETRY_LIMIT {
-        match client.get_json(api, &[]).await {
-            Ok(release) => return Ok(release),
+        match client.get_json::<T>(url, &[]).await {
+            Ok(val) => return Ok(Some(val)),
+            Err(etlp_net::NetError::Status { status, url })
+                if is_rate_limited_status(status) =>
+            {
+                warn!(status, url = %url, "github update request rate-limited; stopping retries");
+                return Err(UpdateFetchError::RateLimited { status, url });
+            }
+            Err(etlp_net::NetError::Status { status: 404, .. })
+                if treat_404_as_none =>
+            {
+                return Ok(None);
+            }
             Err(e) => {
+                let retryable = should_retry_net_error(&e);
                 last_error = e.to_string();
                 debug!(
                     attempt,
                     max_attempts = GITHUB_API_RETRY_LIMIT,
-                    api,
+                    url,
+                    retryable,
                     error = %last_error,
-                    "github release request failed; attempt to retry \
-                     {attempt}/{GITHUB_API_RETRY_LIMIT}"
+                    "github update request failed"
                 );
+                if !retryable || attempt == GITHUB_API_RETRY_LIMIT {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    GITHUB_RETRY_BASE_DELAY_MS * attempt as u64,
+                ))
+                .await;
             }
         }
     }
     warn!(
         attempts = GITHUB_API_RETRY_LIMIT,
-        api,
+        url,
         error = %last_error,
-        "github release request failed"
+        "github update request failed"
     );
-    Err(format!(
-        "github release request failed after {GITHUB_API_RETRY_LIMIT} tries: \
-         {last_error}"
-    ))
+    Err(UpdateFetchError::Other(format!(
+        "github release request failed: {last_error}"
+    )))
+}
+
+async fn github_release_with_client(
+    client: &HttpClient,
+    api: &str,
+) -> Result<GithubRelease, UpdateFetchError> {
+    fetch_json_with_policy::<GithubRelease>(client, api, false)
+        .await?
+        .ok_or_else(|| {
+            UpdateFetchError::Other("empty github release response".to_owned())
+        })
+}
+
+async fn fetch_update_meta(
+    client: &HttpClient,
+    url: &str,
+) -> Result<Option<UpdateMeta>, UpdateFetchError> {
+    let Some(meta) =
+        fetch_json_with_policy::<UpdateMeta>(client, url, true).await?
+    else {
+        return Ok(None);
+    };
+    if !is_safe_asset_filename(meta.filename.trim()) {
+        warn!(url, filename = %meta.filename, "ignoring update metadata with unsafe filename");
+        return Ok(None);
+    }
+    Ok(Some(meta))
+}
+
+async fn probe_latest_stable_tag(
+    client: &HttpClient,
+    endpoints: &UpdateEndpoints,
+    repo: &str,
+) -> Result<Option<String>, UpdateFetchError> {
+    let latest_url = endpoints.latest_release_page(repo);
+    match client.head_probe(&latest_url).await {
+        Ok((status, Some(loc))) if (300..400).contains(&status) => {
+            if let Some(tag) = tag_from_redirect_location(&loc) {
+                return Ok(Some(tag));
+            }
+        }
+        Ok((status, _)) if is_rate_limited_status(status) => {
+            warn!(status, url = %latest_url, "github release page probe rate-limited");
+            return Err(UpdateFetchError::RateLimited {
+                status,
+                url: latest_url,
+            });
+        }
+        Ok((status, _)) => {
+            debug!(
+                status,
+                url = %latest_url,
+                "HEAD /releases/latest did not yield redirect tag; trying web JSON"
+            );
+        }
+        Err(e) => {
+            debug!(
+                url = %latest_url,
+                error = %e,
+                "HEAD /releases/latest failed; trying web JSON"
+            );
+        }
+    }
+
+    match fetch_json_with_policy::<GithubLatestWebJson>(
+        client,
+        &latest_url,
+        true,
+    )
+    .await
+    {
+        Ok(Some(web)) => {
+            let tag = web.tag_name.trim();
+            Ok((!tag.is_empty()).then(|| tag.to_owned()))
+        }
+        Ok(None) => Ok(None),
+        Err(err) if err.is_rate_limited() => Err(err),
+        Err(err) => {
+            debug!(
+                url = %latest_url,
+                error = %err.into_message(),
+                "web JSON /releases/latest failed; falling back to API"
+            );
+            Ok(None)
+        }
+    }
+}
+
+async fn probe_asset_direct_ready(
+    client: &HttpClient,
+    endpoints: &UpdateEndpoints,
+    repo: &str,
+    tag: &str,
+    expected_filename: &str,
+) -> Result<Option<String>, UpdateFetchError> {
+    for candidate in compatible_asset_names(expected_filename) {
+        let url = endpoints.release_download(repo, tag, &candidate);
+        match client.head_probe(&url).await {
+            Ok((status, _)) if (200..400).contains(&status) => {
+                return Ok(Some(candidate));
+            }
+            Ok((status, _)) if is_rate_limited_status(status) => {
+                return Err(UpdateFetchError::RateLimited { status, url });
+            }
+            Ok((404, _)) => continue,
+            Ok((status, _)) => {
+                debug!(status, url = %url, "unexpected status probing release asset");
+            }
+            Err(e) => {
+                debug!(url = %url, error = %e, "error probing release asset");
+                return Err(UpdateFetchError::Other(e.to_string()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn resolve_nightly_from_meta(
+    pkg_ver: &str,
+    build_channel: &str,
+    build_sha: &str,
+    meta: &UpdateMeta,
+    page_url: String,
+) -> UpdateInfo {
+    let current = current_version_label(pkg_ver, build_channel, build_sha);
+    let remote_sha = meta
+        .sha
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| is_hex_sha(s))
+        .map(short_sha);
+    let latest = match &remote_sha {
+        Some(sha) => format!("nightly-{sha}"),
+        None => NIGHTLY_TAG.to_owned(),
+    };
+    let is_running_nightly = build_channel.eq_ignore_ascii_case("nightly");
+    let local_sha = short_sha(build_sha.trim());
+    let has_update = match &remote_sha {
+        Some(sha) => !is_running_nightly || local_sha != *sha,
+        None => !is_running_nightly,
+    };
+    UpdateInfo {
+        current,
+        latest,
+        has_update,
+        url: page_url,
+        channel: "nightly".to_owned(),
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct BuildIdentity<'a> {
+    pkg_ver: &'a str,
+    channel: &'a str,
+    sha: &'a str,
+}
+
+async fn check_stable_update_with(
+    client: &HttpClient,
+    endpoints: &UpdateEndpoints,
+    build: BuildIdentity<'_>,
+    target_id: Option<&str>,
+    expected_asset_for_ver: &impl Fn(&str) -> String,
+    allow_equal_from_nightly: bool,
+) -> Result<UpdateInfo, UpdateFetchError> {
+    let current =
+        current_version_label(build.pkg_ver, build.channel, build.sha);
+    let is_running_nightly = build.channel.eq_ignore_ascii_case("nightly");
+
+    if let Some(tag) =
+        probe_latest_stable_tag(client, endpoints, GITHUB_REPO).await?
+    {
+        let latest = tag.trim_start_matches(['v', 'V']).to_owned();
+        let page_url = endpoints.tagged_release_page(GITHUB_REPO, &tag);
+        let version_qualifies = !latest.is_empty()
+            && (version_gt(&latest, build.pkg_ver)
+                || (allow_equal_from_nightly && is_running_nightly));
+        if !version_qualifies {
+            return Ok(UpdateInfo {
+                current,
+                latest,
+                has_update: false,
+                url: page_url,
+                channel: "stable".to_owned(),
+            });
+        }
+
+        let asset_ready = match target_id {
+            None => true,
+            Some(tid) => {
+                let meta_url = endpoints.release_download(
+                    GITHUB_REPO,
+                    &tag,
+                    &update_meta_filename(tid),
+                );
+                if fetch_update_meta(client, &meta_url).await?.is_some() {
+                    true
+                } else {
+                    let expected = expected_asset_for_ver(&latest);
+                    if expected.is_empty() {
+                        true
+                    } else {
+                        probe_asset_direct_ready(
+                            client,
+                            endpoints,
+                            GITHUB_REPO,
+                            &tag,
+                            &expected,
+                        )
+                        .await?
+                        .is_some()
+                    }
+                }
+            }
+        };
+
+        return Ok(UpdateInfo {
+            current,
+            latest,
+            has_update: asset_ready,
+            url: page_url,
+            channel: "stable".to_owned(),
+        });
+    }
+
+    let api = endpoints.latest_release_api(GITHUB_REPO);
+    let release = github_release_with_client(client, &api).await?;
+    let mut info =
+        resolve_stable_update(build.pkg_ver, build.channel, build.sha, release);
+    if !allow_equal_from_nightly
+        && is_running_nightly
+        && !version_gt(&info.latest, build.pkg_ver)
+    {
+        info.has_update = false;
+    }
+    Ok(info)
+}
+
+async fn check_nightly_only_with(
+    client: &HttpClient,
+    endpoints: &UpdateEndpoints,
+    build: BuildIdentity<'_>,
+    target_id: Option<&str>,
+) -> Result<UpdateInfo, UpdateFetchError> {
+    let page_url =
+        endpoints.tagged_release_page(NIGHTLY_GITHUB_REPO, NIGHTLY_TAG);
+    if let Some(tid) = target_id {
+        let meta_url = endpoints.release_download(
+            NIGHTLY_GITHUB_REPO,
+            NIGHTLY_TAG,
+            &update_meta_filename(tid),
+        );
+        if let Some(meta) = fetch_update_meta(client, &meta_url).await? {
+            return Ok(resolve_nightly_from_meta(
+                build.pkg_ver,
+                build.channel,
+                build.sha,
+                &meta,
+                page_url,
+            ));
+        }
+    }
+
+    let api = endpoints.tagged_release_api(NIGHTLY_GITHUB_REPO, NIGHTLY_TAG);
+    let release = github_release_with_client(client, &api).await?;
+    resolve_nightly_update(
+        build.pkg_ver,
+        build.channel,
+        build.sha,
+        Some(release),
+        None,
+    )
+    .ok_or_else(|| {
+        UpdateFetchError::Other("failed to resolve nightly release".to_owned())
+    })
+}
+
+async fn check_nightly_update_with(
+    client: &HttpClient,
+    endpoints: &UpdateEndpoints,
+    build: BuildIdentity<'_>,
+    target_id: Option<&str>,
+    expected_asset_for_ver: &impl Fn(&str) -> String,
+) -> Result<UpdateInfo, UpdateFetchError> {
+    let (nightly_res, stable_res) = tokio::join!(
+        check_nightly_only_with(client, endpoints, build, target_id),
+        check_stable_update_with(
+            client,
+            endpoints,
+            build,
+            target_id,
+            expected_asset_for_ver,
+            false,
+        ),
+    );
+
+    if let Ok(stable) = stable_res
+        && stable.has_update
+    {
+        return Ok(stable);
+    }
+
+    match nightly_res {
+        Ok(info) => Ok(info),
+        Err(nightly_err) => Err(nightly_err),
+    }
+}
+
+struct DownloadTarget {
+    filename: String,
+    url: String,
+    expected_sha256: Option<String>,
+}
+
+async fn resolve_download_target_with(
+    client: &HttpClient,
+    endpoints: &UpdateEndpoints,
+    is_nightly: bool,
+    version: &str,
+    fallback_filename: &str,
+    target_id: Option<&str>,
+) -> Result<DownloadTarget, UpdateFetchError> {
+    let (repo, tag) = if is_nightly {
+        (NIGHTLY_GITHUB_REPO, NIGHTLY_TAG.to_owned())
+    } else {
+        (
+            GITHUB_REPO,
+            format!("v{}", version.trim_start_matches(['v', 'V'])),
+        )
+    };
+
+    if let Some(tid) = target_id {
+        let meta_url =
+            endpoints.release_download(repo, &tag, &update_meta_filename(tid));
+        match fetch_update_meta(client, &meta_url).await {
+            Ok(Some(meta)) => {
+                let filename = meta.filename.trim().to_owned();
+                let url = endpoints.release_download(repo, &tag, &filename);
+                let expected_sha256 =
+                    meta.sha256.as_deref().and_then(normalize_sha256);
+                return Ok(DownloadTarget {
+                    filename,
+                    url,
+                    expected_sha256,
+                });
+            }
+            Ok(None) => {
+                if let Some(matched) = probe_asset_direct_ready(
+                    client,
+                    endpoints,
+                    repo,
+                    &tag,
+                    fallback_filename,
+                )
+                .await?
+                {
+                    let url = endpoints.release_download(repo, &tag, &matched);
+                    return Ok(DownloadTarget {
+                        filename: matched,
+                        url,
+                        expected_sha256: None,
+                    });
+                }
+            }
+            Err(err) if err.is_rate_limited() => return Err(err),
+            Err(err) => {
+                debug!(
+                    url = %meta_url,
+                    error = %err.into_message(),
+                    "failed to fetch update metadata before download; falling back to API"
+                );
+            }
+        }
+    }
+
+    let api = endpoints.tagged_release_api(repo, &tag);
+    let release = github_release_with_client(client, &api).await?;
+    let url = release_asset_url(&release, fallback_filename)
+        .map_err(UpdateFetchError::Other)?;
+    Ok(DownloadTarget {
+        filename: fallback_filename.to_owned(),
+        url,
+        expected_sha256: None,
+    })
 }
 
 fn release_asset_url(
@@ -3020,55 +3561,51 @@ fn reset_update_staging_dir(dir: &std::path::Path) -> Result<(), String> {
 
 /// Check GitHub for the latest release and compare it to the running version.
 ///
-/// Queries the public releases API (no auth needed). Network or parse failures
-/// return an error string the frontend can surface; a malformed/empty tag fails
-/// safe as "no update".
+/// Prefers `github.com` redirect probes and per-platform static metadata assets
+/// so routine checks consume zero unauthenticated `api.github.com` quota, only
+/// falling back to the REST API for legacy releases without static metadata.
 #[tauri::command]
 pub async fn check_update() -> Result<UpdateInfo, String> {
     let pkg_ver = env!("CARGO_PKG_VERSION");
     let channel = configured_update_channel();
+    let client = build_proxied_http_client()?;
+    let endpoints = UpdateEndpoints::github();
+    let target_id = platform_target_id();
+
+    let build = BuildIdentity {
+        pkg_ver,
+        channel: BUILD_CHANNEL,
+        sha: BUILD_SHA,
+    };
 
     let info = match channel {
-        etlp_config::UpdateChannel::Stable => {
-            let release =
-                match github_release(&latest_release_api_url_for(GITHUB_REPO))
-                    .await
-                {
-                    Ok(release) => release,
-                    Err(e) => {
-                        debug!(error = %e, "update check failed");
-                        return Err(format!("check update: {e}"));
-                    }
-                };
-            resolve_stable_update(pkg_ver, BUILD_CHANNEL, BUILD_SHA, release)
-        }
-        etlp_config::UpdateChannel::Nightly => {
-            let nightly_url =
-                tagged_release_api_url_for(NIGHTLY_GITHUB_REPO, NIGHTLY_TAG);
-            let stable_url = latest_release_api_url_for(GITHUB_REPO);
-            let (nightly_res, stable_res) = tokio::join!(
-                github_release(&nightly_url),
-                github_release(&stable_url),
-            );
-            let nightly_err = nightly_res.as_ref().err().cloned();
-            let stable_err = stable_res.as_ref().err().cloned();
-            match resolve_nightly_update(
-                pkg_ver,
-                BUILD_CHANNEL,
-                BUILD_SHA,
-                nightly_res.ok(),
-                stable_res.ok(),
-            ) {
-                Some(info) => info,
-                None => {
-                    let err = nightly_err
-                        .or(stable_err)
-                        .unwrap_or_else(|| "unknown error".to_owned());
-                    debug!(error = %err, "nightly update check failed");
-                    return Err(format!("check update: {err}"));
-                }
-            }
-        }
+        etlp_config::UpdateChannel::Stable => check_stable_update_with(
+            &client,
+            &endpoints,
+            build,
+            target_id,
+            &platform_asset_filename,
+            true,
+        )
+        .await
+        .map_err(|e| {
+            let msg = e.into_message();
+            debug!(error = %msg, "update check failed");
+            format!("check update: {msg}")
+        })?,
+        etlp_config::UpdateChannel::Nightly => check_nightly_update_with(
+            &client,
+            &endpoints,
+            build,
+            target_id,
+            &platform_asset_filename,
+        )
+        .await
+        .map_err(|e| {
+            let msg = e.into_message();
+            debug!(error = %msg, "nightly update check failed");
+            format!("check update: {msg}")
+        })?,
     };
 
     info!(
@@ -3082,6 +3619,43 @@ pub async fn check_update() -> Result<UpdateInfo, String> {
 }
 
 // ── Update download / install ─────────────────────────────────────────────────
+
+/// Stable target identifier used for per-platform `update-meta-<target>.json`.
+fn platform_target_id() -> Option<&'static str> {
+    inner_target_id()
+}
+
+#[cfg(target_os = "macos")]
+fn inner_target_id() -> Option<&'static str> {
+    if cfg!(target_arch = "aarch64") {
+        Some("macos-aarch64")
+    } else {
+        Some("macos-x64")
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn inner_target_id() -> Option<&'static str> {
+    if etlp_server::platform::is_portable() {
+        Some("windows-portable")
+    } else {
+        Some("windows-setup-x64")
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn inner_target_id() -> Option<&'static str> {
+    Some("linux-amd64")
+}
+
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+)))]
+fn inner_target_id() -> Option<&'static str> {
+    None
+}
 
 /// Asset filename for the current platform and installation mode.
 fn platform_asset_filename(version: &str) -> String {
@@ -3121,23 +3695,26 @@ fn inner_asset_name(_version: &str) -> String {
     String::new()
 }
 
-/// Download `url` to `dest`, creating parent directories as needed.
+/// Stream `url` into `dest` while computing SHA-256 in a single pass.
 ///
-/// Streams the body chunk by chunk so large assets are written incrementally
-/// and `update-progress` events can report live download progress. Emits are
-/// throttled to at most one per `PROGRESS_INTERVAL` to avoid flooding the
-/// event channel on fast connections; the final 100% frame is always sent.
-async fn download_file(
-    app: &tauri::AppHandle,
+/// When `expected_sha256` is provided and does not match the downloaded bytes,
+/// `dest` is closed and removed before returning an error so corrupt or
+/// tampered archives never reach extraction/installation.
+async fn download_to_path_with_sha256<F>(
+    client: &reqwest::Client,
     url: &str,
     dest: &std::path::Path,
-) -> Result<(), String> {
+    expected_sha256: Option<&str>,
+    mut on_progress: F,
+) -> Result<(), String>
+where
+    F: FnMut(u64, u64),
+{
+    use sha2::{Digest as _, Sha256};
     use tokio::io::AsyncWriteExt as _;
 
     const PROGRESS_INTERVAL: std::time::Duration =
         std::time::Duration::from_millis(120);
-
-    let client = build_proxied_download_client()?;
 
     let mut resp = client
         .get(url)
@@ -3145,11 +3722,14 @@ async fn download_file(
         .await
         .map_err(|e| format!("download request failed: {e}"))?;
 
-    if !resp.status().is_success() {
+    let status = resp.status().as_u16();
+    if is_rate_limited_status(status) {
         return Err(format!(
-            "download failed: HTTP {}",
-            resp.status().as_u16()
+            "{ERR_UPDATE_RATE_LIMITED} (HTTP {status}): {url}"
         ));
+    }
+    if !resp.status().is_success() {
+        return Err(format!("download failed: HTTP {status}"));
     }
 
     // `Content-Length` is absent for chunked responses; `0` then renders as an
@@ -3165,9 +3745,10 @@ async fn download_file(
         .await
         .map_err(|e| format!("create downloaded file: {e}"))?;
 
+    let mut hasher = Sha256::new();
     let mut received: u64 = 0;
     let mut last_emit = std::time::Instant::now();
-    emit_update_progress(app, "download", 0, total);
+    on_progress(0, total);
 
     while let Some(chunk) = resp
         .chunk()
@@ -3177,9 +3758,10 @@ async fn download_file(
         file.write_all(&chunk)
             .await
             .map_err(|e| format!("write downloaded file: {e}"))?;
+        hasher.update(&chunk);
         received += chunk.len() as u64;
         if last_emit.elapsed() >= PROGRESS_INTERVAL {
-            emit_update_progress(app, "download", received, total);
+            on_progress(received, total);
             last_emit = std::time::Instant::now();
         }
     }
@@ -3187,10 +3769,54 @@ async fn download_file(
     file.flush()
         .await
         .map_err(|e| format!("flush downloaded file: {e}"))?;
+    // Close the file handle before any potential Windows `remove_file`.
+    drop(file);
+
+    if let Some(expected) = expected_sha256 {
+        let actual = sha256_hex(&hasher.finalize());
+        if !actual.eq_ignore_ascii_case(expected) {
+            let _ = tokio::fs::remove_file(dest).await;
+            warn!(
+                expected,
+                actual,
+                dest = %dest.display(),
+                "downloaded update SHA-256 mismatch; removed corrupt file"
+            );
+            return Err(format!(
+                "{ERR_UPDATE_CHECKSUM_MISMATCH}: expected {expected}, got {actual}"
+            ));
+        }
+    }
+
     // Final frame: when the size was unknown, report `received` as the total so
     // the bar still settles at 100%.
-    emit_update_progress(app, "download", received, received.max(total));
+    on_progress(received, received.max(total));
     Ok(())
+}
+
+/// Download `url` to `dest`, creating parent directories as needed.
+///
+/// Streams the body chunk by chunk so large assets are written incrementally
+/// and `update-progress` events can report live download progress. Emits are
+/// throttled to at most one per `PROGRESS_INTERVAL` to avoid flooding the
+/// event channel on fast connections; the final 100% frame is always sent.
+async fn download_file(
+    app: &tauri::AppHandle,
+    url: &str,
+    dest: &std::path::Path,
+    expected_sha256: Option<&str>,
+) -> Result<(), String> {
+    let client = build_proxied_download_client()?;
+    download_to_path_with_sha256(
+        &client,
+        url,
+        dest,
+        expected_sha256,
+        |received, total| {
+            emit_update_progress(app, "download", received, total)
+        },
+    )
+    .await
 }
 
 /// Extract a zip archive to `output_dir`.
@@ -3654,14 +4280,18 @@ pub async fn download_and_apply_update(
         );
     }
 
-    let release_api = if is_nightly {
-        tagged_release_api_url_for(NIGHTLY_GITHUB_REPO, NIGHTLY_TAG)
-    } else {
-        let tag = format!("v{version}");
-        tagged_release_api_url_for(GITHUB_REPO, &tag)
-    };
-    let release = github_release(&release_api).await?;
-    let url = release_asset_url(&release, &filename)?;
+    let client = build_proxied_http_client()?;
+    let endpoints = UpdateEndpoints::github();
+    let target = resolve_download_target_with(
+        &client,
+        &endpoints,
+        is_nightly,
+        &version,
+        &filename,
+        platform_target_id(),
+    )
+    .await
+    .map_err(UpdateFetchError::into_message)?;
 
     // Portable installations stage updates inside the exe directory;
     // installer builds use the system temp directory (auto-cleaned on reboot).
@@ -3675,9 +4305,15 @@ pub async fn download_and_apply_update(
     .await
     .map_err(|e| format!("cleanup update directory task panicked: {e}"))??;
 
-    let dest = dl_dir.join(&filename);
-    info!(url = %url, dest = %dest.display(), "downloading update asset");
-    download_file(&app, &url, &dest).await?;
+    let dest = dl_dir.join(&target.filename);
+    info!(
+        url = %target.url,
+        dest = %dest.display(),
+        has_sha256 = target.expected_sha256.is_some(),
+        "downloading update asset"
+    );
+    download_file(&app, &target.url, &dest, target.expected_sha256.as_deref())
+        .await?;
     info!(dest = %dest.display(), "update asset downloaded");
 
     // Windows Portable: extract zip and delegate file-swap to updater.exe.
@@ -4801,5 +5437,315 @@ mod tests {
         assert_eq!(pending.redirect_uri, "http://localhost:58123/trakt_auth");
         assert_eq!(pending.code_verifier.len(), 43);
         assert!(app_state.take_trakt_pkce(&pkce_state).is_none());
+    }
+
+    async fn spawn_mock_http(router: axum::Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock listener");
+        let addr = listener.local_addr().expect("local addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        format!("http://{addr}")
+    }
+
+    #[test]
+    fn tag_from_redirect_and_sha256_helpers_validate_inputs() {
+        assert_eq!(
+            super::tag_from_redirect_location(
+                "https://github.com/PiliPili-Team/etlp/releases/tag/v0.4.0?foo=1"
+            )
+            .as_deref(),
+            Some("v0.4.0")
+        );
+        assert_eq!(
+            super::tag_from_redirect_location(
+                "/PiliPili-Team/etlp/releases/tag/v1.2.3/"
+            )
+            .as_deref(),
+            Some("v1.2.3")
+        );
+        assert!(
+            super::tag_from_redirect_location("https://github.com/releases")
+                .is_none()
+        );
+
+        let valid = "A".repeat(64);
+        assert_eq!(
+            super::normalize_sha256(&valid).as_deref(),
+            Some("a".repeat(64).as_str())
+        );
+        assert!(super::normalize_sha256("short").is_none());
+        assert!(super::normalize_sha256(&"g".repeat(64)).is_none());
+
+        assert!(super::is_safe_asset_filename(
+            "Genshin-portable-x64-0.4.0.zip"
+        ));
+        assert!(!super::is_safe_asset_filename("../evil.zip"));
+        assert!(!super::is_safe_asset_filename("dir/file.zip"));
+        assert!(!super::is_safe_asset_filename(""));
+    }
+
+    #[tokio::test]
+    async fn stable_check_uses_head_redirect_without_hitting_api() {
+        let api_hits = Arc::new(AtomicUsize::new(0));
+        let api_hits_c = Arc::clone(&api_hits);
+        let base = spawn_mock_http(
+            axum::Router::new()
+                .route(
+                    "/PiliPili-Team/etlp/releases/latest",
+                    axum::routing::head(|| async {
+                        (
+                            axum::http::StatusCode::FOUND,
+                            [(
+                                axum::http::header::LOCATION,
+                                "https://github.com/PiliPili-Team/etlp/releases/tag/v0.3.0",
+                            )],
+                        )
+                    }),
+                )
+                .route(
+                    "/repos/PiliPili-Team/etlp/releases/latest",
+                    axum::routing::get(move || {
+                        let hits = Arc::clone(&api_hits_c);
+                        async move {
+                            hits.fetch_add(1, Ordering::SeqCst);
+                            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+                        }
+                    }),
+                ),
+        )
+        .await;
+
+        let client = etlp_net::HttpClientBuilder::new()
+            .proxy_enabled(false)
+            .build()
+            .expect("http client");
+        let endpoints = super::UpdateEndpoints {
+            web_base: base.clone(),
+            api_base: base,
+        };
+
+        let info = super::check_stable_update_with(
+            &client,
+            &endpoints,
+            super::BuildIdentity {
+                pkg_ver: "0.3.0",
+                channel: "stable",
+                sha: "",
+            },
+            Some("windows-portable"),
+            &|v| format!("Genshin-portable-x64-{v}.zip"),
+            true,
+        )
+        .await
+        .expect("stable check");
+        assert!(!info.has_update);
+        assert_eq!(info.latest, "0.3.0");
+        assert_eq!(api_hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn nightly_check_isolates_per_platform_sha_without_api() {
+        let api_hits = Arc::new(AtomicUsize::new(0));
+        let api_hits_c = Arc::clone(&api_hits);
+        let win_meta = serde_json::json!({
+            "schema": 1,
+            "channel": "nightly",
+            "version": "0.3.0",
+            "tag": "nightly",
+            "sha": "bbbbbbb",
+            "filename": "Genshin-portable-x64-nightly.zip",
+            "sha256": "a".repeat(64),
+            "size": 1024
+        })
+        .to_string();
+        let mac_meta = serde_json::json!({
+            "schema": 1,
+            "channel": "nightly",
+            "version": "0.3.0",
+            "tag": "nightly",
+            "sha": "aaaaaaa",
+            "filename": "Genshin_nightly_aarch64.dmg",
+            "sha256": "b".repeat(64),
+            "size": 2048
+        })
+        .to_string();
+
+        let base = spawn_mock_http(
+            axum::Router::new()
+                .route(
+                    "/PiliPili-Team/etlp/releases/latest",
+                    axum::routing::head(|| async {
+                        (
+                            axum::http::StatusCode::FOUND,
+                            [(
+                                axum::http::header::LOCATION,
+                                "https://github.com/PiliPili-Team/etlp/releases/tag/v0.3.0",
+                            )],
+                        )
+                    }),
+                )
+                .route(
+                    "/PiliPili-Squad/etlp/releases/download/nightly/update-meta-windows-portable.json",
+                    axum::routing::get(move || {
+                        let body = win_meta.clone();
+                        async move { body }
+                    }),
+                )
+                .route(
+                    "/PiliPili-Squad/etlp/releases/download/nightly/update-meta-macos-aarch64.json",
+                    axum::routing::get(move || {
+                        let body = mac_meta.clone();
+                        async move { body }
+                    }),
+                )
+                .route(
+                    "/repos/PiliPili-Squad/etlp/releases/tags/nightly",
+                    axum::routing::get(move || {
+                        let hits = Arc::clone(&api_hits_c);
+                        async move {
+                            hits.fetch_add(1, Ordering::SeqCst);
+                            axum::http::StatusCode::FORBIDDEN
+                        }
+                    }),
+                ),
+        )
+        .await;
+
+        let client = etlp_net::HttpClientBuilder::new()
+            .proxy_enabled(false)
+            .build()
+            .expect("http client");
+        let endpoints = super::UpdateEndpoints {
+            web_base: base.clone(),
+            api_base: base,
+        };
+
+        // Windows sees new commit bbbbbbb immediately.
+        let win_info = super::check_nightly_update_with(
+            &client,
+            &endpoints,
+            super::BuildIdentity {
+                pkg_ver: "0.3.0",
+                channel: "nightly",
+                sha: "aaaaaaa",
+            },
+            Some("windows-portable"),
+            &|v| format!("Genshin-portable-x64-{v}.zip"),
+        )
+        .await
+        .expect("win nightly check");
+        assert!(win_info.has_update);
+        assert_eq!(win_info.latest, "nightly-bbbbbbb");
+
+        // macOS still sees aaaaaaa matching its local build => no false update loop.
+        let mac_info = super::check_nightly_update_with(
+            &client,
+            &endpoints,
+            super::BuildIdentity {
+                pkg_ver: "0.3.0",
+                channel: "nightly",
+                sha: "aaaaaaa",
+            },
+            Some("macos-aarch64"),
+            &|v| format!("Genshin_{v}_aarch64.dmg"),
+        )
+        .await
+        .expect("mac nightly check");
+        assert!(!mac_info.has_update);
+        assert_eq!(mac_info.latest, "nightly-aaaaaaa");
+        assert_eq!(api_hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn rate_limited_403_and_429_stop_retrying_immediately() {
+        for status_code in [
+            axum::http::StatusCode::FORBIDDEN,
+            axum::http::StatusCode::TOO_MANY_REQUESTS,
+        ] {
+            let hits = Arc::new(AtomicUsize::new(0));
+            let hits_c = Arc::clone(&hits);
+            let base = spawn_mock_http(axum::Router::new().route(
+                "/limited",
+                axum::routing::get(move || {
+                    let h = Arc::clone(&hits_c);
+                    async move {
+                        h.fetch_add(1, Ordering::SeqCst);
+                        status_code
+                    }
+                }),
+            ))
+            .await;
+
+            let client = etlp_net::HttpClientBuilder::new()
+                .proxy_enabled(false)
+                .build()
+                .expect("http client");
+            let err = super::fetch_json_with_policy::<serde_json::Value>(
+                &client,
+                &format!("{base}/limited"),
+                false,
+            )
+            .await
+            .expect_err("rate limit must fail");
+            assert!(err.is_rate_limited());
+            assert!(
+                err.into_message().contains(super::ERR_UPDATE_RATE_LIMITED)
+            );
+            assert_eq!(
+                hits.load(Ordering::SeqCst),
+                1,
+                "must not retry HTTP {}",
+                status_code.as_u16()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn download_verifies_sha256_and_deletes_corrupt_file_on_mismatch() {
+        use sha2::{Digest as _, Sha256};
+
+        let payload = b"etlp-verified-release-bytes";
+        let expected = super::sha256_hex(&Sha256::digest(payload));
+        let wrong = "0".repeat(64);
+
+        let base = spawn_mock_http(axum::Router::new().route(
+            "/asset.zip",
+            axum::routing::get(|| async { payload.as_slice() }),
+        ))
+        .await;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let client = reqwest::Client::builder().build().expect("reqwest");
+
+        let ok_path = dir.path().join("ok.zip");
+        super::download_to_path_with_sha256(
+            &client,
+            &format!("{base}/asset.zip"),
+            &ok_path,
+            Some(&expected),
+            |_, _| {},
+        )
+        .await
+        .expect("valid sha256 should pass");
+        assert_eq!(std::fs::read(&ok_path).expect("read ok"), payload);
+
+        let bad_path = dir.path().join("bad.zip");
+        let err = super::download_to_path_with_sha256(
+            &client,
+            &format!("{base}/asset.zip"),
+            &bad_path,
+            Some(&wrong),
+            |_, _| {},
+        )
+        .await
+        .expect_err("mismatched sha256 must fail");
+        assert!(err.contains(super::ERR_UPDATE_CHECKSUM_MISMATCH));
+        assert!(
+            !bad_path.exists(),
+            "corrupt downloaded file must be deleted"
+        );
     }
 }

@@ -401,6 +401,10 @@ export const uk: typeof zhCN = {
     ov_update_dismiss: "Пропустити цю версію",
     ov_update_downloading: "Завантаження оновлення…",
     ov_update_failed: "Помилка оновлення",
+    ov_update_rate_limited:
+        "Досягнуто ліміт запитів GitHub. Спробуйте пізніше або змініть мережевий вузол.",
+    ov_update_checksum_mismatch:
+        "Помилка перевірки цілісності пакета (невідповідність SHA-256). Встановлення скасовано; спробуйте ще раз.",
     ov_update_extracting: "Розпакування оновлення…",
     ov_update_installing: "Встановлення нової версії…",
     sys_privacy: "Конфіденційність",

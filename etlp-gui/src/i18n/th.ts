@@ -390,6 +390,10 @@ export const th: typeof zhCN = {
     ov_update_dismiss: "ข้ามเวอร์ชันนี้",
     ov_update_downloading: "กำลังดาวน์โหลดการอัปเดต…",
     ov_update_failed: "การอัปเดตล้มเหลว",
+    ov_update_rate_limited:
+        "ถึงขีดจำกัดคำขอของ GitHub แล้ว โปรดลองใหม่ภายหลังหรือสลับโหนดเครือข่าย",
+    ov_update_checksum_mismatch:
+        "การตรวจสอบความถูกต้องของแพ็กเกจล้มเหลว (SHA-256 ไม่ตรงกัน) ยกเลิกการติดตั้งแล้ว โปรดลองใหม่",
     ov_update_extracting: "กำลังแตกไฟล์อัปเดต…",
     ov_update_installing: "กำลังติดตั้งเวอร์ชันใหม่…",
     sys_privacy: "ความเป็นส่วนตัว",

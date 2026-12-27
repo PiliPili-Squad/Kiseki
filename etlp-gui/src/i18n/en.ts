@@ -446,6 +446,10 @@ export const en: typeof zhCN = {
     ov_update_installing: "Installing the new version…",
     ov_update_completed: "Updated to {version}",
     ov_update_in_progress: "Update already in progress",
+    ov_update_rate_limited:
+        "GitHub rate limit reached. Try again later or switch network nodes.",
+    ov_update_checksum_mismatch:
+        "Update package checksum verification failed (SHA-256 mismatch). Installation cancelled; please retry.",
     sys_privacy: "Privacy",
     sys_no_progress: "Disable Progress Reporting",
     sys_no_progress_desc: "Do not report playback progress to the Emby/Jellyfin server",

@@ -405,6 +405,10 @@ export const pl: typeof zhCN = {
     ov_update_dismiss: "Pomiń tę wersję",
     ov_update_downloading: "Pobieranie aktualizacji…",
     ov_update_failed: "Błąd aktualizacji",
+    ov_update_rate_limited:
+        "Przekroczono limit zapytań GitHub. Spróbuj ponownie później lub zmień węzeł sieci.",
+    ov_update_checksum_mismatch:
+        "Weryfikacja integralności pakietu nie powiodła się (niezgodność SHA-256). Instalacja anulowana; spróbuj ponownie.",
     ov_update_extracting: "Rozpakowywanie aktualizacji…",
     ov_update_installing: "Instalowanie nowej wersji…",
     sys_privacy: "Prywatność",

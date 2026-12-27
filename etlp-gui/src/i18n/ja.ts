@@ -390,6 +390,10 @@ export const ja: typeof zhCN = {
     ov_update_dismiss: "このバージョンを無視",
     ov_update_downloading: "アップデートをダウンロード中…",
     ov_update_failed: "アップデート失敗",
+    ov_update_rate_limited:
+        "GitHub のリクエスト制限に達しました。しばらく待つか、ネットワークノードを切り替えて再試行してください。",
+    ov_update_checksum_mismatch:
+        "更新パッケージの整合性チェックに失敗しました（SHA-256 不一致）。インストールを中止しました。再試行してください。",
     ov_update_extracting: "アップデートを展開中…",
     ov_update_installing: "新しいバージョンをインストール中…",
     sys_privacy: "プライバシー",

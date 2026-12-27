@@ -898,6 +898,7 @@ fn schedule_window_destroy(app: &tauri::AppHandle) {
                         );
                     } else {
                         state.mark_main_window_not_ready();
+                        trim_idle_working_set();
                         tracing::info!(
                             "destroyed idle main window to release WebView memory"
                         );
@@ -910,6 +911,27 @@ fn schedule_window_destroy(app: &tauri::AppHandle) {
         }
     });
 }
+
+#[cfg(target_os = "windows")]
+fn trim_idle_working_set() {
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, SetProcessWorkingSetSize,
+    };
+
+    // SAFETY: `GetCurrentProcess()` returns the pseudo-handle for the current
+    // process, and passing `usize::MAX` (`(SIZE_T)-1`) for both limits is the
+    // documented Win32 hint asking the memory manager to trim idle pages from
+    // the working set without altering hard quotas.
+    let res = unsafe {
+        SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX)
+    };
+    if let Err(e) = res {
+        tracing::debug!(error = %e, "idle working set trim skipped");
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn trim_idle_working_set() {}
 
 fn show_about_modal(app: &tauri::AppHandle) {
     use tauri::Emitter as _;

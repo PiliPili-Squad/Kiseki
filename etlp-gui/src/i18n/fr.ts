@@ -411,6 +411,10 @@ export const fr: typeof zhCN = {
     ov_update_dismiss: "Ignorer cette version",
     ov_update_downloading: "Téléchargement de la mise à jour…",
     ov_update_failed: "Échec de la mise à jour",
+    ov_update_rate_limited:
+        "Limite de requêtes GitHub atteinte. Réessayez plus tard ou changez de nœud réseau.",
+    ov_update_checksum_mismatch:
+        "Échec de la vérification d’intégrité du paquet (SHA-256 incompatible). Installation annulée ; veuillez réessayer.",
     ov_update_extracting: "Extraction de la mise à jour…",
     ov_update_installing: "Installation de la nouvelle version…",
     sys_privacy: "Confidentialité",

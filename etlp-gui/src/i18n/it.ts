@@ -403,6 +403,10 @@ export const it: typeof zhCN = {
     ov_update_dismiss: "Ignora questa versione",
     ov_update_downloading: "Download aggiornamento in corso…",
     ov_update_failed: "Aggiornamento fallito",
+    ov_update_rate_limited:
+        "Limite di richieste GitHub raggiunto. Riprova più tardi o cambia nodo di rete.",
+    ov_update_checksum_mismatch:
+        "Verifica integrità del pacchetto non riuscita (SHA-256 non corrispondente). Installazione annullata; riprova.",
     ov_update_extracting: "Estrazione aggiornamento…",
     ov_update_installing: "Installazione della nuova versione…",
     sys_privacy: "Privacy",

@@ -526,6 +526,35 @@ impl HttpClient {
         }
         Ok(url.to_owned())
     }
+
+    /// Issue a `HEAD` request without following redirects and return the raw
+    /// HTTP status code alongside the `Location` header (if present).
+    ///
+    /// Unlike [`Self::get_json`] / [`Self::get_text`], non-2xx statuses (such
+    /// as `302`, `403`, `404`, `429`) are returned as `Ok((status, location))`
+    /// so callers can distinguish redirects, missing assets, and rate limits.
+    pub async fn head_probe(&self, url: &str) -> Result<(u16, Option<String>)> {
+        log_curl(&self.user_agent, "HEAD", url, &[], &[], None);
+        let net_start = std::time::Instant::now();
+        let rb = self.prepare(&self.no_follow, Method::HEAD, url, &[]);
+        let resp = self.send_with_retry(url, rb).await;
+        let elapsed = net_start.elapsed().as_millis();
+        tracing::debug!(
+            method = "HEAD_PROBE",
+            url,
+            elapsed_ms = elapsed,
+            ok = resp.is_ok(),
+            "http_elapsed"
+        );
+        let resp = resp?;
+        let status = resp.status().as_u16();
+        let location = resp
+            .headers()
+            .get(LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .map(ToOwned::to_owned);
+        Ok((status, location))
+    }
 }
 
 fn error_for_status(
@@ -744,5 +773,36 @@ mod tests {
         let url = format!("{}/direct", server.uri());
         let target = client.resolve_redirect(&url).await.expect("redirect");
         assert_eq!(target, url);
+    }
+
+    #[tokio::test]
+    async fn head_probe_returns_redirect_location_and_404_status() {
+        let server = MockServer::start().await;
+        Mock::given(method("HEAD"))
+            .and(path("/latest"))
+            .respond_with(ResponseTemplate::new(302).insert_header(
+                "location",
+                "https://github.com/PiliPili-Team/etlp/releases/tag/v0.4.0",
+            ))
+            .mount(&server)
+            .await;
+
+        let client = HttpClient::new().expect("client");
+        let (status, loc) = client
+            .head_probe(&format!("{}/latest", server.uri()))
+            .await
+            .expect("head_probe");
+        assert_eq!(status, 302);
+        assert_eq!(
+            loc.as_deref(),
+            Some("https://github.com/PiliPili-Team/etlp/releases/tag/v0.4.0")
+        );
+
+        let (missing_status, missing_loc) = client
+            .head_probe(&format!("{}/missing", server.uri()))
+            .await
+            .expect("head_probe missing");
+        assert_eq!(missing_status, 404);
+        assert!(missing_loc.is_none());
     }
 }

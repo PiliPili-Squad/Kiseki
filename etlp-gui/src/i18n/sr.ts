@@ -395,6 +395,10 @@ export const sr: typeof zhCN = {
     ov_update_dismiss: "Прескочи ову верзију",
     ov_update_downloading: "Преузимање ажурирања…",
     ov_update_failed: "Ажурирање неуспешно",
+    ov_update_rate_limited:
+        "Достигнуто је ограничење захтева за GitHub. Покушајте поново касније или промените мрежни чвор.",
+    ov_update_checksum_mismatch:
+        "Провера интегритета пакета није успела (SHA-256 се не поклапа). Инсталација је отказана; покушајте поново.",
     ov_update_extracting: "Распакивање ажурирања…",
     ov_update_installing: "Инсталирање нове верзије…",
     sys_privacy: "Приватност",

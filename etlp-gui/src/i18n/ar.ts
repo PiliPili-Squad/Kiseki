@@ -392,6 +392,9 @@ export const ar: typeof zhCN = {
     ov_update_dismiss: "تجاهل هذا الإصدار",
     ov_update_downloading: "جارٍ تنزيل التحديث…",
     ov_update_failed: "فشل التحديث",
+    ov_update_rate_limited: "تم بلوغ حد طلبات GitHub. حاول لاحقًا أو بدّل عقدة الشبكة.",
+    ov_update_checksum_mismatch:
+        "فشل التحقق من سلامة حزمة التحديث (عدم تطابق SHA-256). أُلغي التثبيت؛ يرجى المحاولة مجددًا.",
     ov_update_extracting: "جارٍ فك ضغط التحديث…",
     ov_update_installing: "جارٍ تثبيت الإصدار الجديد…",
     sys_privacy: "الخصوصية",

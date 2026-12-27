@@ -21,6 +21,7 @@ import { ACCENT_PALETTES, THEME_ACCENT_SWATCHES } from "../display";
 import { useI18n } from "../i18n";
 import type { I18nKey } from "../i18n";
 import type { MappingJumpIntent, UpdateInstallState } from "../App";
+import { mapUpdateError, recordAutoUpdateCheckNow } from "../updateHelpers";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -2414,9 +2415,10 @@ function SystemSection({
         setUpdateResult(null);
         try {
             const info = await invoke<UpdateInfo>("check_update");
+            recordAutoUpdateCheckNow();
             setUpdateResult(info);
-        } catch {
-            addToast(t("cfg_update_check_failed"), true);
+        } catch (e) {
+            addToast(mapUpdateError(e, t) ?? t("cfg_update_check_failed"), true);
         } finally {
             setChecking(false);
         }

@@ -389,6 +389,10 @@ export const ko: typeof zhCN = {
     ov_update_dismiss: "이 버전 무시",
     ov_update_downloading: "업데이트 다운로드 중…",
     ov_update_failed: "업데이트 실패",
+    ov_update_rate_limited:
+        "GitHub 요청 한도에 도달했습니다. 잠시 후 다시 시도하거나 네트워크 노드를 전환하세요.",
+    ov_update_checksum_mismatch:
+        "업데이트 패키지 무결성 확인에 실패했습니다(SHA-256 불일치). 설치가 취소되었습니다. 다시 시도하세요.",
     ov_update_extracting: "업데이트 압축 해제 중…",
     ov_update_installing: "새 버전 설치를 시작합니다…",
     sys_privacy: "개인정보",
