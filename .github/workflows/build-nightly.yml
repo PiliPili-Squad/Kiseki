@@ -15,7 +15,7 @@ env:
 
 jobs:
   prepare:
-    if: github.repository == 'PiliPili-Squad/etlp'
+    if: github.repository == 'PiliPili-Squad/Kiseki'
     name: Prepare Nightly Release
     concurrency:
       group: build-nightly-prepare-${{ github.ref }}
@@ -92,7 +92,7 @@ jobs:
 
   build:
     needs: prepare
-    if: github.repository == 'PiliPili-Squad/etlp' && needs.prepare.outputs.stale != 'true'
+    if: github.repository == 'PiliPili-Squad/Kiseki' && needs.prepare.outputs.stale != 'true'
     name: ${{ matrix.target_name }}
     concurrency:
       group: build-nightly-build-${{ github.ref }}-${{ matrix.target_name }}
@@ -115,7 +115,7 @@ jobs:
             platform: linux
             script: "bash scripts/build-linux-app.sh --arch amd64"
             asset_glob: "etlp-gui/src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage"
-            nightly_name: "Genshin_nightly_amd64.AppImage"
+            nightly_name: "Kiseki_nightly_amd64.AppImage"
           - os: windows-latest
             targets: x86_64-pc-windows-msvc
             target_name: windows-amd64
@@ -123,15 +123,15 @@ jobs:
             platform: windows
             script: "bash scripts/build-windows-app.sh --arch amd64"
             asset_glob: "etlp-gui/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe"
-            nightly_name: "Genshin_nightly_x64-setup.exe"
+            nightly_name: "Kiseki_nightly_x64-setup.exe"
           - os: windows-latest
             targets: x86_64-pc-windows-msvc
             target_name: windows-portable
             meta_target: windows-portable
             platform: windows
             script: "bash scripts/build-windows-portable.sh"
-            asset_glob: "dist/Genshin-portable-x64-*.zip"
-            nightly_name: "Genshin-portable-x64-nightly.zip"
+            asset_glob: "dist/Kiseki-portable-x64-*.zip"
+            nightly_name: "Kiseki-portable-x64-nightly.zip"
 
     steps:
       - uses: actions/checkout@v4
@@ -223,8 +223,8 @@ jobs:
             fi
           }
 
-          publish_arch arm64 aarch64-apple-darwin Genshin_nightly_aarch64.dmg macos-aarch64
-          publish_arch amd64 x86_64-apple-darwin Genshin_nightly_x64.dmg macos-x64
+          publish_arch arm64 aarch64-apple-darwin Kiseki_nightly_aarch64.dmg macos-aarch64
+          publish_arch amd64 x86_64-apple-darwin Kiseki_nightly_x64.dmg macos-x64
 
       - name: Build and publish asset
         if: matrix.platform != 'macos'
@@ -279,7 +279,7 @@ jobs:
 
   checksums:
     needs: [prepare, build]
-    if: ${{ always() && github.repository == 'PiliPili-Squad/etlp' && needs.prepare.result == 'success' && needs.prepare.outputs.stale != 'true' }}
+    if: ${{ always() && github.repository == 'PiliPili-Squad/Kiseki' && needs.prepare.result == 'success' && needs.prepare.outputs.stale != 'true' }}
     name: Update Nightly Checksums
     concurrency:
       group: build-nightly-checksums-${{ github.ref }}
@@ -315,12 +315,12 @@ jobs:
           cd artifacts
           find . -maxdepth 1 -type f \( -name "*.dmg" -o -name "*.AppImage" \
                          -o -name "*.exe" -o -name "*.zip" \) \
-            -exec sha512sum {} + | sort -k2 > ../etlp-nightly.sha512sum || true
+            -exec sha512sum {} + | sort -k2 > ../kiseki-nightly.sha512sum || true
           cd ..
 
-          if [ -s etlp-nightly.sha512sum ]; then
-            cat etlp-nightly.sha512sum
-            gh release upload nightly etlp-nightly.sha512sum --clobber --repo "${GITHUB_REPOSITORY}"
+          if [ -s kiseki-nightly.sha512sum ]; then
+            cat kiseki-nightly.sha512sum
+            gh release upload nightly kiseki-nightly.sha512sum --clobber --repo "${GITHUB_REPOSITORY}"
           else
             echo "::notice::No nightly artifacts available to checksum"
           fi

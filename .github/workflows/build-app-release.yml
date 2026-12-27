@@ -76,7 +76,7 @@ jobs:
             meta_target: windows-portable
             platform: windows
             script: "bash scripts/build-windows-portable.sh"
-            asset_glob: "dist/Genshin-portable-x64-*.zip"
+            asset_glob: "dist/Kiseki-portable-x64-*.zip"
 
     steps:
       - uses: actions/checkout@v4
@@ -224,13 +224,13 @@ jobs:
           cd artifacts
           find . -maxdepth 1 -type f \( -name "*.dmg" -o -name "*.AppImage" \
                          -o -name "*.exe" -o -name "*.zip" \) \
-            -exec sha512sum {} + | sort -k2 > ../etlp-gui.sha512sum || true
+            -exec sha512sum {} + | sort -k2 > ../kiseki-gui.sha512sum || true
           cd ..
 
-          if [ -s etlp-gui.sha512sum ]; then
+          if [ -s kiseki-gui.sha512sum ]; then
             echo "Checksums:"
-            cat etlp-gui.sha512sum
-            gh release upload "${GITHUB_REF_NAME}" etlp-gui.sha512sum --clobber --repo "${GITHUB_REPOSITORY}"
+            cat kiseki-gui.sha512sum
+            gh release upload "${GITHUB_REF_NAME}" kiseki-gui.sha512sum --clobber --repo "${GITHUB_REPOSITORY}"
           else
             echo "::notice::No GUI release artifacts available to checksum"
           fi

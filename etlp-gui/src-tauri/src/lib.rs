@@ -15,7 +15,7 @@ use tauri_plugin_autostart::MacosLauncher;
 use commands::GuiState;
 
 const MAIN_WINDOW_LABEL: &str = "main";
-const WINDOW_TITLE: &str = "Genshin";
+const WINDOW_TITLE: &str = "Kiseki";
 const DEFAULT_WINDOW_WIDTH: f64 = 1120.0;
 const DEFAULT_WINDOW_HEIGHT: f64 = 700.0;
 const MIN_WINDOW_WIDTH: f64 = 900.0;
@@ -77,7 +77,7 @@ impl TrayLabels {
     fn detect() -> Self {
         if sys_is_chinese() {
             Self {
-                tooltip: "原神",
+                tooltip: "Kiseki",
                 show: "显示主窗口",
                 reload: "重载配置",
                 about: "关于",
@@ -85,7 +85,7 @@ impl TrayLabels {
             }
         } else {
             Self {
-                tooltip: "Genshin",
+                tooltip: "Kiseki",
                 show: "Show Window",
                 reload: "Reload Config",
                 about: "About",
@@ -199,7 +199,7 @@ fn ensure_portable_aumid(app: &tauri::AppHandle) {
             include_bytes!("../../public/app-icon.png");
         let cfg = app.config();
         let identifier = cfg.identifier.as_str();
-        let display_name = cfg.product_name.as_deref().unwrap_or("etlp");
+        let display_name = cfg.product_name.as_deref().unwrap_or("Kiseki");
         let icon_uri = etlp_server::platform::data_dir().and_then(|dir| {
             let path = dir.join("app_icon.png");
             if !path.exists()
@@ -757,6 +757,276 @@ fn remove_legacy_login_item() -> std::io::Result<()> {
     Ok(())
 }
 
+const KISEKI_AUTOSTART_MIGRATED_MARKER: &str = ".autostart_kiseki_migrated";
+const KISEKI_INHERIT_AUTOSTART_MARKER: &str = ".inherit_autostart";
+
+/// One-time cross-brand autostart takeover from legacy `Genshin` / `etlp`
+/// registrations to `Kiseki` across Windows (NSIS & Portable), macOS, and Linux.
+///
+/// Uses `etlp_server::platform::config_dir()` (`<exe_dir>\config` in Windows
+/// Portable mode, `%APPDATA%\kiseki` / `~/.config/kiseki` in installed mode).
+///
+/// Always enables Kiseki autostart FIRST and confirms success before removing
+/// legacy OS entries so a failed enable never silently drops user autostart.
+fn migrate_kiseki_autostart(app: &tauri::AppHandle) {
+    let Some(cfg_dir) = etlp_server::platform::config_dir() else {
+        return;
+    };
+    migrate_kiseki_autostart_in_dir(
+        &cfg_dir,
+        has_legacy_kiseki_autostart,
+        || {
+            use tauri_plugin_autostart::ManagerExt as _;
+            let launcher = app.autolaunch();
+            if launcher.is_enabled().unwrap_or(false) {
+                Ok(())
+            } else {
+                launcher.enable().map_err(|e| e.to_string())
+            }
+        },
+        remove_legacy_kiseki_autostart,
+    );
+}
+
+fn migrate_kiseki_autostart_in_dir<FDetect, FEnable, FRemove>(
+    cfg_dir: &std::path::Path,
+    detect_legacy_os: FDetect,
+    enable_kiseki: FEnable,
+    remove_legacy_os: FRemove,
+) where
+    FDetect: FnOnce() -> bool,
+    FEnable: FnOnce() -> Result<(), String>,
+    FRemove: FnOnce() -> Result<(), String>,
+{
+    let marker = cfg_dir.join(KISEKI_AUTOSTART_MIGRATED_MARKER);
+    if marker.exists() {
+        return;
+    }
+
+    if let Err(e) = std::fs::create_dir_all(cfg_dir) {
+        eprintln!("[kiseki] autostart migration mkdir failed: {e}");
+        return;
+    }
+
+    let inherit_marker = cfg_dir.join(KISEKI_INHERIT_AUTOSTART_MARKER);
+    let had_inherit_marker = inherit_marker.exists();
+    let had_legacy_os_entry = detect_legacy_os();
+
+    let mut migration_complete = true;
+    if had_inherit_marker || had_legacy_os_entry {
+        match enable_kiseki() {
+            Ok(()) => {
+                if had_legacy_os_entry && let Err(e) = remove_legacy_os() {
+                    eprintln!("[kiseki] legacy autostart cleanup failed: {e}");
+                    // Retry cleanup on next launch (enable_kiseki is idempotent).
+                    migration_complete = false;
+                }
+                if had_inherit_marker {
+                    let _ = std::fs::remove_file(&inherit_marker);
+                }
+            }
+            Err(e) => {
+                eprintln!("[kiseki] autostart takeover enable failed: {e}");
+                migration_complete = false;
+            }
+        }
+    }
+
+    if migration_complete && let Err(e) = std::fs::write(&marker, b"1") {
+        eprintln!("[kiseki] autostart migration marker write failed: {e}");
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn has_legacy_kiseki_autostart() -> bool {
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegOpenKeyExW,
+        RegQueryValueExW,
+    };
+    use windows::core::w;
+
+    let mut hkey = HKEY::default();
+    // SAFETY: opening HKCU Run key read-only with static wide literals.
+    let opened = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            Some(0),
+            KEY_READ,
+            &mut hkey,
+        )
+    };
+    if opened.is_err() {
+        return false;
+    }
+
+    let mut byte_len: u32 = 0;
+    // SAFETY: probing existence of legacy "Genshin" Run value on valid hkey.
+    let status = unsafe {
+        RegQueryValueExW(
+            hkey,
+            w!("Genshin"),
+            None,
+            None,
+            None,
+            Some(&mut byte_len),
+        )
+    };
+    // SAFETY: closing handle opened above.
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    status.is_ok()
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn remove_legacy_kiseki_autostart() -> Result<(), String> {
+    use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, RegCloseKey, RegDeleteValueW,
+        RegOpenKeyExW,
+    };
+    use windows::core::w;
+
+    let mut hkey = HKEY::default();
+    // SAFETY: opening HKCU Run key for deleting legacy "Genshin" value.
+    let opened = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            Some(0),
+            KEY_SET_VALUE,
+            &mut hkey,
+        )
+    };
+    if opened.is_err() {
+        return Err(format!("open HKCU Run key: {opened:?}"));
+    }
+
+    // SAFETY: deleting legacy "Genshin" Run value on valid hkey.
+    let status = unsafe { RegDeleteValueW(hkey, w!("Genshin")) };
+    // SAFETY: closing handle opened above.
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    if status.is_ok() || status == ERROR_FILE_NOT_FOUND {
+        Ok(())
+    } else {
+        Err(format!("delete HKCU Run\\Genshin: {status:?}"))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn legacy_macos_launch_agents() -> Vec<std::path::PathBuf> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    let dir = home.join("Library").join("LaunchAgents");
+    ["Genshin.plist", "com.pilipili.etlp.plist", "etlp.plist"]
+        .into_iter()
+        .map(|name| dir.join(name))
+        .filter(|p| p.exists())
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn has_legacy_kiseki_autostart() -> bool {
+    !legacy_macos_launch_agents().is_empty()
+}
+
+#[cfg(target_os = "macos")]
+fn remove_legacy_kiseki_autostart() -> Result<(), String> {
+    let mut first_err: Option<String> = None;
+    for plist in legacy_macos_launch_agents() {
+        let _ = std::process::Command::new("launchctl")
+            .arg("unload")
+            .arg(&plist)
+            .status();
+        if let Err(e) = std::fs::remove_file(&plist)
+            && first_err.is_none()
+        {
+            first_err = Some(format!("remove {}: {e}", plist.display()));
+        }
+    }
+    let _ = remove_legacy_login_item();
+    match first_err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn legacy_linux_autostart_files() -> Vec<std::path::PathBuf> {
+    // `auto-launch` 0.5 hardcodes `~/.config/autostart` and ignores
+    // `XDG_CONFIG_HOME`, so scan both `~/.config/autostart` and
+    // `$XDG_CONFIG_HOME/autostart` (deduplicated).
+    let mut dirs_to_check = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        dirs_to_check.push(home.join(".config").join("autostart"));
+    }
+    if let Some(cfg_base) = dirs::config_dir() {
+        let xdg_dir = cfg_base.join("autostart");
+        if !dirs_to_check.contains(&xdg_dir) {
+            dirs_to_check.push(xdg_dir);
+        }
+    }
+    let mut found = Vec::new();
+    for dir in dirs_to_check {
+        for name in [
+            "Genshin.desktop",
+            "etlp.desktop",
+            "com.pilipili.etlp.desktop",
+        ] {
+            let candidate = dir.join(name);
+            if candidate.exists() && !found.contains(&candidate) {
+                found.push(candidate);
+            }
+        }
+    }
+    found
+}
+
+#[cfg(target_os = "linux")]
+fn has_legacy_kiseki_autostart() -> bool {
+    !legacy_linux_autostart_files().is_empty()
+}
+
+#[cfg(target_os = "linux")]
+fn remove_legacy_kiseki_autostart() -> Result<(), String> {
+    let mut first_err: Option<String> = None;
+    for desktop in legacy_linux_autostart_files() {
+        if let Err(e) = std::fs::remove_file(&desktop)
+            && first_err.is_none()
+        {
+            first_err = Some(format!("remove {}: {e}", desktop.display()));
+        }
+    }
+    match first_err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux"
+)))]
+fn has_legacy_kiseki_autostart() -> bool {
+    false
+}
+
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux"
+)))]
+fn remove_legacy_kiseki_autostart() -> Result<(), String> {
+    Ok(())
+}
+
 /// Show or hide the macOS dock icon by switching the activation policy.
 ///
 /// `Regular` shows the dock icon; `Accessory` hides it so the app keeps running
@@ -1229,6 +1499,11 @@ pub fn run() {
         unsafe { std::env::set_var(etlp_server::platform::ENV_PORTABLE, "1") };
     }
 
+    // Losslessly migrate legacy non-portable `etlp` config and data directories
+    // into `kiseki` BEFORE creating any directories, opening logs, or reading
+    // config. No-op in Windows Portable mode.
+    etlp_server::platform::migrate_legacy_etlp_dirs();
+
     // Initialise logging to a file in the data directory so the Logs tab can
     // tail it. Do this before any Tauri threads start.
     let data_dir = etlp_server::platform::data_dir()
@@ -1358,6 +1633,11 @@ pub fn run() {
             // source of truth and there is no per-startup reconcile.
             migrate_autostart(app.handle(), want_autostart);
 
+            // One-time cross-brand autostart takeover from legacy `Genshin` /
+            // `etlp` entries to `Kiseki` (covers Windows NSIS & Portable,
+            // macOS LaunchAgent, and Linux autostart desktop entries).
+            migrate_kiseki_autostart(app.handle());
+
             // Keep the portable autostart registry entry pointing at the
             // current exe location (no-op on non-Windows / non-portable).
             refresh_portable_autostart(app.handle());
@@ -1484,7 +1764,7 @@ pub fn run() {
                                 let notify_handle = app_handle.clone();
                                 drop(tauri::async_runtime::spawn_blocking(
                                     move || {
-                                        notify(&notify_handle, "etlp", &body);
+                                        notify(&notify_handle, "Kiseki", &body);
                                     },
                                 ));
                             }
@@ -1594,5 +1874,136 @@ pub fn run() {
             eprintln!("[etlp] fatal: failed to run application: {e}");
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod autostart_migration_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn portable_config_dir_takes_over_legacy_run_key_and_writes_marker() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let portable_cfg = dir.path().join("config");
+        let enabled = Cell::new(false);
+        let removed = Cell::new(false);
+
+        migrate_kiseki_autostart_in_dir(
+            &portable_cfg,
+            || true,
+            || {
+                enabled.set(true);
+                Ok(())
+            },
+            || {
+                assert!(
+                    enabled.get(),
+                    "Kiseki autostart must be enabled before removing legacy entry"
+                );
+                removed.set(true);
+                Ok(())
+            },
+        );
+
+        assert!(enabled.get());
+        assert!(removed.get());
+        assert!(
+            portable_cfg
+                .join(KISEKI_AUTOSTART_MIGRATED_MARKER)
+                .is_file()
+        );
+
+        // Second invocation is an idempotent no-op.
+        let ran_again = Cell::new(false);
+        migrate_kiseki_autostart_in_dir(
+            &portable_cfg,
+            || {
+                ran_again.set(true);
+                true
+            },
+            || Ok(()),
+            || Ok(()),
+        );
+        assert!(!ran_again.get());
+    }
+
+    #[test]
+    fn nsis_inherit_marker_enables_autostart_and_cleans_up_marker() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg = dir.path().join("kiseki");
+        std::fs::create_dir_all(&cfg).expect("mkdir");
+        std::fs::write(cfg.join(KISEKI_INHERIT_AUTOSTART_MARKER), b"1")
+            .expect("write inherit marker");
+
+        let enabled = Cell::new(false);
+        let removed = Cell::new(false);
+
+        migrate_kiseki_autostart_in_dir(
+            &cfg,
+            || false,
+            || {
+                enabled.set(true);
+                Ok(())
+            },
+            || {
+                removed.set(true);
+                Ok(())
+            },
+        );
+
+        assert!(enabled.get());
+        assert!(!removed.get());
+        assert!(!cfg.join(KISEKI_INHERIT_AUTOSTART_MARKER).exists());
+        assert!(cfg.join(KISEKI_AUTOSTART_MIGRATED_MARKER).is_file());
+    }
+
+    #[test]
+    fn failed_enable_preserves_legacy_entry_and_defers_marker() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg = dir.path().join("config");
+        let removed = Cell::new(false);
+
+        migrate_kiseki_autostart_in_dir(
+            &cfg,
+            || true,
+            || Err("access denied".to_owned()),
+            || {
+                removed.set(true);
+                Ok(())
+            },
+        );
+
+        assert!(
+            !removed.get(),
+            "legacy autostart must NOT be deleted when enabling Kiseki fails"
+        );
+        assert!(
+            !cfg.join(KISEKI_AUTOSTART_MIGRATED_MARKER).exists(),
+            "marker must NOT be written so next launch retries takeover"
+        );
+    }
+
+    #[test]
+    fn failed_remove_defers_marker_so_next_launch_retries_cleanup() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg = dir.path().join("config");
+        let enabled = Cell::new(false);
+
+        migrate_kiseki_autostart_in_dir(
+            &cfg,
+            || true,
+            || {
+                enabled.set(true);
+                Ok(())
+            },
+            || Err("permission denied".to_owned()),
+        );
+
+        assert!(enabled.get());
+        assert!(
+            !cfg.join(KISEKI_AUTOSTART_MIGRATED_MARKER).exists(),
+            "marker must NOT be written when legacy cleanup fails"
+        );
     }
 }

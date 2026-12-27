@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # build-windows-binary.sh
-# Build the etlp binary for Windows (x86_64 MSVC).
+# Build the Kiseki CLI binary (etlp) for Windows (x86_64 MSVC).
 #
 # Run in Git Bash on Windows. Requires MSVC build tools and Rust.
 # Usage: bash scripts/build-windows-binary.sh [--arch amd64] [--dry-run] [--help]
@@ -18,7 +18,7 @@ ARCH="amd64"
 
 show_help() {
     cat <<'EOF'
-build-windows-binary.sh — Build etlp binary for Windows (x86_64 MSVC)
+build-windows-binary.sh — Build Kiseki CLI binary (etlp) for Windows (x86_64 MSVC)
 
 USAGE
     bash scripts/build-windows-binary.sh [OPTIONS]

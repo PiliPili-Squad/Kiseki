@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # build-binary.sh
-# Shared functions for etlp binary build scripts.
+# Shared functions for Kiseki CLI binary build scripts (crate: etlp).
 #
 # Source this file; do not execute it directly.
 # shellcheck disable=SC2034

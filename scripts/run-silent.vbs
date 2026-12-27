@@ -1,5 +1,5 @@
 ' run-silent.vbs
-' Launch etlp.exe without a console window on Windows.
+' Launch the Kiseki CLI binary (etlp.exe) without a console window on Windows.
 '
 ' Place this file in the Windows Startup folder for autostart:
 '   %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\

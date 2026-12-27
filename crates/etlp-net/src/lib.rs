@@ -27,7 +27,7 @@ pub use etlp_core::{UA_DOWNLOAD, UA_ETLP, UA_PREFETCH};
 
 /// `X-Emby-Client` / `X-Emby-Device-Name` header value sent with every
 /// Emby / Jellyfin progress report.
-pub const DEVICE_NAME: &str = "Genshin";
+pub const DEVICE_NAME: &str = "Kiseki";
 
 /// Errors from proxy configuration parsing.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -64,9 +64,9 @@ mod tests {
     #[test]
     fn ua_constants_reexported_with_version() {
         // Re-exported from etlp-core in `Product/Version` form.
-        assert!(UA_ETLP.starts_with("etlp/"));
-        assert!(UA_PREFETCH.starts_with("etlp-prefetch/"));
-        assert!(UA_DOWNLOAD.starts_with("etlp-download/"));
+        assert!(UA_ETLP.starts_with("Kiseki/"));
+        assert!(UA_PREFETCH.starts_with("Kiseki-prefetch/"));
+        assert!(UA_DOWNLOAD.starts_with("Kiseki-download/"));
     }
 
     #[test]

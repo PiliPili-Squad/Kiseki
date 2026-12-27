@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # build-linux-binary.sh
-# Build the etlp binary for Linux (musl static).
+# Build the Kiseki CLI binary (etlp) for Linux (musl static).
 #
 # Usage: bash scripts/build-linux-binary.sh [--arch amd64|arm64|all] [--dry-run] [--help]
 
@@ -15,7 +15,7 @@ ARCH="native"
 
 show_help() {
     cat <<'EOF'
-build-linux-binary.sh — Build etlp binary for Linux (musl static)
+build-linux-binary.sh — Build Kiseki CLI binary (etlp) for Linux (musl static)
 
 USAGE
     bash scripts/build-linux-binary.sh [OPTIONS]

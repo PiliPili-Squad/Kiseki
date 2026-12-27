@@ -1,11 +1,11 @@
 // ==UserScript==
-// @name         etlp
-// @name:zh-CN   etlp
+// @name         Kiseki
+// @name:zh-CN   Kiseki
 // @namespace    https://github.com/PiliPili-Team/etlp
-// @version      2026.12.23
-// @description  Send Emby, Jellyfin, and Plex playback to etlp.
-// @author       PiliPili-Team
-// @icon         data:image/png;base64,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
+// @version      2026.12.27
+// @description  Send Emby, Jellyfin, and Plex playback to Kiseki.
+// @author       PiliPili-Squad
+// @icon         data:image/png;base64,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
 // @match        *://*/web/index.html*
 // @match        *://*/*/web/index.html*
 // @match        *://*/web/
@@ -36,88 +36,84 @@
     "use strict";
 
     const IDS = Object.freeze({
-        runtime: "__etlp_userscript_runtime__",
-        notice: "etlp-notice",
-        noticeStyle: "etlp-notice-style",
+        runtimeKiseki: "__kiseki_userscript_runtime__",
+        runtimeLegacy: "__etlp_userscript_runtime__",
+        notice: "kiseki-notice",
+        noticeStyle: "kiseki-notice-style",
     });
 
     const ICON_BASE64 =
-        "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";
+        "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" +
+        "AAAASUVORK5CYII=";
 
     const ASSETS = Object.freeze({
         icon: `data:image/png;base64,${ICON_BASE64}`,
@@ -131,13 +127,13 @@
 
     const TEXT = Object.freeze({
         "zh-Hans": {
-            normalTitle: "原神启动！",
-            normalBody: "旅行者，我们去那边看看吧！",
-            serviceTitle: "原神启动不能！",
-            serviceBody: "旅行者，您需要先开启服务！",
-            serviceHelp: "旅行者，我们先把服务打开吧！",
-            errorTitle: "原神启动不能！",
-            errorBody: "以普遍理性而言，旅行者，配套程序存在某些问题。",
+            normalTitle: "Kiseki 启动！",
+            normalBody: "正在将播放请求交给 Kiseki 处理。",
+            serviceTitle: "无法连接 Kiseki",
+            serviceBody: "请先启动 Kiseki 配套程序。",
+            serviceHelp: "请先打开 Kiseki 服务，再重新尝试播放。",
+            errorTitle: "无法连接 Kiseki",
+            errorBody: "Kiseki 配套程序出现问题，请检查后重试。",
             portTitle: "端口设置",
             portBody: "脚本端口必须和配套程序设置端口一致。",
             invalidPort: "端口无效，请输入 1 到 65535 之间的整数。",
@@ -148,10 +144,10 @@
             seriesHidden: "已隐藏该电视剧。SeriesId={id}",
             seriesExists: "该电视剧已在隐藏列表中。",
             seriesReset: "已重置隐藏设置，刷新页面后生效。",
-            trailer: "etlp 不支持 Trailers 插件，请禁用后再试。",
+            trailer: "Kiseki 不支持 Trailers 插件，请禁用后再试。",
             menuCurrentPort: "当前端口：{port}（必须和配套程序设置端口一致）",
             menuPortNotice: "当前脚本端口：{port}",
-            menuSetPort: "设置 etlp 端口",
+            menuSetPort: "设置 Kiseki 端口",
             menuResetPort: "重置端口为 58000",
             menuServerScript: "当前服务端脚本",
             menuMountDisk: "挂载磁盘模式",
@@ -161,16 +157,16 @@
             menuHideSeries: "继续观看：隐藏当前电视剧",
             menuResetSeries: "继续观看：重置隐藏电视剧",
             portPrompt:
-                "请输入 etlp 端口。\n脚本端口必须和配套程序设置端口一致。",
+                "请输入 Kiseki 端口。\n脚本端口必须和配套程序设置端口一致。",
         },
         "zh-Hant": {
-            normalTitle: "原神啟動！",
-            normalBody: "旅行者，我們去那邊看看吧！",
-            serviceTitle: "原神啟動不能！",
-            serviceBody: "旅行者，您需要先開啟服務！",
-            serviceHelp: "旅行者，我們先把服務打開吧！",
-            errorTitle: "原神啟動不能！",
-            errorBody: "以普遍理性而言，旅行者，配套程式存在某些問題。",
+            normalTitle: "Kiseki 啟動！",
+            normalBody: "正在將播放請求交給 Kiseki 處理。",
+            serviceTitle: "無法連線 Kiseki",
+            serviceBody: "請先啟動 Kiseki 配套程式。",
+            serviceHelp: "請先開啟 Kiseki 服務，再重新嘗試播放。",
+            errorTitle: "無法連線 Kiseki",
+            errorBody: "Kiseki 配套程式發生問題，請檢查後重試。",
             portTitle: "連接埠設定",
             portBody: "腳本連接埠必須和配套程式設定連接埠一致。",
             invalidPort: "連接埠無效，請輸入 1 到 65535 之間的整數。",
@@ -183,11 +179,11 @@
             seriesHidden: "已隱藏該電視劇。SeriesId={id}",
             seriesExists: "該電視劇已在隱藏列表中。",
             seriesReset: "已重置隱藏設定，重新整理頁面後生效。",
-            trailer: "etlp 不支援 Trailers 外掛，請停用後再試。",
+            trailer: "Kiseki 不支援 Trailers 外掛，請停用後再試。",
             menuCurrentPort:
                 "目前連接埠：{port}（必須和配套程式設定連接埠一致）",
             menuPortNotice: "目前腳本連接埠：{port}",
-            menuSetPort: "設定 etlp 連接埠",
+            menuSetPort: "設定 Kiseki 連接埠",
             menuResetPort: "重設連接埠為 58000",
             menuServerScript: "目前伺服器腳本",
             menuMountDisk: "掛載磁碟模式",
@@ -197,18 +193,18 @@
             menuHideSeries: "繼續觀看：隱藏目前電視劇",
             menuResetSeries: "繼續觀看：重設隱藏電視劇",
             portPrompt:
-                "請輸入 etlp 連接埠。\n" +
+                "請輸入 Kiseki 連接埠。\n" +
                 "腳本連接埠必須和配套程式設定連接埠一致。",
         },
         en: {
-            normalTitle: "Genshin Impact, start!",
-            normalBody: "Traveler, let's go take a look over there!",
-            serviceTitle: "Genshin Impact cannot start!",
-            serviceBody: "Traveler, please start the service first!",
-            serviceHelp: "Traveler, let's open the service first!",
-            errorTitle: "Genshin Impact cannot start!",
+            normalTitle: "Kiseki, start!",
+            normalBody: "Handing playback over to Kiseki.",
+            serviceTitle: "Cannot connect to Kiseki",
+            serviceBody: "Please start the Kiseki companion app first.",
+            serviceHelp: "Open the Kiseki service first, then try again.",
+            errorTitle: "Cannot connect to Kiseki",
             errorBody:
-                "In common rational terms, Traveler, the companion app has a problem.",
+                "The Kiseki companion app has a problem. Check it and try again.",
             portTitle: "Port setting",
             portBody:
                 "The userscript port must match the companion app port setting.",
@@ -221,11 +217,11 @@
             seriesHidden: "Series hidden. SeriesId={id}",
             seriesExists: "This series is already hidden.",
             seriesReset: "Hidden series settings reset. Refresh the page to apply.",
-            trailer: "etlp does not support the Trailers plugin. Disable it first.",
+            trailer: "Kiseki does not support the Trailers plugin. Disable it first.",
             menuCurrentPort:
                 "Current port: {port} (must match the companion app port)",
             menuPortNotice: "Current userscript port: {port}",
-            menuSetPort: "Set etlp port",
+            menuSetPort: "Set Kiseki port",
             menuResetPort: "Reset port to 58000",
             menuServerScript: "Current server script",
             menuMountDisk: "Mount disk mode",
@@ -235,13 +231,14 @@
             menuHideSeries: "Resume: hide this series",
             menuResetSeries: "Resume: reset hidden series",
             portPrompt:
-                "Enter the etlp port.\nIt must match the companion app port setting.",
+                "Enter the Kiseki port.\nIt must match the companion app port setting.",
         },
     });
 
     const ROUTES = Object.freeze({
-        embyPrimary: "etlp",
-        embyLegacy: "embyToLocalPlayer",
+        embyPrimary: "kiseki",
+        embyLegacy: "etlp",
+        embyFallback: "embyToLocalPlayer",
         plex: "plexToLocalPlayer",
         openFolder: "openFolder",
     });
@@ -249,12 +246,21 @@
     const STORAGE = Object.freeze({
         webPlayerEnabled: "webPlayerEnable",
         mountDiskEnabled: "mountDiskEnable",
-        crackFullPath: "etlpCrackFullPath",
-        resumeHideEnabled: "etlpResumeHideSomeSeries",
-        resumeCacheIds: "etlpCacheResumeIds",
-        hiddenSeriesIds: "etlpResumeHideSeriesIds",
-        localPort: "etlpLocalPort",
-        logLevel: "etlpLogLevel",
+        crackFullPath: "kisekiCrackFullPath",
+        resumeHideEnabled: "kisekiResumeHideSomeSeries",
+        resumeCacheIds: "kisekiCacheResumeIds",
+        hiddenSeriesIds: "kisekiResumeHideSeriesIds",
+        localPort: "kisekiLocalPort",
+        logLevel: "kisekiLogLevel",
+    });
+
+    const LEGACY_STORAGE_KEYS = Object.freeze({
+        [STORAGE.crackFullPath]: "etlpCrackFullPath",
+        [STORAGE.resumeHideEnabled]: "etlpResumeHideSomeSeries",
+        [STORAGE.resumeCacheIds]: "etlpCacheResumeIds",
+        [STORAGE.hiddenSeriesIds]: "etlpResumeHideSeriesIds",
+        [STORAGE.localPort]: "etlpLocalPort",
+        [STORAGE.logLevel]: "etlpLogLevel",
     });
 
     const SETTINGS = {
@@ -300,7 +306,27 @@
     const rawSend = XMLHttpRequest.prototype.send;
     const rawSetHeader = XMLHttpRequest.prototype.setRequestHeader;
 
-    const runtime = hostWindow[IDS.runtime] || {
+    const existingKisekiRuntime = hostWindow[IDS.runtimeKiseki] || null;
+    const existingLegacyRuntime = hostWindow[IDS.runtimeLegacy] || null;
+    const existingRuntime = existingKisekiRuntime || existingLegacyRuntime || null;
+
+    if (existingRuntime && existingRuntime.installed) {
+        if (!existingKisekiRuntime && existingLegacyRuntime) {
+            log(
+                "info",
+                "bootstrap",
+                "Legacy etlp userscript runtime is already active; " +
+                    "skipping mount to avoid duplicate playback interception. " +
+                    "Remove the old etlp userscript if both are installed.",
+                {}
+            );
+        } else {
+            log("info", "bootstrap", "Script is already installed.", {});
+        }
+        return;
+    }
+
+    const runtime = existingRuntime || {
         installed: false,
         firstPlay: true,
         menus: [],
@@ -323,13 +349,8 @@
         playbackErrorSuppressObserver: null,
     };
 
-    hostWindow[IDS.runtime] = runtime;
-
-    if (runtime.installed) {
-        log("info", "bootstrap", "Script is already installed.", {});
-        return;
-    }
-
+    hostWindow[IDS.runtimeKiseki] = runtime;
+    hostWindow[IDS.runtimeLegacy] = runtime;
     runtime.installed = true;
 
     function log(level, domain, message, detail) {
@@ -338,7 +359,7 @@
             return;
         }
 
-        const prefix = `etlp ${level} ${domain}`;
+        const prefix = `kiseki ${level} ${domain}`;
         const output = detail === undefined ? [message] : [message, detail];
         console.log(`%c${prefix}`, LOG_STYLE[level] || LOG_STYLE.info, ...output);
     }
@@ -346,7 +367,22 @@
     function readLocal(key, fallback) {
         try {
             const value = localStorage.getItem(key);
-            return value === null ? fallback : value;
+            if (value !== null) {
+                return value;
+            }
+            const legacyKey = LEGACY_STORAGE_KEYS[key];
+            if (legacyKey) {
+                const legacyValue = localStorage.getItem(legacyKey);
+                if (legacyValue !== null) {
+                    try {
+                        localStorage.setItem(key, legacyValue);
+                    } catch (_error) {
+                        // Keep using the legacy value even if caching fails.
+                    }
+                    return legacyValue;
+                }
+            }
+            return fallback;
         } catch (error) {
             log("error", "storage", "Failed to read localStorage.", { key, error });
             return fallback;
@@ -366,6 +402,10 @@
     function deleteLocal(key) {
         try {
             localStorage.removeItem(key);
+            const legacyKey = LEGACY_STORAGE_KEYS[key];
+            if (legacyKey) {
+                localStorage.removeItem(legacyKey);
+            }
             return true;
         } catch (error) {
             log("error", "storage", "Failed to delete localStorage.", { key, error });
@@ -378,7 +418,23 @@
             if (typeof GM_getValue !== "function") {
                 return fallback;
             }
-            return GM_getValue(key, fallback);
+            const current = GM_getValue(key, undefined);
+            if (current !== undefined) {
+                return current;
+            }
+            const legacyKey = LEGACY_STORAGE_KEYS[key];
+            if (legacyKey) {
+                const legacyValue = GM_getValue(legacyKey, undefined);
+                if (legacyValue !== undefined) {
+                    writeGm(key, legacyValue);
+                    log("info", "storage", "Migrated legacy userscript setting.", {
+                        key,
+                        legacyKey,
+                    });
+                    return legacyValue;
+                }
+            }
+            return fallback;
         } catch (error) {
             log("error", "storage", "Failed to read userscript storage.", {
                 key,
@@ -407,6 +463,10 @@
         try {
             if (typeof GM_deleteValue === "function") {
                 GM_deleteValue(key);
+                const legacyKey = LEGACY_STORAGE_KEYS[key];
+                if (legacyKey) {
+                    GM_deleteValue(legacyKey);
+                }
             }
             return true;
         } catch (error) {
@@ -418,8 +478,44 @@
         }
     }
 
+    function migrateLegacyGmStorage() {
+        if (
+            typeof GM_getValue !== "function" ||
+            typeof GM_setValue !== "function"
+        ) {
+            return;
+        }
+        for (const [key, legacyKey] of Object.entries(LEGACY_STORAGE_KEYS)) {
+            try {
+                const current = GM_getValue(key, undefined);
+                if (current !== undefined) {
+                    continue;
+                }
+                const legacyValue = GM_getValue(legacyKey, undefined);
+                if (legacyValue !== undefined) {
+                    GM_setValue(key, legacyValue);
+                    log("info", "storage", "Migrated legacy userscript setting.", {
+                        key,
+                        legacyKey,
+                    });
+                }
+            } catch (error) {
+                log("error", "storage", "Failed to migrate legacy setting.", {
+                    key,
+                    legacyKey,
+                    error,
+                });
+            }
+        }
+    }
+
     function syncSettings() {
-        const rawLevel = readLocal(STORAGE.logLevel, String(SETTINGS.logLevel));
+        migrateLegacyGmStorage();
+        const gmLevel = readGm(STORAGE.logLevel, undefined);
+        const rawLevel =
+            gmLevel !== undefined
+                ? String(gmLevel)
+                : readLocal(STORAGE.logLevel, String(SETTINGS.logLevel));
         const parsedLevel = Number.parseInt(rawLevel, 10);
         if (Number.isInteger(parsedLevel) && parsedLevel >= 1 && parsedLevel <= 4) {
             SETTINGS.logLevel = parsedLevel;
@@ -491,16 +587,31 @@
             return Promise.resolve(null);
         }
 
-        const usesLegacyShape = route !== ROUTES.embyPrimary;
-        return postLocalRoute(data, route, usesLegacyShape).catch((firstError) => {
-            if (route !== ROUTES.embyPrimary) {
-                throw firstError;
-            }
+        if (route === ROUTES.embyPrimary) {
+            return postLocalWithFallback(data, [
+                ROUTES.embyPrimary,
+                ROUTES.embyLegacy,
+                ROUTES.embyFallback,
+            ]);
+        }
 
-            log("info", "route", "Primary route failed, trying legacy route.", {
-                error: firstError,
+        return postLocalRoute(data, route, true);
+    }
+
+    function postLocalWithFallback(data, routes) {
+        const route = routes[0];
+        const remaining = routes.slice(1);
+        const withTrailingSlash = route !== ROUTES.embyPrimary;
+        return postLocalRoute(data, route, withTrailingSlash).catch((error) => {
+            if (remaining.length === 0) {
+                throw error;
+            }
+            log("info", "route", "Route failed, trying fallback route.", {
+                from: route,
+                to: remaining[0],
+                error,
             });
-            return postLocalRoute(data, ROUTES.embyLegacy, true);
+            return postLocalWithFallback(data, remaining);
         });
     }
 
@@ -699,11 +810,11 @@
         }
 
         const cssText = `
-@keyframes etlpNoticeIn {
+@keyframes kisekiNoticeIn {
     from { opacity: 0; transform: translate3d(24px, 12px, 0) scale(0.98); }
     to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
-@keyframes etlpNoticeOut {
+@keyframes kisekiNoticeOut {
     from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
     to { opacity: 0; transform: translate3d(18px, 8px, 0) scale(0.98); }
 }
@@ -719,28 +830,28 @@
     color: #ffffff;
     background: #111827;
     box-shadow: 0 22px 50px rgba(0, 0, 0, 0.34);
-    animation: etlpNoticeIn 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    animation: kisekiNoticeIn 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
-#${IDS.notice}.etlp-notice-hide {
-    animation: etlpNoticeOut 180ms ease-in forwards;
+#${IDS.notice}.kiseki-notice-hide {
+    animation: kisekiNoticeOut 180ms ease-in forwards;
 }
-.etlp-notice-bg {
+.kiseki-notice-bg {
     position: absolute;
     inset: -28px;
-    background-image: var(--etlp-notice-icon);
+    background-image: var(--kiseki-notice-icon);
     background-size: cover;
     background-position: center;
     filter: blur(22px) saturate(1.18);
     opacity: 0.62;
     transform: scale(1.08);
 }
-.etlp-notice-shade {
+.kiseki-notice-shade {
     position: absolute;
     inset: 0;
     background: linear-gradient(90deg, rgba(10, 10, 12, 0.72), rgba(10, 10, 12, 0.38));
 }
-.etlp-notice-content {
+.kiseki-notice-content {
     position: relative;
     display: flex;
     align-items: center;
@@ -748,19 +859,19 @@
     min-height: 92px;
     padding: 16px 18px;
 }
-.etlp-notice-icon {
+.kiseki-notice-icon {
     width: 58px;
     height: 58px;
     flex: 0 0 auto;
     border-radius: 15px;
     box-shadow: 0 10px 22px rgba(0, 0, 0, 0.28);
 }
-.etlp-notice-title {
+.kiseki-notice-title {
     font-size: 20px;
     font-weight: 800;
     line-height: 1.2;
 }
-.etlp-notice-subtitle {
+.kiseki-notice-subtitle {
     margin-top: 4px;
     font-size: 13px;
     line-height: 1.35;
@@ -850,7 +961,7 @@
     }
 
     function closePlaybackErrorDialog(dialog) {
-        dialog.setAttribute("data-etlp-suppressed", "true");
+        dialog.setAttribute("data-kiseki-suppressed", "true");
 
         const button = dialog.querySelector('button[data-id="ok"]');
         if (button && typeof button.click === "function") {
@@ -859,7 +970,7 @@
 
         const container = closestElement(dialog, ".dialogContainer.dialogBackdrop");
         const removable = container || dialog;
-        removable.setAttribute("data-etlp-suppressed", "true");
+        removable.setAttribute("data-kiseki-suppressed", "true");
         removable.style.setProperty("display", "none", "important");
 
         if (typeof removable.remove === "function") {
@@ -873,7 +984,7 @@
         );
         for (const container of containers) {
             const suppressed = container.querySelector(
-                '.alertDialog[data-etlp-suppressed="true"]'
+                '.alertDialog[data-kiseki-suppressed="true"]'
             );
             if (suppressed && typeof container.remove === "function") {
                 container.remove();
@@ -929,22 +1040,22 @@
 
             const notice = createElement("div", "", "");
             notice.id = IDS.notice;
-            notice.style.setProperty("--etlp-notice-icon", `url("${ASSETS.icon}")`);
+            notice.style.setProperty("--kiseki-notice-icon", `url("${ASSETS.icon}")`);
 
-            const bg = createElement("div", "etlp-notice-bg", "");
-            const shade = createElement("div", "etlp-notice-shade", "");
-            const content = createElement("div", "etlp-notice-content", "");
-            const icon = createElement("img", "etlp-notice-icon", "");
+            const bg = createElement("div", "kiseki-notice-bg", "");
+            const shade = createElement("div", "kiseki-notice-shade", "");
+            const content = createElement("div", "kiseki-notice-content", "");
+            const icon = createElement("img", "kiseki-notice-icon", "");
             const textWrap = createElement("div", "", "");
-            const title = createElement("div", "etlp-notice-title", titleText);
+            const title = createElement("div", "kiseki-notice-title", titleText);
             const desc = createElement(
                 "div",
-                "etlp-notice-subtitle",
+                "kiseki-notice-subtitle",
                 bodyText || ""
             );
 
             icon.src = ASSETS.icon;
-            icon.alt = "etlp";
+            icon.alt = "kiseki";
             icon.decoding = "async";
 
             textWrap.appendChild(title);
@@ -957,7 +1068,7 @@
             document.body.appendChild(notice);
 
             window.setTimeout(() => {
-                notice.classList.add("etlp-notice-hide");
+                notice.classList.add("kiseki-notice-hide");
                 window.setTimeout(() => notice.remove(), 220);
             }, 2600);
         };
@@ -1008,10 +1119,13 @@
             t("menuDisabled")
         );
 
-        if (readLocal("etlpTaskManager", null) !== null) {
+        const taskManagerEnabled =
+            readLocal("kisekiTaskManager", null) !== null ||
+            readLocal("etlpTaskManager", null) !== null;
+        if (taskManagerEnabled) {
             addMenu(t("menuOpenCacheTasks"), () => {
-                postLocal({ showTaskManager: true }, ROUTES.embyLegacy).catch(
-                    (error) => showLocalError(ROUTES.embyLegacy, error)
+                postLocal({ showTaskManager: true }, ROUTES.embyPrimary).catch(
+                    (error) => showLocalError(ROUTES.embyPrimary, error)
                 );
             });
         }
@@ -1207,14 +1321,14 @@
     function noticeSubtitle(extraData) {
         const main = extraData && extraData.mainEpInfo;
         if (!main) {
-            return "Handing playback to etlp";
+            return "Handing playback to Kiseki";
         }
 
         if (main.SeriesName && main.Name) {
             return `${main.SeriesName} - ${main.Name}`;
         }
 
-        return main.Name || main.SeriesName || "Handing playback to etlp";
+        return main.Name || main.SeriesName || "Handing playback to Kiseki";
     }
 
     function getPlaybackInfo(itemId) {
@@ -2090,8 +2204,8 @@
             output["X-Emby-Authorization"] = embyAuth;
         } else if (token) {
             output["X-Emby-Authorization"] =
-                `MediaBrowser Client="etlp", Device="embyToLocalPlayer", ` +
-                `DeviceId="etlp-web", Version="1.0.0", Token="${token}"`;
+                `MediaBrowser Client="kiseki", Device="embyToLocalPlayer", ` +
+                `DeviceId="kiseki-web", Version="1.0.0", Token="${token}"`;
         }
         return output;
     }
@@ -2349,17 +2463,17 @@
 
     function installXhrHook() {
         XMLHttpRequest.prototype.setRequestHeader = function (header, value) {
-            if (!this._etlpHeaders) {
-                this._etlpHeaders = {};
+            if (!this._kisekiHeaders) {
+                this._kisekiHeaders = {};
             }
-            this._etlpHeaders[header] = value;
+            this._kisekiHeaders[header] = value;
             return rawSetHeader.apply(this, arguments);
         };
 
         XMLHttpRequest.prototype.open = function (method, url) {
-            this._etlpMethod = method;
-            this._etlpUrl = url;
-            this._etlpHeaders = {};
+            this._kisekiMethod = method;
+            this._kisekiUrl = url;
+            this._kisekiHeaders = {};
 
             if (runtime.serverName === null && String(url).includes("X-Plex-Product")) {
                 runtime.serverName = "plex";
@@ -2369,7 +2483,7 @@
                 runtime.serverName === "plex" &&
                 String(url).includes("playQueues?type=video");
             if (catchesPlex && readLocal(STORAGE.webPlayerEnabled, "false") !== "true") {
-                this._etlpPlexIntercepted = true;
+                this._kisekiPlexIntercepted = true;
                 handlePlexPlayback(this);
                 return undefined;
             }
@@ -2378,12 +2492,12 @@
         };
 
         XMLHttpRequest.prototype.send = function (body) {
-            if (this._etlpPlexIntercepted) {
+            if (this._kisekiPlexIntercepted) {
                 return undefined;
             }
 
-            const method = String(this._etlpMethod || "");
-            const url = String(this._etlpUrl || "");
+            const method = String(this._kisekiMethod || "");
+            const url = String(this._kisekiUrl || "");
             const catchesJellyfin = method === "POST" && url.endsWith("PlaybackInfo");
             if (
                 catchesJellyfin &&
@@ -2399,15 +2513,15 @@
     }
 
     function handlePlexPlayback(xhr) {
-        rawFetch(xhr._etlpUrl, {
-            method: xhr._etlpMethod,
+        rawFetch(xhr._kisekiUrl, {
+            method: xhr._kisekiMethod,
             headers: { Accept: "application/json" },
         })
             .then((response) => response.json())
             .then((res) => {
                 const data = {
                     playbackData: res,
-                    playbackUrl: xhr._etlpUrl,
+                    playbackUrl: xhr._kisekiUrl,
                     mountDiskEnable: readLocal(STORAGE.mountDiskEnabled, null),
                     extraData: {
                         gmInfo: typeof GM_info === "undefined" ? null : GM_info,
@@ -2416,7 +2530,7 @@
                 };
                 return postLocal(data, ROUTES.plex);
             })
-            .then(() => showNotice("normal", "Plex playback handed to etlp"))
+            .then(() => showNotice("normal", "Plex playback handed to Kiseki"))
             .catch((error) => showLocalError(ROUTES.plex, error));
     }
 
@@ -2438,9 +2552,9 @@
 
         const params = new URLSearchParams(query);
         const playbackUrl = params.toString()
-            ? `${xhr._etlpUrl}?${params.toString()}`
-            : xhr._etlpUrl;
-        handlePlaybackInfo(playbackUrl, playbackUrl, { headers: xhr._etlpHeaders });
+            ? `${xhr._kisekiUrl}?${params.toString()}`
+            : xhr._kisekiUrl;
+        handlePlaybackInfo(playbackUrl, playbackUrl, { headers: xhr._kisekiHeaders });
     }
 
     const BRIDGE_PROTOCOL_VERSION = "1";
@@ -2456,7 +2570,7 @@
         ) {
             return GM_info.script.version;
         }
-        return "2026.12.23";
+        return "2026.12.27";
     }
 
     function installStandardBridge() {
@@ -2467,30 +2581,91 @@
         const version = scriptVersion();
 
         function reply(payload) {
-            document.dispatchEvent(
-                new CustomEvent("etlp:res", {
-                    detail: JSON.stringify(payload),
-                })
-            );
+            const detail = JSON.stringify(payload);
+            document.dispatchEvent(new CustomEvent("kiseki:res", { detail }));
+            document.dispatchEvent(new CustomEvent("etlp:res", { detail }));
         }
 
         function announceReady() {
             if (document.documentElement) {
+                document.documentElement.dataset.kisekiVersion = version;
+                document.documentElement.dataset.kisekiProtocol =
+                    BRIDGE_PROTOCOL_VERSION;
                 document.documentElement.dataset.etlpVersion = version;
                 document.documentElement.dataset.etlpProtocol =
                     BRIDGE_PROTOCOL_VERSION;
             }
-            document.dispatchEvent(
-                new CustomEvent("etlp:ready", {
-                    detail: JSON.stringify({
-                        version,
-                        protocolVersion: BRIDGE_PROTOCOL_VERSION,
-                    }),
-                })
-            );
+            const detail = JSON.stringify({
+                version,
+                protocolVersion: BRIDGE_PROTOCOL_VERSION,
+            });
+            document.dispatchEvent(new CustomEvent("kiseki:ready", { detail }));
+            document.dispatchEvent(new CustomEvent("etlp:ready", { detail }));
         }
 
-        document.addEventListener("etlp:req", (event) => {
+        function sendBridgePlay(baseUrl, id, payload, routes) {
+            const route = routes[0];
+            const remaining = routes.slice(1);
+            const suffix = route === ROUTES.embyPrimary ? "" : "/";
+            GM_xmlhttpRequest({
+                method: "POST",
+                url: `${baseUrl}/${route}${suffix}`,
+                headers: { "Content-Type": "application/json" },
+                data: JSON.stringify(payload),
+                timeout: 12000,
+                onload: (res) => {
+                    const status =
+                        typeof res.status === "number" ? res.status : 0;
+                    const ok = status >= 200 && status < 300;
+                    if (!ok && remaining.length > 0) {
+                        sendBridgePlay(baseUrl, id, payload, remaining);
+                        return;
+                    }
+                    const responseText =
+                        typeof res.responseText === "string"
+                            ? res.responseText.slice(0, 4096)
+                            : "";
+                    reply({
+                        id,
+                        ok,
+                        status,
+                        responseText,
+                        version,
+                        protocolVersion: BRIDGE_PROTOCOL_VERSION,
+                    });
+                },
+                onerror: () => {
+                    if (remaining.length > 0) {
+                        sendBridgePlay(baseUrl, id, payload, remaining);
+                        return;
+                    }
+                    reply({
+                        id,
+                        ok: false,
+                        status: 0,
+                        error: "NETWORK_ERROR",
+                        version,
+                        protocolVersion: BRIDGE_PROTOCOL_VERSION,
+                    });
+                },
+                ontimeout: () => {
+                    if (remaining.length > 0) {
+                        sendBridgePlay(baseUrl, id, payload, remaining);
+                        return;
+                    }
+                    reply({
+                        id,
+                        ok: false,
+                        status: 0,
+                        error: "TIMEOUT",
+                        version,
+                        protocolVersion: BRIDGE_PROTOCOL_VERSION,
+                    });
+                },
+            });
+        }
+
+        function handleBridgeRequest(event) {
             let req;
             try {
                 req =
@@ -2605,49 +2780,11 @@
                     });
                     return;
                 }
-                GM_xmlhttpRequest({
-                    method: "POST",
-                    url: `${baseUrl}/etlp`,
-                    headers: { "Content-Type": "application/json" },
-                    data: JSON.stringify(req.payload),
-                    timeout: 12000,
-                    onload: (res) => {
-                        const status =
-                            typeof res.status === "number" ? res.status : 0;
-                        const responseText =
-                            typeof res.responseText === "string"
-                                ? res.responseText.slice(0, 4096)
-                                : "";
-                        reply({
-                            id,
-                            ok: status >= 200 && status < 300,
-                            status,
-                            responseText,
-                            version,
-                            protocolVersion: BRIDGE_PROTOCOL_VERSION,
-                        });
-                    },
-                    onerror: () => {
-                        reply({
-                            id,
-                            ok: false,
-                            status: 0,
-                            error: "NETWORK_ERROR",
-                            version,
-                            protocolVersion: BRIDGE_PROTOCOL_VERSION,
-                        });
-                    },
-                    ontimeout: () => {
-                        reply({
-                            id,
-                            ok: false,
-                            status: 0,
-                            error: "TIMEOUT",
-                            version,
-                            protocolVersion: BRIDGE_PROTOCOL_VERSION,
-                        });
-                    },
-                });
+                sendBridgePlay(baseUrl, id, req.payload, [
+                    ROUTES.embyPrimary,
+                    ROUTES.embyLegacy,
+                    ROUTES.embyFallback,
+                ]);
                 return;
             }
 
@@ -2658,7 +2795,10 @@
                 version,
                 protocolVersion: BRIDGE_PROTOCOL_VERSION,
             });
-        });
+        }
+
+        document.addEventListener("kiseki:req", handleBridgeRequest);
+        document.addEventListener("etlp:req", handleBridgeRequest);
 
         if (document.documentElement) {
             announceReady();
@@ -2677,7 +2817,7 @@
         installClickCapture();
         installFetchHook();
         installXhrHook();
-        log("info", "bootstrap", "etlp userscript started.", {
+        log("info", "bootstrap", "Kiseki userscript started.", {
             port: currentPort(),
         });
     }

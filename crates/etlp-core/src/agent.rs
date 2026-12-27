@@ -10,16 +10,16 @@
 
 /// Default `User-Agent` for all normal requests, including third-party sync
 /// (Trakt / Bangumi). Follows the standard `Product/Version` form, e.g.
-/// `etlp/0.0.1`. Used unless the user overrides it in `dev.user_agent`.
-pub const UA_ETLP: &str = concat!("etlp/", env!("CARGO_PKG_VERSION"));
+/// `Kiseki/0.4.0`. Used unless the user overrides it in `dev.user_agent`.
+pub const UA_ETLP: &str = concat!("Kiseki/", env!("CARGO_PKG_VERSION"));
 
 /// `User-Agent` for prefetch background downloads (not user-configurable).
 pub const UA_PREFETCH: &str =
-    concat!("etlp-prefetch/", env!("CARGO_PKG_VERSION"));
+    concat!("Kiseki-prefetch/", env!("CARGO_PKG_VERSION"));
 
 /// `User-Agent` for active media downloads (not user-configurable).
 pub const UA_DOWNLOAD: &str =
-    concat!("etlp-download/", env!("CARGO_PKG_VERSION"));
+    concat!("Kiseki-download/", env!("CARGO_PKG_VERSION"));
 
 #[cfg(test)]
 mod tests {
@@ -27,11 +27,11 @@ mod tests {
 
     #[test]
     fn agents_follow_product_version_form() {
-        // `Product/Version`, e.g. "etlp/0.0.1".
+        // `Product/Version`, e.g. "Kiseki/0.4.0".
         let version = env!("CARGO_PKG_VERSION");
-        assert_eq!(UA_ETLP, format!("etlp/{version}"));
-        assert_eq!(UA_PREFETCH, format!("etlp-prefetch/{version}"));
-        assert_eq!(UA_DOWNLOAD, format!("etlp-download/{version}"));
-        assert!(UA_ETLP.starts_with("etlp/"));
+        assert_eq!(UA_ETLP, format!("Kiseki/{version}"));
+        assert_eq!(UA_PREFETCH, format!("Kiseki-prefetch/{version}"));
+        assert_eq!(UA_DOWNLOAD, format!("Kiseki-download/{version}"));
+        assert!(UA_ETLP.starts_with("Kiseki/"));
     }
 }

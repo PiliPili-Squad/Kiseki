@@ -43,5 +43,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: app-windows-portable
-          path: dist/Genshin-portable-x64-*.zip
+          path: dist/Kiseki-portable-x64-*.zip
           retention-days: 7

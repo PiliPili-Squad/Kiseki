@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # build-macos-binary.sh
-# Build the etlp binary for macOS.
+# Build the Kiseki CLI binary (etlp) for macOS.
 #
 # Usage: bash scripts/build-macos-binary.sh [--arch amd64|arm64|all] [--dry-run] [--help]
 
@@ -15,7 +15,7 @@ ARCH="native"
 
 show_help() {
     cat <<'EOF'
-build-macos-binary.sh — Build etlp binary for macOS
+build-macos-binary.sh — Build Kiseki CLI binary (etlp) for macOS
 
 USAGE
     bash scripts/build-macos-binary.sh [OPTIONS]

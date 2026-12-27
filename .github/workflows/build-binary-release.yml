@@ -130,12 +130,12 @@ jobs:
           mkdir -p artifacts
           cd artifacts
           find . -maxdepth 1 -type f \( -name "*.tar.gz" -o -name "*.zip" \) \
-            -exec sha512sum {} + | sort -k2 > ../etlp.sha512sum || true
+            -exec sha512sum {} + | sort -k2 > ../kiseki-binary.sha512sum || true
           cd ..
 
-          if [ -s etlp.sha512sum ]; then
-            cat etlp.sha512sum
-            gh release upload "${GITHUB_REF_NAME}" etlp.sha512sum --clobber --repo "${GITHUB_REPOSITORY}"
+          if [ -s kiseki-binary.sha512sum ]; then
+            cat kiseki-binary.sha512sum
+            gh release upload "${GITHUB_REF_NAME}" kiseki-binary.sha512sum --clobber --repo "${GITHUB_REPOSITORY}"
           else
             echo "::notice::No binary release artifacts available to checksum"
           fi

@@ -1,13 +1,15 @@
-# etlp
+# Kiseki
 
-[![CI Rust](https://github.com/PiliPili-Team/etlp/actions/workflows/ci-rust.yml/badge.svg)](https://github.com/PiliPili-Team/etlp/actions/workflows/ci-rust.yml)
-[![CI App](https://github.com/PiliPili-Team/etlp/actions/workflows/ci-app.yml/badge.svg)](https://github.com/PiliPili-Team/etlp/actions/workflows/ci-app.yml)
+[![CI Rust](https://github.com/PiliPili-Squad/Kiseki/actions/workflows/ci-rust.yml/badge.svg)](https://github.com/PiliPili-Squad/Kiseki/actions/workflows/ci-rust.yml)
+[![CI App](https://github.com/PiliPili-Squad/Kiseki/actions/workflows/ci-app.yml/badge.svg)](https://github.com/PiliPili-Squad/Kiseki/actions/workflows/ci-app.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black)](https://github.com/PiliPili-Team/etlp/releases)
-[![macOS](https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=white)](https://github.com/PiliPili-Team/etlp/releases)
-[![Windows](https://img.shields.io/badge/Windows-0078D4?logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9Ii0yIC0yIDI4IDI4IiBmaWxsPSJ3aGl0ZSI%2BPHBhdGggZD0iTTAgMy40NDkgOS43NSAyLjF2OS40NTFIMG0xMC45NDktOS42MDJMMjQgMHYxMS40SDEwLjk0OU0wIDEyLjZoOS43NXY5LjQ1MUwwIDIwLjY5OU0xMC45NDkgMTIuNkgyNFYyNGwtMTIuOS0xLjgwMSIvPjwvc3ZnPg==&logoColor=white)](https://github.com/PiliPili-Team/etlp/releases)
+[![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black)](https://github.com/PiliPili-Squad/Kiseki/releases)
+[![macOS](https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=white)](https://github.com/PiliPili-Squad/Kiseki/releases)
+[![Windows](https://img.shields.io/badge/Windows-0078D4?logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9Ii0yIC0yIDI4IDI4IiBmaWxsPSJ3aGl0ZSI%2BPHBhdGggZD0iTTAgMy40NDkgOS43NSAyLjF2OS40NTFIMG0xMC45NDktOS42MDJMMjQgMHYxMS40SDEwLjk0OU0wIDEyLjZoOS43NXY5LjQ1MUwwIDIwLjY5OU0xMC45NDkgMTIuNkgyNFYyNGwtMTIuOS0xLjgwMSIvPjwvc3ZnPg==&logoColor=white)](https://github.com/PiliPili-Squad/Kiseki/releases)
 
-**etlp** 是一个面向 Emby / Jellyfin 的本地播放器桥接工具（Rust + Tauri）。配合浏览器油猴脚本，在网页点击播放时自动唤起本地播放器直接播放，并处理整季播放列表构建、外挂字幕与章节加载、播放进度回写，以及可选的 **Bangumi** / **Trakt.tv** 观影记录同步。
+**Kiseki** 是一个面向 Emby / Jellyfin / Plex 的本地播放器桥接工具（Rust + Tauri）。配合浏览器油猴脚本，在网页点击播放时自动唤起本地播放器直接播放，并处理整季播放列表构建、外挂字幕与章节加载、播放进度回写，以及可选的 **Bangumi** / **Trakt.tv** 观影记录同步。
+
+> **关于名字与图标**：Kiseki 取自「軌跡 / 奇跡」——记录你一路追番留下的轨迹，也纪念每一次与好作品相遇的奇迹。应用图标中，紫色轨道象征 **mpv**，青色轨道象征 **Emby**，交汇处的星芒象征 **Bangumi**，寓意播放器、媒体服务器与追番记录在同一点相连。
 
 内置原生桌面图形界面（GUI），播放器路径、多版本与字幕规则、同步授权、网络代理与实时日志均可在界面内可视化配置，无需手动编辑配置文件；安装后配置好播放器路径与配套油猴脚本即可使用，观影记录同步按需启用。同时提供纯命令行（CLI）模式供无界面环境使用。
 
@@ -30,7 +32,7 @@
 ### 播放与 mpv IPC 机制
 
 - **起播与列表拉取解耦**：使用 mpv 时先以当前集启动，后台并发拉取整季剧集，待初始条目就绪后再经 IPC 注入前后播放列表，避免列表拉取阻塞起播或插入前序集引发跳集竞态。
-- **会话持久化与重启重连 IPC**：活跃播放会话持久化到本地；若中途关闭 etlp 或执行应用内更新重启，重新启动时会检测并重连仍在运行的 mpv IPC 管道，继续上报进度并完成同步。
+- **会话持久化与重启重连 IPC**：活跃播放会话持久化到本地；若中途关闭 Kiseki 或执行应用内更新重启，重新启动时会检测并重连仍在运行的 mpv IPC 管道，继续上报进度并完成同步。
 - **心跳与防串集**：完播阈值可在 `1–100%` 间配置，移除 `< 20s` 上报限制；实时心跳按播放中（10s）、暂停中（30s）、连续暂停超过 10 分钟静默三档节流，播放中上报位置上限截断至 `85%`，最终完播由结束事件接管。按条目身份而非下标追踪剧集，启动时禁用 mpv `watch_later` 避免进度冲突，适配 mpv 0.38+ IPC 及 Windows 全屏行为。
 
 ### 多版本播放列表回退链
@@ -63,16 +65,17 @@
 
 ## 快速开始
 
-### 1. 下载并启动 etlp
+### 1. 下载并启动 Kiseki
 
-前往 [Releases](https://github.com/PiliPili-Team/etlp/releases) 下载对应平台版本：
+前往 [Releases](https://github.com/PiliPili-Squad/Kiseki/releases) 下载对应平台版本：
 
-- **Windows 便携版**：下载 `.zip` 解压至非系统盘目录，运行 `Genshin.exe`
-- **Windows 安装版**：运行 `.msi` 或 `.exe` 安装程序
-- **macOS**：打开 `.dmg` 将应用拖入 `Applications`
-- **Linux / 无头环境**：下载 CLI 压缩包解压运行 `etlp`
+- **Windows 便携版**：下载 `Kiseki-portable-x64-<version>.zip` 解压至非系统盘目录，运行 `Kiseki.exe`
+- **Windows 安装版**：运行 `Kiseki_<version>_x64-setup.exe` 安装程序
+- **macOS**：打开 `Kiseki_<version>_aarch64.dmg`（Apple Silicon）或 `Kiseki_<version>_x64.dmg`（Intel），将 `Kiseki.app` 拖入 `Applications`
+- **Linux**：下载 `Kiseki_<version>_amd64.AppImage`，赋予可执行权限（`chmod +x`）后运行
+- **Linux / 无头环境（CLI）**：下载 CLI 压缩包解压运行 `etlp`
 
-程序启动后默认监听 `http://127.0.0.1:58000`。
+程序启动后默认监听 `http://127.0.0.1:58000`。运行日志写入数据目录下的 `log/kiseki.log`；配置与数据目录在 Linux / macOS 上为 `~/.config/kiseki` 与 `~/.local/share/kiseki`，在 Windows 上为 `%APPDATA%\kiseki` 与 `%LOCALAPPDATA%\kiseki`。
 
 <details>
 <summary>首次运行提示（未签名构建）与 Windows 便携版权限说明</summary>
@@ -81,16 +84,16 @@
 
 - **macOS 提示“已损坏，无法打开”**：移除下载隔离属性后重新打开：
   ```bash
-  sudo xattr -dr com.apple.quarantine /Applications/Genshin.app
+  sudo xattr -dr com.apple.quarantine /Applications/Kiseki.app
   ```
 - **Windows SmartScreen / 防火墙**：SmartScreen 选择「更多信息 → 仍要运行」；防火墙选择「允许访问」。
-- **Windows 便携版目录权限**：便携版默认将 `config/` 与 `data/` 写入程序同级目录。若放置在 `C:\Program Files\` 等受保护路径，首次启动会检测权限并提示 UAC 提权；取消提权后会自动回退到 `%APPDATA%\etlp` 与 `%LOCALAPPDATA%\etlp`。建议解压至非系统盘或用户目录中运行。
+- **Windows 便携版目录权限**：便携版默认将 `config/` 与 `data/` 写入程序同级目录。若放置在 `C:\Program Files\` 等受保护路径，首次启动会检测权限并提示 UAC 提权；取消提权后会自动回退到 `%APPDATA%\kiseki` 与 `%LOCALAPPDATA%\kiseki`。建议解压至非系统盘或用户目录中运行。
 
 </details>
 
 ### 2. 配置本地播放器路径
 
-打开 etlp 客户端，进入 **「播放器」** 页面：
+打开 Kiseki 客户端，进入 **「播放器」** 页面：
 
 1. 选择播放器类型（默认 `mpv`）。
 2. 选择或填写本机播放器可执行文件路径（例如 `D:\mpv\mpv.exe` 或 `/opt/homebrew/bin/mpv`）。
@@ -99,11 +102,11 @@
 
 ### 3. 安装浏览器油猴脚本
 
-网页端通过油猴脚本拦截播放动作并转发给本地 etlp 服务：
+网页端通过油猴脚本拦截播放动作并转发给本地 Kiseki 服务：
 
 1. **安装扩展**：在浏览器安装 [Tampermonkey](https://www.tampermonkey.net/) 或 [Violentmonkey](https://violentmonkey.github.io/)。
    > 新版 Chrome / Edge 需在扩展管理页打开 **「开发人员模式」**，并在扩展详情中启用 **「允许用户脚本」**。
-2. **安装脚本**：打开 [Greasy Fork · etlp](https://greasyfork.org/zh-CN/scripts/584775-etlp) 点击安装。
+2. **安装脚本**：打开 [Greasy Fork · Kiseki](https://greasyfork.org/zh-CN/scripts/584775-kiseki) 点击安装（仓库内脚本源码位于 `assets/userscripts/kiseki.user.js`）。
    - 默认连接 `http://127.0.0.1:58000`（如修改了本地端口，请在脚本中同步调整）。
    - 兼容标准 Emby / Jellyfin、非 `/emby` 路径及无 `ApiClient` 的第三方 SPA 前端。
 3. **开始播放**：刷新 Emby / Jellyfin 网页，点击播放按钮即可唤起本地播放器。
@@ -166,7 +169,7 @@ Trakt OAuth 统一经由 `https://auth.trakt.tv` 完成鉴权与 Token 自动刷
 
 ## CLI 与进阶文档
 
-无界面模式可直接运行 `etlp` 二进制，读取当前目录下的 `config.toml`：
+无界面模式可直接运行 Kiseki CLI 二进制 `etlp`，读取当前目录下的 `config.toml`：
 
 ```bash
 # 启动本地 HTTP 服务（默认 http://127.0.0.1:58000）
@@ -179,7 +182,7 @@ Trakt OAuth 统一经由 `https://auth.trakt.tv` 完成鉴权与 Token 自动刷
 ./etlp bgm-mark-played <subject_id> <episode_sort>
 ```
 
-完整配置参考、路径映射（`[[path_map]]`）、Bangumi `subject_map` 规则语法与排障文档请查看 **[Wiki](https://github.com/PiliPili-Team/etlp/wiki)**。
+完整配置参考、路径映射（`[[path_map]]`）、Bangumi `subject_map` 规则语法与排障文档请查看 **[Wiki](https://github.com/PiliPili-Squad/Kiseki/wiki)**。
 
 ---
 
@@ -194,8 +197,8 @@ Trakt OAuth 统一经由 `https://auth.trakt.tv` 完成鉴权与 Token 自动刷
 ### 常用命令
 
 ```bash
-git clone https://github.com/PiliPili-Team/etlp
-cd etlp
+git clone https://github.com/PiliPili-Squad/Kiseki
+cd Kiseki
 
 # 构建发布版 CLI（输出位于 target/release/etlp）
 cargo build --release
@@ -229,8 +232,11 @@ cargo test --workspace --frozen
 
 ## 致谢
 
-本项目灵感与浏览器通信协议源自 [@kjtsune](https://github.com/kjtsune) 的 [embyToLocalPlayer](https://github.com/kjtsune/embyToLocalPlayer)，特此致谢。
+- [PiliPili-Team/etlp](https://github.com/PiliPili-Team/etlp)：Kiseki 的前身与上游项目，本项目的功能与用户基础由其演进而来。
+- [@kjtsune](https://github.com/kjtsune) 的 [embyToLocalPlayer](https://github.com/kjtsune/embyToLocalPlayer)：本项目灵感与浏览器通信协议源自该项目，特此致谢。
 
 ## 开源协议
 
-[GNU General Public License v3.0](LICENSE)
+[GNU General Public License v3.0](LICENSE)（`GPL-3.0-or-later`）
+
+本项目以 GPL-3.0-or-later 协议透明开源，完整条款与版权声明见 [LICENSE](LICENSE) 文件。

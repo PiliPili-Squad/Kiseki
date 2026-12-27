@@ -22,7 +22,7 @@ export const id: typeof zhCN = {
     sys_sync_notify_all: "Semua Hasil",
 
     // App
-    app_name: "Genshin",
+    app_name: "Kiseki",
 
     // Nav
     nav_overview: "Ikhtisar",
