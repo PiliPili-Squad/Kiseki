@@ -2078,9 +2078,7 @@ body.platform-windows .content {
     font: inherit;
     line-height: inherit;
     cursor: pointer;
-    transition:
-        background-color 140ms ease,
-        color 140ms ease;
+    transition: color 140ms ease;
 }
 
 .recent-sync-pill-half:focus-visible {
@@ -2108,13 +2106,13 @@ body.platform-windows .content {
     color: var(--text-3);
 }
 
-.recent-sync-pill-split.is-fail:has(.recent-sync-pill-half:hover),
+.recent-sync-pill-split.is-fail:hover,
 .recent-sync-pill-split.is-fail:has(.recent-sync-pill-half:focus-visible) {
+    background: var(--red-soft);
     border-color: color-mix(in srgb, var(--red) 45%, transparent);
 }
 
-.recent-sync-pill-split.is-fail:has(.recent-sync-pill-half:hover)
-    .recent-sync-pill-divider,
+.recent-sync-pill-split.is-fail:hover .recent-sync-pill-divider,
 .recent-sync-pill-split.is-fail:has(.recent-sync-pill-half:focus-visible)
     .recent-sync-pill-divider {
     background: color-mix(in srgb, var(--red) 45%, transparent);
@@ -2123,7 +2121,6 @@ body.platform-windows .content {
 .recent-sync-pill-split.is-fail .recent-sync-pill-half:hover,
 .recent-sync-pill-split.is-fail .recent-sync-pill-half:focus-visible {
     color: var(--red);
-    background: var(--red-soft);
 }
 
 .recent-sync-pill-text {
