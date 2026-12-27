@@ -1570,6 +1570,10 @@ pub async fn edit_config(app: tauri::AppHandle) -> Result<(), String> {
 /// frontend maps it to a localized "not configured" message.
 pub const ERR_NOT_CONFIGURED: &str = "NOT_CONFIGURED";
 
+/// Sentinel returned when an action requires the embedded HTTP server to be
+/// running (e.g. Trakt PKCE `/trakt_auth` callback).
+pub const ERR_SERVICE_NOT_RUNNING: &str = "SERVICE_NOT_RUNNING";
+
 /// Refresh-result sentinel: existing credentials are already valid.
 pub const AUTH_VALID: &str = "AUTH_VALID";
 
@@ -1583,15 +1587,16 @@ pub const AUTH_OPENED: &str = "AUTH_OPENED";
 fn build_trakt_api() -> Result<Option<etlp_sync::TraktApi>, String> {
     let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
     let config = load_or_default_config(&cfg_dir)?;
-    if config.trakt.client_id.is_empty() {
+    let client_id = config.trakt.client_id.trim();
+    if client_id.is_empty() {
         return Ok(None);
     }
     let token_dir = platform::data_dir().ok_or_else(err_no_data_dir)?;
     let _ = std::fs::create_dir_all(&token_dir);
     let token_path = token_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
     let api = etlp_sync::TraktApi::new(
-        &config.trakt.client_id,
-        &config.trakt.client_secret,
+        client_id,
+        config.trakt.client_secret.trim(),
         &config.trakt.user_name,
         &token_path,
         etlp_sync::TraktApi::DEFAULT_BASE_URL,
@@ -1630,6 +1635,89 @@ fn build_bangumi_api() -> Result<Option<etlp_sync::BangumiApi>, String> {
     Ok(Some(api))
 }
 
+fn trakt_device_activation_url(
+    verification_url: &str,
+    user_code: &str,
+) -> String {
+    let base = verification_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        format!("{}/{user_code}", etlp_sync::TraktApi::DEFAULT_ACTIVATE_URL)
+    } else {
+        format!("{base}/{user_code}")
+    }
+}
+
+/// Prepare a single-use Trakt PKCE (`S256`) session on the running embedded
+/// HTTP server and build the browser authorization URL.
+fn prepare_trakt_pkce_auth(
+    state: &GuiState,
+    client_id: &str,
+    fallback_port: u32,
+) -> Result<(SharedState, String, String, String), String> {
+    if !state.running.load(Ordering::Acquire) {
+        return Err(format!(
+            "{ERR_SERVICE_NOT_RUNNING}: start the local service before authorizing Trakt"
+        ));
+    }
+    let app_state = {
+        let guard = state
+            .app_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.clone()
+    }
+    .ok_or_else(|| {
+        format!(
+            "{ERR_SERVICE_NOT_RUNNING}: start the local service before authorizing Trakt"
+        )
+    })?;
+
+    let running_port = u32::from(state.port.load(Ordering::Acquire));
+    let effective_port = if running_port > 0 {
+        running_port
+    } else {
+        fallback_port
+    };
+    let redirect_uri = etlp_config::trakt_redirect_uri(effective_port);
+    let pkce = etlp_sync::generate_pkce_pair()
+        .map_err(|e| format!("generate trakt PKCE pair: {e}"))?;
+    app_state.register_trakt_pkce(
+        &pkce.state,
+        &pkce.code_verifier,
+        &redirect_uri,
+    );
+    let auth_url = etlp_sync::trakt_pkce_authorize_url(
+        client_id,
+        &redirect_uri,
+        &pkce.state,
+        &pkce.code_challenge,
+    );
+    Ok((app_state, pkce.state, redirect_uri, auth_url))
+}
+
+/// Start the Trakt OAuth Authorization Code + PKCE (`S256`) flow via the
+/// running local `/trakt_auth` callback.
+fn begin_trakt_pkce_flow(
+    app: &tauri::AppHandle,
+    state: &GuiState,
+    client_id: &str,
+    fallback_port: u32,
+) -> Result<String, String> {
+    use tauri_plugin_opener::OpenerExt as _;
+
+    let (app_state, pkce_state, redirect_uri, auth_url) =
+        prepare_trakt_pkce_auth(state, client_id, fallback_port)?;
+    info!(
+        redirect_uri = %redirect_uri,
+        "refresh_trakt_auth: opening PKCE authorize page"
+    );
+    if let Err(e) = app.opener().open_url(&auth_url, None::<&str>) {
+        let _ = app_state.take_trakt_pkce(&pkce_state);
+        return Err(format!("open trakt authorize page: {e}"));
+    }
+    Ok(AUTH_OPENED.to_owned())
+}
+
 /// Start the Trakt OAuth Device Code flow: request a code, open the activation
 /// page, and poll in the background until authorized.
 async fn begin_trakt_device_flow(
@@ -1642,15 +1730,10 @@ async fn begin_trakt_device_flow(
         .request_device_code()
         .await
         .map_err(|e| format!("request trakt device code: {e}"))?;
-    let url = if !code_resp.verification_url.is_empty() {
-        format!(
-            "{}/{}",
-            code_resp.verification_url.trim_end_matches('/'),
-            code_resp.user_code
-        )
-    } else {
-        format!("https://trakt.tv/activate/{}", code_resp.user_code)
-    };
+    let url = trakt_device_activation_url(
+        &code_resp.verification_url,
+        &code_resp.user_code,
+    );
     info!(
         user_code = %code_resp.user_code,
         verification_url = %url,
@@ -1682,42 +1765,75 @@ async fn begin_trakt_device_flow(
 
 /// Refresh the Trakt authorization.
 ///
-/// Loads the saved token and tries to refresh it; if no valid token can be
-/// obtained, initiates the OAuth Device Code flow, opens the activation page
-/// in the user's browser, and polls Trakt in the background until authorized.
+/// Loads the saved token and tries to refresh it; when interactive
+/// authorization is required:
+/// - Empty `client_secret`: opens the RFC 7636 PKCE (`S256`) authorization
+///   page on `https://auth.trakt.tv` and completes token exchange via the
+///   running local `/trakt_auth` callback.
+/// - Non-empty `client_secret`: initiates the Device Code flow on
+///   `https://auth.trakt.tv` and polls in the background until authorized.
 /// Returns [`AUTH_VALID`] or [`AUTH_OPENED`].
 #[tauri::command]
 pub async fn refresh_trakt_auth(
     app: tauri::AppHandle,
+    state: State<'_, GuiState>,
 ) -> Result<String, String> {
-    let Some(mut api) = build_trakt_api()? else {
+    let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
+    let config = load_or_default_config(&cfg_dir)?;
+    let client_id = config.trakt.client_id.trim().to_owned();
+    if client_id.is_empty() {
         return Err(ERR_NOT_CONFIGURED.to_owned());
-    };
+    }
+    let client_secret = config.trakt.client_secret.trim().to_owned();
+    let token_dir = platform::data_dir().ok_or_else(err_no_data_dir)?;
+    let _ = std::fs::create_dir_all(&token_dir);
+    let token_path = token_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
+    let mut api = etlp_sync::TraktApi::new(
+        &client_id,
+        &client_secret,
+        &config.trakt.user_name,
+        &token_path,
+        etlp_sync::TraktApi::DEFAULT_BASE_URL,
+        etlp_sync::SyncProxy::new(
+            config.dev.proxy_http.clone(),
+            config.dev.proxy_https.clone(),
+            config.dev.proxy_enabled,
+        ),
+    )
+    .map_err(|e| format!("init trakt client: {e}"))?;
 
     let has_token = match api.load_token() {
         Ok(has_token) => has_token,
         Err(e) => return Err(format!("trakt auth failed: {e}")),
     };
-    if !has_token {
-        return begin_trakt_device_flow(&app, api).await;
+    if has_token {
+        match api.ensure_auth().await {
+            Ok(true) => {
+                info!("refresh_trakt_auth: authorization valid");
+                return Ok(AUTH_VALID.to_owned());
+            }
+            Ok(false) => {}
+            Err(etlp_sync::SyncError::InvalidRefreshToken) => {
+                warn!(
+                    "refresh_trakt_auth: refresh token rejected, starting interactive auth"
+                );
+            }
+            Err(e) => {
+                warn!("refresh_trakt_auth: token refresh failed: {e}");
+                return Err(format!("trakt auth failed: {e}"));
+            }
+        }
     }
 
-    match api.ensure_auth().await {
-        Ok(true) => {
-            info!("refresh_trakt_auth: authorization valid");
-            Ok(AUTH_VALID.to_owned())
-        }
-        Ok(false) => begin_trakt_device_flow(&app, api).await,
-        Err(etlp_sync::SyncError::InvalidRefreshToken) => {
-            warn!(
-                "refresh_trakt_auth: refresh token rejected, starting device flow"
-            );
-            begin_trakt_device_flow(&app, api).await
-        }
-        Err(e) => {
-            warn!("refresh_trakt_auth: token refresh failed: {e}");
-            Err(format!("trakt auth failed: {e}"))
-        }
+    if client_secret.is_empty() {
+        begin_trakt_pkce_flow(
+            &app,
+            &state,
+            &client_id,
+            config.server.listen_port,
+        )
+    } else {
+        begin_trakt_device_flow(&app, api).await
     }
 }
 
@@ -4612,5 +4728,78 @@ mod tests {
             buf.back().map(|r| r.id),
             Some(super::SYNC_HISTORY_MAX as u64)
         );
+    }
+
+    #[test]
+    fn trakt_device_activation_url_falls_back_to_auth_trakt_tv() {
+        assert_eq!(
+            super::trakt_device_activation_url("", "ABCD-1234"),
+            "https://auth.trakt.tv/activate/ABCD-1234"
+        );
+        assert_eq!(
+            super::trakt_device_activation_url("   ", "ABCD-1234"),
+            "https://auth.trakt.tv/activate/ABCD-1234"
+        );
+        assert_eq!(
+            super::trakt_device_activation_url(
+                "https://auth.trakt.tv/activate/",
+                "ABCD-1234"
+            ),
+            "https://auth.trakt.tv/activate/ABCD-1234"
+        );
+    }
+
+    #[test]
+    fn prepare_trakt_pkce_auth_requires_running_service_and_registers_state() {
+        let gui = super::GuiState::default();
+        let err = super::prepare_trakt_pkce_auth(&gui, "cid_1", 58_000)
+            .err()
+            .expect("stopped service must reject PKCE auth");
+        assert!(err.contains(super::ERR_SERVICE_NOT_RUNNING));
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg =
+            etlp_config::Config::with_defaults(dir.path().join("config.toml"));
+        let reqwest_client =
+            reqwest::Client::builder().build().expect("client");
+        let dl = etlp_download::DownloadManager::new(
+            dir.path().to_path_buf(),
+            0,
+            etlp_download::DEFAULT_MAX_CONCURRENT,
+            etlp_download::DEFAULT_MAX_PER_DOMAIN,
+            reqwest_client,
+        );
+        let http = etlp_net::HttpClientBuilder::new()
+            .build()
+            .expect("http client");
+        let app_state = std::sync::Arc::new(etlp_server::AppState::new(
+            cfg,
+            dl,
+            http,
+            dir.path().to_path_buf(),
+        ));
+        {
+            let mut slot = gui.app_state.lock().unwrap();
+            *slot = Some(app_state.clone());
+        }
+        gui.port.store(58_123, std::sync::atomic::Ordering::Release);
+        gui.running
+            .store(true, std::sync::atomic::Ordering::Release);
+
+        let (_st, pkce_state, redirect_uri, auth_url) =
+            super::prepare_trakt_pkce_auth(&gui, "cid_1", 58_000)
+                .expect("running service should prepare PKCE auth");
+        assert_eq!(redirect_uri, "http://localhost:58123/trakt_auth");
+        assert!(auth_url.starts_with("https://auth.trakt.tv/oauth/authorize?"));
+        assert!(auth_url.contains("client_id=cid_1"));
+        assert!(auth_url.contains("code_challenge_method=S256"));
+        assert!(auth_url.contains(&format!("state={pkce_state}")));
+
+        let pending = app_state
+            .take_trakt_pkce(&pkce_state)
+            .expect("registered PKCE state must be retrievable");
+        assert_eq!(pending.redirect_uri, "http://localhost:58123/trakt_auth");
+        assert_eq!(pending.code_verifier.len(), 43);
+        assert!(app_state.take_trakt_pkce(&pkce_state).is_none());
     }
 }

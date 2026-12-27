@@ -39,6 +39,9 @@ http = "1"
 uuid = { version = "1", features = ["v4"] }
 dirs = "6"
 toml_edit = "0.25"
+base64 = "0.22"
+getrandom = "0.3"
+sha2 = "0.10"
 
 # Deny crash-prone and sloppy patterns workspace-wide. Member crates opt in via
 # `[lints] workspace = true`. Test code re-allows these locally where needed.

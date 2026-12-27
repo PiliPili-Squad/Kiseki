@@ -143,7 +143,7 @@ impl StructuredRules {
             )
             .ok(),
             secret_kv: Regex::new(
-                r"(?i)\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|token|x-emby-token|x-mediabrowser-token|x-plex-token|client[_-]?id|client[_-]?secret|trakt-api-key|password|passwd|secret)[\x22']?\s*[:=]\s*[\x22']?)([^\s\x22'&,})<>]+)",
+                r"(?i)\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|token|x-emby-token|x-mediabrowser-token|x-plex-token|client[_-]?id|client[_-]?secret|code[_-]?verifier|code[_-]?challenge|trakt-api-key|password|passwd|secret)[\x22']?\s*[:=]\s*[\x22']?)([^\s\x22'&,})<>]+)",
             )
             .ok(),
             bearer_auth: Regex::new(
@@ -598,6 +598,17 @@ mod tests {
         assert!(masked_trakt.contains("https://trakt.tv/oauth/authorize"));
         assert!(!masked_trakt.contains("cid_secret"));
         assert!(!masked_trakt.contains("csec_secret"));
+
+        let trakt_auth = "open_url: \"https://auth.trakt.tv/oauth/authorize?response_type=code&client_id=cid_pkce&code_challenge=chal_secret&code_challenge_method=S256\" code_verifier=ver_secret access_token=acc_secret refresh_token=ref_secret";
+        let masked_trakt_auth = m.mask(trakt_auth);
+        assert!(
+            masked_trakt_auth.contains("https://auth.trakt.tv/oauth/authorize")
+        );
+        assert!(!masked_trakt_auth.contains("cid_pkce"));
+        assert!(!masked_trakt_auth.contains("chal_secret"));
+        assert!(!masked_trakt_auth.contains("ver_secret"));
+        assert!(!masked_trakt_auth.contains("acc_secret"));
+        assert!(!masked_trakt_auth.contains("ref_secret"));
 
         let tmdb = "curl -X GET 'https://api.themoviedb.org/3/tv/1?api_key=tmdb_secret_key'";
         let masked_tmdb = m.mask(tmdb);

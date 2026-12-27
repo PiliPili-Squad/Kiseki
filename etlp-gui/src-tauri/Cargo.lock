@@ -1217,12 +1217,15 @@ dependencies = [
 name = "etlp-sync"
 version = "0.3.0"
 dependencies = [
+ "base64 0.22.1",
  "etlp-core",
+ "getrandom 0.3.4",
  "lru",
  "moka",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.18",
  "tokio",
  "tracing",

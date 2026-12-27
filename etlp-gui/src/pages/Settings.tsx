@@ -128,6 +128,7 @@ async function patch(section: string, key: string, value: unknown): Promise<void
 function mapBackendError(e: unknown, t: ReturnType<typeof useI18n>): string {
     const msg = String(e);
     if (msg.includes("NOT_CONFIGURED")) return t("sync_not_configured");
+    if (msg.includes("SERVICE_NOT_RUNNING")) return t("sync_start_service_first");
     if (msg.includes("SERVICE_RUNNING")) return t("cache_stop_first");
     return msg;
 }
@@ -4081,7 +4082,6 @@ function TraktSection({
     const t = useI18n();
     const complete =
         cfg.trakt_client_id.trim() !== "" &&
-        cfg.trakt_client_secret.trim() !== "" &&
         cfg.trakt_user_name.trim() !== "" &&
         cfg.trakt_enable_host.trim() !== "";
     const auth = useSyncAuth(

@@ -77,18 +77,32 @@ pub struct TraktAuthQuery {
     /// OAuth authorisation code returned by Trakt after user approval.
     #[serde(default)]
     pub code: Option<String>,
+    /// Single-use CSRF `state` paired with an in-memory PKCE `code_verifier`.
+    #[serde(default)]
+    pub state: Option<String>,
 }
 
 /// `GET /trakt_auth` – OAuth redirect callback for Trakt.
 ///
-/// Exchanges the `?code=…` parameter for a bearer token via the Trakt
-/// Authorization Code Flow, then persists the token. Always returns 200 so
-/// the browser page loads successfully regardless of outcome.
+/// Supports both the modern PKCE (`S256`) flow (`?code=…&state=…`, allowing an
+/// empty `client_secret`) and legacy confidential callbacks (`?code=…` with a
+/// non-empty `client_secret`). Always returns 200 so the browser page loads
+/// cleanly regardless of outcome.
 pub async fn trakt_auth(
     State(state): State<SharedState>,
     Query(q): Query<TraktAuthQuery>,
 ) -> (StatusCode, String) {
-    let Some(code) = q.code else {
+    trakt_auth_with_base_url(state, q, etlp_sync::TraktApi::DEFAULT_BASE_URL)
+        .await
+}
+
+async fn trakt_auth_with_base_url(
+    state: SharedState,
+    q: TraktAuthQuery,
+    base_url: &str,
+) -> (StatusCode, String) {
+    let Some(code) = q.code.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    else {
         return (StatusCode::OK, "etlp: trakt auth – no code".to_owned());
     };
     info!("trakt_auth: exchanging code");
@@ -104,8 +118,8 @@ pub async fn trakt_auth(
                 );
             }
         };
-        let id = cfg.trakt.client_id.clone();
-        let secret = cfg.trakt.client_secret.clone();
+        let id = cfg.trakt.client_id.trim().to_owned();
+        let secret = cfg.trakt.client_secret.trim().to_owned();
         let uri = etlp_config::trakt_redirect_uri(cfg.server.listen_port);
         let path = state.working_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
         let proxy = etlp_sync::SyncProxy::new(
@@ -116,37 +130,81 @@ pub async fn trakt_auth(
         (id, secret, uri, path, proxy)
     };
 
-    if client_id.is_empty() || client_secret.is_empty() {
-        tracing::warn!(
-            "trakt_auth: [trakt] client_id or client_secret missing"
-        );
+    if client_id.is_empty() {
+        tracing::warn!("trakt_auth: [trakt] client_id missing");
         return (
             StatusCode::OK,
             "etlp: trakt auth – credentials not configured".to_owned(),
         );
     }
 
+    let pending_pkce = match q.state.as_deref() {
+        Some(raw_state) => {
+            let trimmed_state = raw_state.trim();
+            let pending = if trimmed_state.is_empty() {
+                None
+            } else {
+                state.take_trakt_pkce(trimmed_state)
+            };
+            let Some(entry) = pending else {
+                tracing::warn!(
+                    "trakt_auth: rejected invalid, expired, or replayed state"
+                );
+                return (
+                    StatusCode::OK,
+                    "etlp: trakt auth – invalid or expired state".to_owned(),
+                );
+            };
+            Some(entry)
+        }
+        None => {
+            if client_secret.is_empty() {
+                tracing::warn!(
+                    "trakt_auth: rejected callback without state when client_secret is empty"
+                );
+                return (
+                    StatusCode::OK,
+                    "etlp: trakt auth – missing state".to_owned(),
+                );
+            }
+            None
+        }
+    };
+
     match etlp_sync::TraktApi::new(
         &client_id,
         &client_secret,
         "",
         &token_path,
-        etlp_sync::TraktApi::DEFAULT_BASE_URL,
+        base_url,
         trakt_proxy,
     ) {
-        Ok(mut api) => match api.exchange_code(&code, &redirect_uri).await {
-            Ok(_) => {
-                info!("trakt_auth: token saved");
-                (StatusCode::OK, "etlp: trakt auth success".to_owned())
+        Ok(mut api) => {
+            let result = match pending_pkce {
+                Some(pending) => {
+                    api.exchange_code_with_pkce(
+                        code,
+                        &pending.redirect_uri,
+                        &pending.code_verifier,
+                    )
+                    .await
+                }
+                None => api.exchange_code(code, &redirect_uri).await,
+            };
+            match result {
+                Ok(_) => {
+                    info!("trakt_auth: token saved");
+                    (StatusCode::OK, "etlp: trakt auth success".to_owned())
+                }
+                Err(e) => {
+                    tracing::warn!("trakt_auth: token exchange failed: {e}");
+                    (
+                        StatusCode::OK,
+                        "etlp: trakt auth – exchange failed".to_owned(),
+                    )
+                }
             }
-            Err(e) => {
-                tracing::warn!("trakt_auth: exchange_code failed: {e}");
-                (
-                    StatusCode::OK,
-                    "etlp: trakt auth – exchange failed".to_owned(),
-                )
-            }
-        },
+        }
         Err(e) => {
             tracing::warn!("trakt_auth: TraktApi::new failed: {e}");
             (StatusCode::OK, "etlp: trakt auth – init failed".to_owned())
@@ -545,6 +603,190 @@ mod tests {
             .unwrap();
         let res = app.oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn trakt_auth_pkce_valid_state_exchanges_and_rejects_replay() {
+        use wiremock::matchers::{body_json, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(body_json(serde_json::json!({
+                "code": "good_code",
+                "client_id": "pkce_cid",
+                "redirect_uri": "http://localhost:58000/trakt_auth",
+                "grant_type": "authorization_code",
+                "code_verifier": "verifier_xyz",
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({
+                    "access_token": "tok_pkce",
+                    "token_type": "Bearer",
+                    "expires_in": 86_400,
+                    "refresh_token": "ref_pkce",
+                    "created_at": 1_700_000_000,
+                }),
+            ))
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+
+        let (state, _dir) = test_state();
+        {
+            let mut cfg = state.config.write().unwrap();
+            cfg.trakt.client_id = "pkce_cid".into();
+            cfg.trakt.client_secret.clear();
+        }
+        state.register_trakt_pkce(
+            "state_once",
+            "verifier_xyz",
+            "http://localhost:58000/trakt_auth",
+        );
+
+        let (status, body) = super::trakt_auth_with_base_url(
+            state.clone(),
+            super::TraktAuthQuery {
+                code: Some("good_code".into()),
+                state: Some("state_once".into()),
+            },
+            &mock_server.uri(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, "etlp: trakt auth success");
+
+        let token_path =
+            state.working_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
+        assert!(token_path.exists());
+        let saved = std::fs::read_to_string(&token_path).unwrap();
+        assert!(saved.contains("tok_pkce"));
+
+        // Replay of the exact same state must fail closed without calling /oauth/token.
+        let (status2, body2) = super::trakt_auth_with_base_url(
+            state,
+            super::TraktAuthQuery {
+                code: Some("good_code".into()),
+                state: Some("state_once".into()),
+            },
+            &mock_server.uri(),
+        )
+        .await;
+        assert_eq!(status2, StatusCode::OK);
+        assert!(body2.contains("invalid or expired state"));
+    }
+
+    #[tokio::test]
+    async fn trakt_auth_rejects_unknown_or_missing_state_without_secret() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&mock_server)
+            .await;
+
+        let (state, _dir) = test_state();
+        {
+            let mut cfg = state.config.write().unwrap();
+            cfg.trakt.client_id = "pkce_cid".into();
+            cfg.trakt.client_secret = "   ".into();
+        }
+
+        // Unknown state
+        let (_, body1) = super::trakt_auth_with_base_url(
+            state.clone(),
+            super::TraktAuthQuery {
+                code: Some("c1".into()),
+                state: Some("unknown".into()),
+            },
+            &mock_server.uri(),
+        )
+        .await;
+        assert!(body1.contains("invalid or expired state"));
+
+        // Empty state string
+        let (_, body2) = super::trakt_auth_with_base_url(
+            state.clone(),
+            super::TraktAuthQuery {
+                code: Some("c1".into()),
+                state: Some(String::new()),
+            },
+            &mock_server.uri(),
+        )
+        .await;
+        assert!(body2.contains("invalid or expired state"));
+
+        // Missing state with empty client_secret
+        let (_, body3) = super::trakt_auth_with_base_url(
+            state.clone(),
+            super::TraktAuthQuery {
+                code: Some("c1".into()),
+                state: None,
+            },
+            &mock_server.uri(),
+        )
+        .await;
+        assert!(body3.contains("missing state"));
+
+        let token_path =
+            state.working_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
+        assert!(!token_path.exists());
+    }
+
+    #[tokio::test]
+    async fn trakt_auth_legacy_without_state_allows_non_empty_secret() {
+        use wiremock::matchers::{body_json, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(body_json(serde_json::json!({
+                "code": "legacy_code",
+                "client_id": "legacy_cid",
+                "client_secret": "legacy_csec",
+                "redirect_uri": "http://localhost:58000/trakt_auth",
+                "grant_type": "authorization_code",
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({
+                    "access_token": "tok_legacy",
+                    "token_type": "Bearer",
+                    "expires_in": 86_400,
+                    "refresh_token": "ref_legacy",
+                    "created_at": 1_700_000_000,
+                }),
+            ))
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+
+        let (state, _dir) = test_state();
+        {
+            let mut cfg = state.config.write().unwrap();
+            cfg.trakt.client_id = "legacy_cid".into();
+            cfg.trakt.client_secret = "legacy_csec".into();
+        }
+
+        let (status, body) = super::trakt_auth_with_base_url(
+            state.clone(),
+            super::TraktAuthQuery {
+                code: Some("legacy_code".into()),
+                state: None,
+            },
+            &mock_server.uri(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, "etlp: trakt auth success");
+        let token_path =
+            state.working_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
+        assert!(token_path.exists());
     }
 
     #[tokio::test]

@@ -219,6 +219,80 @@ pub fn trakt_authorize_url(client_id: &str, redirect_uri: &str) -> String {
     )
 }
 
+/// Generated RFC 7636 PKCE (`S256`) material paired with a single-use CSRF `state`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PkcePair {
+    /// High-entropy secret verifier kept only in local memory (43 URL-safe chars).
+    pub code_verifier: String,
+    /// `BASE64URL_NOPAD(SHA256(code_verifier))` sent to `/oauth/authorize`.
+    pub code_challenge: String,
+    /// Single-use random CSRF `state` token (32 URL-safe chars).
+    pub state: String,
+}
+
+impl std::fmt::Debug for PkcePair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PkcePair")
+            .field("code_verifier", &"[REDACTED]")
+            .field("code_challenge", &"[REDACTED]")
+            .field("state", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Compute the RFC 7636 `S256` PKCE code challenge:
+/// `BASE64URL_NOPAD(SHA256(code_verifier))`.
+#[must_use]
+pub fn pkce_s256_challenge(code_verifier: &str) -> String {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+
+    let digest = sha2::Sha256::digest(code_verifier.as_bytes());
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
+}
+
+/// Generate a cryptographically random RFC 7636 PKCE (`S256`) pair and CSRF `state`.
+pub fn generate_pkce_pair() -> Result<PkcePair> {
+    use base64::Engine as _;
+
+    let mut verifier_bytes = [0u8; 32];
+    getrandom::fill(&mut verifier_bytes)
+        .map_err(|e| SyncError::Io(std::io::Error::other(e.to_string())))?;
+    let code_verifier =
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(verifier_bytes);
+
+    let mut state_bytes = [0u8; 24];
+    getrandom::fill(&mut state_bytes)
+        .map_err(|e| SyncError::Io(std::io::Error::other(e.to_string())))?;
+    let state =
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(state_bytes);
+
+    let code_challenge = pkce_s256_challenge(&code_verifier);
+    Ok(PkcePair {
+        code_verifier,
+        code_challenge,
+        state,
+    })
+}
+
+/// Build the Trakt OAuth 2.0 Authorization Code + PKCE (`S256`) URL.
+#[must_use]
+pub fn trakt_pkce_authorize_url(
+    client_id: &str,
+    redirect_uri: &str,
+    state: &str,
+    code_challenge: &str,
+) -> String {
+    format!(
+        "{}?response_type=code&client_id={}&redirect_uri={}&state={}&code_challenge={}&code_challenge_method=S256",
+        TraktApi::AUTHORIZE_URL,
+        percent_encode(client_id),
+        percent_encode(redirect_uri),
+        percent_encode(state),
+        percent_encode(code_challenge),
+    )
+}
+
 /// Percent-encode `s` for use in a URL query value (RFC 3986 unreserved set).
 ///
 /// Dependency-free and panic-free; used to assemble the OAuth authorize URL.
@@ -250,28 +324,40 @@ pub struct TraktApi {
     client_secret: String,
     user_id: String,
     base_url: String,
+    auth_base_url: String,
     token_path: PathBuf,
     http: reqwest::Client,
     token: Option<TraktToken>,
 }
 
 impl TraktApi {
-    /// The official Trakt.tv REST API base URL.
+    /// The official Trakt.tv REST API base URL (data & sync endpoints).
     pub const DEFAULT_BASE_URL: &'static str = "https://api.trakt.tv";
 
+    /// The official Trakt.tv OAuth host base URL (auth & token endpoints).
+    pub const DEFAULT_AUTH_BASE_URL: &'static str = "https://auth.trakt.tv";
+
     /// Base URL of the OAuth authorization page the user opens in a browser.
-    pub const AUTHORIZE_URL: &'static str = "https://trakt.tv/oauth/authorize";
+    pub const AUTHORIZE_URL: &'static str =
+        "https://auth.trakt.tv/oauth/authorize";
+
+    /// Fallback base URL for the device activation page when the API response
+    /// omits `verification_url`.
+    pub const DEFAULT_ACTIVATE_URL: &'static str =
+        "https://auth.trakt.tv/activate";
 
     /// Canonical filename for the persisted OAuth token.
     pub const TOKEN_FILE_NAME: &'static str = "trakt_token.json";
 
-    /// `redirect_uri` used for the refresh-token grant (out-of-band).
+    /// `redirect_uri` used for the legacy refresh-token grant (out-of-band).
     const REFRESH_REDIRECT_URI: &'static str = "urn:ietf:wg:oauth:2.0:oob";
 
     /// Create a new client.
     ///
-    /// `base_url` is normally [`Self::DEFAULT_BASE_URL`]. Pass the address of a
-    /// local mock server in tests.
+    /// `base_url` is normally [`Self::DEFAULT_BASE_URL`], in which case OAuth
+    /// endpoints automatically target [`Self::DEFAULT_AUTH_BASE_URL`]. When a
+    /// custom mock server URI is passed in tests, `auth_base_url` follows
+    /// `base_url` unless overridden via [`Self::with_auth_base_url`].
     pub fn new(
         client_id: impl Into<String>,
         client_secret: impl Into<String>,
@@ -282,27 +368,58 @@ impl TraktApi {
     ) -> Result<Self> {
         let http = crate::build_http_client(Duration::from_secs(30), &proxy)
             .map_err(SyncError::Http)?;
+        let base_url = base_url.into();
+        let auth_base_url = if base_url == Self::DEFAULT_BASE_URL {
+            Self::DEFAULT_AUTH_BASE_URL.to_owned()
+        } else {
+            base_url.clone()
+        };
         Ok(Self {
             client_id: client_id.into(),
             client_secret: client_secret.into(),
             user_id: user_id.into(),
-            base_url: base_url.into(),
+            base_url,
+            auth_base_url,
             token_path: token_path.as_ref().to_path_buf(),
             http,
             token: None,
         })
     }
 
+    /// Override the OAuth host base URL independently from `base_url` (used in
+    /// unit tests to verify strict host separation between auth and API calls).
+    #[must_use]
+    pub fn with_auth_base_url(
+        mut self,
+        auth_base_url: impl Into<String>,
+    ) -> Self {
+        self.auth_base_url = auth_base_url.into();
+        self
+    }
+
     fn url(&self, path: &str) -> String {
         format!("{}/{}", self.base_url.trim_end_matches('/'), path)
+    }
+
+    fn auth_url(&self, path: &str) -> String {
+        format!("{}/{}", self.auth_base_url.trim_end_matches('/'), path)
+    }
+
+    fn trimmed_client_secret(&self) -> Option<&str> {
+        let trimmed = self.client_secret.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        }
     }
 
     /// Build the Trakt OAuth authorization URL the user must open to grant
     /// access. After approval Trakt redirects to `redirect_uri` with a `?code`
     /// that the `/trakt_auth` callback exchanges for a token.
     ///
-    /// Always points at the public `trakt.tv` host (not `base_url`, which may
-    /// be a test mock) because the user opens it in a real browser.
+    /// Always points at the public `auth.trakt.tv` host (not `base_url`, which
+    /// may be a test mock) because the user opens it in a real browser.
     #[must_use]
     pub fn authorize_url(&self, redirect_uri: &str) -> String {
         trakt_authorize_url(&self.client_id, redirect_uri)
@@ -367,7 +484,7 @@ impl TraktApi {
         let body = serde_json::json!({ "client_id": self.client_id });
         let resp = self
             .http
-            .post(self.url("oauth/device/code"))
+            .post(self.auth_url("oauth/device/code"))
             .headers(self.base_headers())
             .json(&body)
             .send()
@@ -397,11 +514,13 @@ impl TraktApi {
             .as_secs()
             + expires_in;
 
-        let body = serde_json::json!({
-            "code":          device_code,
-            "client_id":     self.client_id,
-            "client_secret": self.client_secret,
-        });
+        let mut payload = serde_json::Map::new();
+        payload.insert("code".into(), serde_json::json!(device_code));
+        payload.insert("client_id".into(), serde_json::json!(self.client_id));
+        if let Some(secret) = self.trimmed_client_secret() {
+            payload.insert("client_secret".into(), serde_json::json!(secret));
+        }
+        let body = serde_json::Value::Object(payload);
 
         loop {
             let now = SystemTime::now()
@@ -414,7 +533,7 @@ impl TraktApi {
 
             let resp = self
                 .http
-                .post(self.url("oauth/device/token"))
+                .post(self.auth_url("oauth/device/token"))
                 .headers(self.base_headers())
                 .json(&body)
                 .send()
@@ -428,8 +547,31 @@ impl TraktApi {
                     return Ok(tok);
                 }
                 400 => {
-                    // "authorization_pending" or "slow_down"
+                    // Trakt returns HTTP 400 with an empty body or
+                    // `authorization_pending` / `slow_down` while awaiting
+                    // approval; any other explicit OAuth `error` code (such as
+                    // `invalid_client`) is terminal and fails fast.
                     let text = resp.text().await.unwrap_or_default();
+                    let terminal_error =
+                        serde_json::from_str::<serde_json::Value>(&text)
+                            .ok()
+                            .and_then(|v| {
+                                v.get("error")
+                                    .and_then(serde_json::Value::as_str)
+                                    .map(str::to_owned)
+                            })
+                            .is_some_and(|code| {
+                                !matches!(
+                                    code.as_str(),
+                                    "authorization_pending" | "slow_down"
+                                )
+                            });
+                    if terminal_error {
+                        return Err(SyncError::Api {
+                            status: 400,
+                            body: text,
+                        });
+                    }
                     info!("trakt: device flow pending: {}", text);
                     if interval_secs > 0 {
                         tokio::time::sleep(Duration::from_secs(interval_secs))
@@ -455,28 +597,17 @@ impl TraktApi {
 
     // ── OAuth Authorization Code Flow ─────────────────────────────────────────
 
-    /// Exchange an Authorization Code for an access token and persist it.
-    ///
-    /// `redirect_uri` must match the URI registered with Trakt and used when
-    /// initiating the Authorization Code flow (e.g. the `/trakt_auth` callback
-    /// URL). Saves the resulting token to disk and stores it in `self.token`.
-    pub async fn exchange_code(
+    async fn post_oauth_token_exchange(
         &mut self,
-        code: &str,
-        redirect_uri: &str,
+        body: &serde_json::Value,
     ) -> Result<TraktToken> {
-        let body = serde_json::json!({
-            "code":          code,
-            "client_id":     self.client_id,
-            "client_secret": self.client_secret,
-            "redirect_uri":  redirect_uri,
-            "grant_type":    "authorization_code",
-        });
+        // Never routed through `send_logged`: this payload may carry a
+        // `client_secret` or PKCE `code_verifier`.
         let resp = self
             .http
-            .post(self.url("oauth/token"))
+            .post(self.auth_url("oauth/token"))
             .headers(self.base_headers())
-            .json(&body)
+            .json(body)
             .send()
             .await?;
         if !resp.status().is_success() {
@@ -489,6 +620,59 @@ impl TraktApi {
         self.token = Some(token.clone());
         info!("trakt: authorization code exchanged for token");
         Ok(token)
+    }
+
+    /// Exchange an Authorization Code for an access token and persist it.
+    ///
+    /// `redirect_uri` must match the URI registered with Trakt and used when
+    /// initiating the Authorization Code flow (e.g. the `/trakt_auth` callback
+    /// URL). Saves the resulting token to disk and stores it in `self.token`.
+    pub async fn exchange_code(
+        &mut self,
+        code: &str,
+        redirect_uri: &str,
+    ) -> Result<TraktToken> {
+        let mut payload = serde_json::Map::new();
+        payload.insert("code".into(), serde_json::json!(code));
+        payload.insert("client_id".into(), serde_json::json!(self.client_id));
+        if let Some(secret) = self.trimmed_client_secret() {
+            payload.insert("client_secret".into(), serde_json::json!(secret));
+        }
+        payload.insert("redirect_uri".into(), serde_json::json!(redirect_uri));
+        payload.insert(
+            "grant_type".into(),
+            serde_json::json!("authorization_code"),
+        );
+        let body = serde_json::Value::Object(payload);
+        self.post_oauth_token_exchange(&body).await
+    }
+
+    /// Exchange an Authorization Code using RFC 7636 PKCE (`code_verifier`)
+    /// and persist the returned token.
+    ///
+    /// Omits `client_secret` when empty so public/desktop PKCE-only Trakt apps
+    /// can authorize without a client secret.
+    pub async fn exchange_code_with_pkce(
+        &mut self,
+        code: &str,
+        redirect_uri: &str,
+        code_verifier: &str,
+    ) -> Result<TraktToken> {
+        let mut payload = serde_json::Map::new();
+        payload.insert("code".into(), serde_json::json!(code));
+        payload.insert("client_id".into(), serde_json::json!(self.client_id));
+        if let Some(secret) = self.trimmed_client_secret() {
+            payload.insert("client_secret".into(), serde_json::json!(secret));
+        }
+        payload.insert("redirect_uri".into(), serde_json::json!(redirect_uri));
+        payload.insert(
+            "grant_type".into(),
+            serde_json::json!("authorization_code"),
+        );
+        payload
+            .insert("code_verifier".into(), serde_json::json!(code_verifier));
+        let body = serde_json::Value::Object(payload);
+        self.post_oauth_token_exchange(&body).await
     }
 
     /// Refresh the access token using the saved refresh token.
@@ -505,21 +689,26 @@ impl TraktApi {
             })
             .ok_or(SyncError::InvalidRefreshToken)?;
 
-        let body = serde_json::json!({
-            "refresh_token": refresh,
-            "client_id":     self.client_id,
-            "client_secret": self.client_secret,
-            "redirect_uri":  Self::REFRESH_REDIRECT_URI,
-            "grant_type":    "refresh_token",
-        });
+        let mut payload = serde_json::Map::new();
+        payload.insert("refresh_token".into(), serde_json::json!(refresh));
+        payload.insert("client_id".into(), serde_json::json!(self.client_id));
+        if let Some(secret) = self.trimmed_client_secret() {
+            payload.insert("client_secret".into(), serde_json::json!(secret));
+            payload.insert(
+                "redirect_uri".into(),
+                serde_json::json!(Self::REFRESH_REDIRECT_URI),
+            );
+        }
+        payload.insert("grant_type".into(), serde_json::json!("refresh_token"));
+        let body = serde_json::Value::Object(payload);
 
         // Routed through the shared retry helper (not `send_logged`: this body
-        // carries the client secret and must never be logged), so a transient
-        // 504 from Trakt's edge does not abandon the refresh.
+        // carries credentials and must never be logged), so a transient 504
+        // from Trakt's edge does not abandon the refresh.
         let resp = crate::curl::send_retrying(
             DOMAIN,
             self.http
-                .post(self.url("oauth/token"))
+                .post(self.auth_url("oauth/token"))
                 .headers(self.base_headers())
                 .json(&body),
         )
@@ -1203,13 +1392,315 @@ mod tests {
         let server = MockServer::start().await;
         let api = make_api(&server).await;
         let url = api.authorize_url("http://localhost:58000/trakt_auth");
-        assert!(url.starts_with("https://trakt.tv/oauth/authorize?"));
+        assert!(url.starts_with("https://auth.trakt.tv/oauth/authorize?"));
         assert!(url.contains("response_type=code"));
         assert!(url.contains("client_id=cid"));
         // The redirect URI's reserved characters must be percent-encoded.
         assert!(url.contains(
             "redirect_uri=http%3A%2F%2Flocalhost%3A58000%2Ftrakt_auth"
         ));
+    }
+
+    #[test]
+    fn pkce_s256_matches_rfc7636_appendix_b_vector() {
+        // RFC 7636 Appendix B standard test vector.
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let expected = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+        assert_eq!(pkce_s256_challenge(verifier), expected);
+    }
+
+    #[test]
+    fn generate_pkce_pair_properties_and_url() {
+        let a = generate_pkce_pair().unwrap();
+        let b = generate_pkce_pair().unwrap();
+        assert_eq!(a.code_verifier.len(), 43);
+        assert_eq!(a.state.len(), 32);
+        assert_eq!(a.code_challenge, pkce_s256_challenge(&a.code_verifier));
+        assert_ne!(a.code_verifier, b.code_verifier);
+        assert_ne!(a.state, b.state);
+        assert!(
+            a.code_verifier
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+        );
+
+        let dbg = format!("{a:?}");
+        assert!(!dbg.contains(&a.code_verifier));
+        assert!(!dbg.contains(&a.code_challenge));
+        assert!(!dbg.contains(&a.state));
+
+        let url = trakt_pkce_authorize_url(
+            "cid",
+            "http://localhost:58000/trakt_auth",
+            &a.state,
+            &a.code_challenge,
+        );
+        assert!(url.starts_with("https://auth.trakt.tv/oauth/authorize?"));
+        assert!(url.contains("response_type=code"));
+        assert!(url.contains("client_id=cid"));
+        assert!(url.contains(
+            "redirect_uri=http%3A%2F%2Flocalhost%3A58000%2Ftrakt_auth"
+        ));
+        assert!(url.contains(&format!("state={}", a.state)));
+        assert!(url.contains(&format!("code_challenge={}", a.code_challenge)));
+        assert!(url.contains("code_challenge_method=S256"));
+    }
+
+    #[tokio::test]
+    async fn oauth_and_data_requests_use_separate_hosts() {
+        let tmp = NamedTempFile::new().unwrap();
+        let prod = TraktApi::new(
+            "cid",
+            "",
+            "user1",
+            tmp.path(),
+            TraktApi::DEFAULT_BASE_URL,
+            crate::SyncProxy::default(),
+        )
+        .unwrap();
+        assert_eq!(prod.base_url, "https://api.trakt.tv");
+        assert_eq!(prod.auth_base_url, "https://auth.trakt.tv");
+
+        let api_server = MockServer::start().await;
+        let auth_server = MockServer::start().await;
+
+        let tok = test_token();
+        Mock::given(method("POST"))
+            .and(path("/oauth/device/code"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({
+                    "device_code":      "dcode",
+                    "user_code":        "ABCD-1234",
+                    "verification_url": "https://auth.trakt.tv/activate",
+                    "expires_in":       600,
+                    "interval":         5,
+                }),
+            ))
+            .expect(1)
+            .mount(&auth_server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::to_value(&tok).unwrap()),
+            )
+            .expect(2)
+            .mount(&auth_server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/sync/history"))
+            .respond_with(
+                ResponseTemplate::new(201)
+                    .set_body_json(serde_json::json!({"added": {"movies": 1}})),
+            )
+            .expect(1)
+            .mount(&api_server)
+            .await;
+
+        let mut api = TraktApi::new(
+            "cid",
+            "",
+            "user1",
+            tmp.path(),
+            api_server.uri(),
+            crate::SyncProxy::default(),
+        )
+        .unwrap()
+        .with_auth_base_url(auth_server.uri());
+
+        let _ = api.request_device_code().await.unwrap();
+        let _ = api
+            .exchange_code_with_pkce(
+                "code123",
+                "http://localhost:58000/trakt_auth",
+                "verifier123",
+            )
+            .await
+            .unwrap();
+        api.refresh_token().await.unwrap();
+        let _ = api
+            .add_to_history(&[TraktHistoryItem {
+                kind: TraktItemKind::Movie,
+                ids: TraktIds {
+                    tmdb: Some(1),
+                    ..Default::default()
+                },
+                watched_at: None,
+                episode: None,
+            }])
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn exchange_code_with_pkce_omits_empty_client_secret() {
+        let server = MockServer::start().await;
+        let tok = test_token();
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(wiremock::matchers::body_json(serde_json::json!({
+                "code": "auth_code_1",
+                "client_id": "cid",
+                "redirect_uri": "http://localhost:58000/trakt_auth",
+                "grant_type": "authorization_code",
+                "code_verifier": "verifier_abc",
+            })))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::to_value(&tok).unwrap()),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let tmp = NamedTempFile::new().unwrap();
+        let mut api = TraktApi::new(
+            "cid",
+            "   ",
+            "user1",
+            tmp.path(),
+            server.uri(),
+            crate::SyncProxy::default(),
+        )
+        .unwrap();
+        let got = api
+            .exchange_code_with_pkce(
+                "auth_code_1",
+                "http://localhost:58000/trakt_auth",
+                "verifier_abc",
+            )
+            .await
+            .unwrap();
+        assert_eq!(got.access_token, tok.access_token);
+    }
+
+    #[tokio::test]
+    async fn refresh_token_omits_secret_when_empty_and_keeps_legacy_fields_when_present()
+     {
+        let server = MockServer::start().await;
+        let new_tok = TraktToken {
+            access_token: "new_acc".into(),
+            token_type: "Bearer".into(),
+            expires_in: 86_400,
+            refresh_token: "new_ref".into(),
+            created_at: 1_000_000,
+        };
+
+        // 1. Secret-less (PKCE public client) refresh omits client_secret and redirect_uri.
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(wiremock::matchers::body_json(serde_json::json!({
+                "refresh_token": "ref456",
+                "client_id": "cid",
+                "grant_type": "refresh_token",
+            })))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::to_value(&new_tok).unwrap()),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let tmp1 = NamedTempFile::new().unwrap();
+        let mut pkce_api = TraktApi::new(
+            "cid",
+            "",
+            "user1",
+            tmp1.path(),
+            server.uri(),
+            crate::SyncProxy::default(),
+        )
+        .unwrap();
+        pkce_api.token = Some(test_token());
+        pkce_api.refresh_token().await.unwrap();
+        assert_eq!(pkce_api.token.as_ref().unwrap().access_token, "new_acc");
+
+        // 2. Legacy confidential client refresh includes client_secret and oob redirect_uri.
+        let legacy_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(wiremock::matchers::body_json(serde_json::json!({
+                "refresh_token": "ref456",
+                "client_id": "cid",
+                "client_secret": "csec",
+                "redirect_uri": "urn:ietf:wg:oauth:2.0:oob",
+                "grant_type": "refresh_token",
+            })))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::to_value(&new_tok).unwrap()),
+            )
+            .expect(1)
+            .mount(&legacy_server)
+            .await;
+
+        let mut legacy_api = make_api(&legacy_server).await;
+        legacy_api.token = Some(test_token());
+        legacy_api.refresh_token().await.unwrap();
+        assert_eq!(legacy_api.token.as_ref().unwrap().access_token, "new_acc");
+    }
+
+    #[tokio::test]
+    async fn poll_device_token_omits_client_secret_when_empty() {
+        let server = MockServer::start().await;
+        let tok = test_token();
+        Mock::given(method("POST"))
+            .and(path("/oauth/device/token"))
+            .and(wiremock::matchers::body_json(serde_json::json!({
+                "code": "dcode",
+                "client_id": "cid",
+            })))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::to_value(&tok).unwrap()),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let tmp = NamedTempFile::new().unwrap();
+        let mut api = TraktApi::new(
+            "cid",
+            "",
+            "user1",
+            tmp.path(),
+            server.uri(),
+            crate::SyncProxy::default(),
+        )
+        .unwrap();
+        let got = api.poll_device_token("dcode", 0, 600).await.unwrap();
+        assert_eq!(got.access_token, tok.access_token);
+    }
+
+    #[tokio::test]
+    async fn poll_device_token_fails_fast_on_terminal_400_error() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/device/token"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(
+                serde_json::json!({
+                    "error": "invalid_client",
+                    "error_description": "Client authentication failed",
+                }),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let tmp = NamedTempFile::new().unwrap();
+        let mut api = TraktApi::new(
+            "cid",
+            "",
+            "user1",
+            tmp.path(),
+            server.uri(),
+            crate::SyncProxy::default(),
+        )
+        .unwrap();
+        let err = api.poll_device_token("dcode", 0, 600).await.unwrap_err();
+        assert!(matches!(err, SyncError::Api { status: 400, .. }));
     }
 
     #[test]

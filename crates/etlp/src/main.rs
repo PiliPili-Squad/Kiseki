@@ -272,11 +272,13 @@ async fn run_trakt_auth(
         .as_ref()
         .map(|c| c.trakt.client_secret.trim().to_owned())
         .filter(|s| !s.is_empty())
-        .or_else(|| std::env::var("TRAKT_CLIENT_SECRET").ok())
-        .ok_or(
-            "trakt client_secret required (set in config [trakt].client_secret \
-             or TRAKT_CLIENT_SECRET env var)",
-        )?;
+        .or_else(|| {
+            std::env::var("TRAKT_CLIENT_SECRET")
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_default();
 
     let user_name = config
         .as_ref()
@@ -309,22 +311,40 @@ async fn run_trakt_auth(
     )?;
 
     let code_resp = api.request_device_code().await?;
+    let verification_url = if code_resp.verification_url.trim().is_empty() {
+        TraktApi::DEFAULT_ACTIVATE_URL
+    } else {
+        code_resp.verification_url.as_str()
+    };
     println!(
         "Visit {} and enter code: {}",
-        code_resp.verification_url, code_resp.user_code
+        verification_url, code_resp.user_code
     );
 
     // Automatically open the verification URL in the system's default browser.
-    let _ = platform::open_url(&code_resp.verification_url);
+    let _ = platform::open_url(verification_url);
     println!("Waiting for authorization in browser...");
 
-    let token = api
+    let token = match api
         .poll_device_token(
             &code_resp.device_code,
             code_resp.interval,
             code_resp.expires_in,
         )
-        .await?;
+        .await
+    {
+        Ok(tok) => tok,
+        Err(e) if client_secret.is_empty() => {
+            return Err(format!(
+                "Trakt Device Flow failed without client_secret ({e}). \
+                 For new PKCE-only Trakt apps without a client secret, please \
+                 authorize via the GUI (Trakt settings -> Refresh authorization) \
+                 while the local service is running."
+            )
+            .into());
+        }
+        Err(e) => return Err(e.into()),
+    };
     api.save_token(&token)?;
     println!(
         "Trakt authentication successful. Token saved to {}",

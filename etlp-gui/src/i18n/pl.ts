@@ -230,10 +230,10 @@ export const pl: typeof zhCN = {
         "Po wyłączeniu żadne dane oglądania nie będą synchronizowane z Trakt",
     sys_trakt_setup_title: "Konfiguracja",
     sys_trakt_setup_step1:
-        "1. Wprowadź Client ID i Client Secret Trakt — użyj zgodnych publicznych danych aplikacji lub utwórz własną aplikację na Trakt: ",
+        "1. Wpisz Trakt Client ID (dla nowych aplikacji PKCE pozostaw Client Secret puste; dla starszych aplikacji lub zgodnych publicznych poświadczeń wpisz oba pola) albo utwórz aplikację na Trakt: ",
     sys_trakt_setup_link: "trakt.tv/oauth/applications",
     sys_trakt_setup_step2:
-        "2. Podczas tworzenia własnej aplikacji wpisz poniższy adres w wymaganym polu 'Redirect uri' (domyślnie używana jest autoryzacja kodem urządzenia, która nie wymaga zgodności tego adresu przy publicznych danych):",
+        "2. Podczas tworzenia aplikacji ustaw w polu „Redirect uri” poniższy adres (wymagany dla autoryzacji PKCE bez sekretu; niewymagany przy użyciu Client Secret i kodu urządzenia):",
     sys_trakt_setup_step3:
         "3. Po wypełnieniu pól poniżej kliknij „Odśwież autoryzację” w prawym górnym rogu i potwierdź na otwartej stronie.",
     sys_trakt_setup_copy: "Kopiuj",
@@ -246,8 +246,8 @@ export const pl: typeof zhCN = {
     sys_trakt_id_placeholder: "Zostaw puste, aby wyłączyć Trakt",
     sys_trakt_secret: "Client Secret",
     sys_trakt_secret_desc:
-        "Uzyskiwany podczas tworzenia aplikacji na trakt.tv — zostaw puste, aby wyłączyć",
-    sys_trakt_secret_placeholder: "Zostaw puste, aby wyłączyć Trakt",
+        "Opcjonalne: pozostaw puste dla nowych aplikacji PKCE; wypełnij, aby użyć starszej autoryzacji kodem urządzenia",
+    sys_trakt_secret_placeholder: "Opcjonalne (puste dla aplikacji PKCE)",
     sys_trakt_user: "Nazwa użytkownika",
     sys_trakt_user_desc: "Twoja nazwa użytkownika Trakt (nie wyświetlana nazwa)",
     sys_trakt_user_placeholder: "np. your_trakt_user",

@@ -54,7 +54,7 @@
 
 ### Trakt 同步细节
 
-- 默认使用 Device Code 设备码授权（同时保留 `/trakt_auth` 回调路由），Token 过期自动续期。
+- 所有 OAuth 路由统一指向 `https://auth.trakt.tv`（数据业务接口继续走 `https://api.trakt.tv`）；新版无 `Client Secret` 应用使用标准 Authorization Code + PKCE (`S256`) 经本地 `/trakt_auth` 回调授权，旧版带密钥应用继续兼容 Device Code 设备码授权，Token 过期自动续期。
 - 优先按单集 Provider ID（TMDB / IMDB / TVDB）提交以避开分季差异；遇 `404` 或 `not_found` 自动回退至 `剧集 ID + 季/集号` 重试一次；未达完播阈值走 `scrobble/stop` 保存续播进度。
 
 </details>
@@ -118,12 +118,10 @@
 
 #### Trakt.tv
 
-Trakt 同步默认使用 **Device Code 设备码授权**（不依赖回调地址），在客户端 **「Trakt」** 页面填入 OAuth 应用的 `Client ID` 与 `Client Secret` 即可，凭据可通过以下任一方式获取：
+Trakt OAuth 统一经由 `https://auth.trakt.tv` 完成鉴权与 Token 自动刷新，兼容新版无密钥与旧版带密钥两类应用：
 
-- **复用兼容公共凭据**：由于设备码授权不校验应用注册的 `Redirect uri`，可直接填入其他开源或公共项目的 Trakt 应用 `Client ID` 与 `Client Secret`。
-- **自行创建应用**：登录 [Trakt OAuth Applications](https://trakt.tv/oauth/applications) 新建应用，表单必填的 `Redirect uri` 填入 `http://localhost:58000/trakt_auth`（如修改了监听端口请对应调整），保存后复制应用 ID 与密钥填入客户端。
-
-填写完成后，点击 Trakt 页面右上角的 **「刷新授权」**（CLI 运行 `./etlp trakt-auth`），在自动打开的 Trakt 网页中确认即可完成登录。
+- **新版 Trakt 应用（推荐，PKCE 免密钥）**：登录 [Trakt OAuth Applications](https://trakt.tv/oauth/applications) 新建应用，`Redirect uri` 填入 `http://localhost:58000/trakt_auth`（如修改了监听端口请对应调整）；在客户端 **「Trakt」** 页面仅填入 `Client ID`（`Client Secret` 留空即可），保持本地服务处于运行状态，点击右上角 **「刷新授权」** 在浏览器中确认即可完成 PKCE (`S256`) 授权。
+- **旧版带密钥应用 / 兼容公共凭据（Device Code 授权）**：若同时填写了 `Client ID` 与 `Client Secret`，客户端自动沿用 Device Code 设备码授权（不依赖本地回调地址，也可通过 CLI 运行 `./etlp trakt-auth` 完成授权）。
 
 ---
 
