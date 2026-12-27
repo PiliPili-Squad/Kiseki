@@ -2509,9 +2509,9 @@ pub fn get_app_version() -> String {
 }
 
 /// GitHub repository stable releases are checked against, in `owner/repo` form.
-const GITHUB_REPO: &str = "PiliPili-Team/etlp";
+const GITHUB_REPO: &str = "PiliPili-Squad/Kiseki";
 /// GitHub repository nightly pre-releases are checked against, in `owner/repo` form.
-const NIGHTLY_GITHUB_REPO: &str = "PiliPili-Squad/etlp";
+const NIGHTLY_GITHUB_REPO: &str = "PiliPili-Squad/Kiseki";
 const NIGHTLY_TAG: &str = "nightly";
 const BUILD_CHANNEL: &str = env!("ETLP_BUILD_CHANNEL");
 const BUILD_SHA: &str = env!("ETLP_BUILD_SHA");
@@ -2886,22 +2886,32 @@ fn portable_asset_version(filename: &str) -> Option<&str> {
 }
 
 fn compatible_asset_names(filename: &str) -> Vec<String> {
-    let mut names = vec![filename.to_owned()];
+    let mut names = Vec::new();
 
-    if let Some(version) = portable_asset_version(filename) {
-        if let Some(version_without_v) = version
+    if let Some(rest) = filename.strip_prefix("Genshin") {
+        names.push(format!("Kiseki{rest}"));
+    }
+    names.push(filename.to_owned());
+
+    if let Some(version) = portable_asset_version(filename)
+        && !version.eq_ignore_ascii_case("nightly")
+    {
+        let alt_version = version
             .strip_prefix('v')
             .or_else(|| version.strip_prefix('V'))
-        {
-            names.push(format!("Genshin-portable-x64-{version_without_v}.zip"));
-        } else {
-            names.push(format!("Genshin-portable-x64-v{version}.zip"));
-        }
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("v{version}"));
+        names.push(format!("Kiseki-portable-x64-{alt_version}.zip"));
+        names.push(format!("Genshin-portable-x64-{alt_version}.zip"));
     }
 
-    names.sort();
-    names.dedup();
-    names
+    let mut deduped = Vec::with_capacity(names.len());
+    for name in names {
+        if !deduped.contains(&name) {
+            deduped.push(name);
+        }
+    }
+    deduped
 }
 
 fn find_release_asset<'a>(
@@ -3156,6 +3166,13 @@ async fn github_release_with_client(
         })
 }
 
+async fn github_release_optional_with_client(
+    client: &HttpClient,
+    api: &str,
+) -> Result<Option<GithubRelease>, UpdateFetchError> {
+    fetch_json_with_policy::<GithubRelease>(client, api, true).await
+}
+
 async fn fetch_update_meta(
     client: &HttpClient,
     url: &str,
@@ -3172,16 +3189,24 @@ async fn fetch_update_meta(
     Ok(Some(meta))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LatestTagProbe {
+    Found(String),
+    NotFound,
+    Fallback,
+}
+
 async fn probe_latest_stable_tag(
     client: &HttpClient,
     endpoints: &UpdateEndpoints,
     repo: &str,
-) -> Result<Option<String>, UpdateFetchError> {
+) -> Result<LatestTagProbe, UpdateFetchError> {
     let latest_url = endpoints.latest_release_page(repo);
+    let mut head_not_found = false;
     match client.head_probe(&latest_url).await {
         Ok((status, Some(loc))) if (300..400).contains(&status) => {
             if let Some(tag) = tag_from_redirect_location(&loc) {
-                return Ok(Some(tag));
+                return Ok(LatestTagProbe::Found(tag));
             }
         }
         Ok((status, _)) if is_rate_limited_status(status) => {
@@ -3190,6 +3215,13 @@ async fn probe_latest_stable_tag(
                 status,
                 url: latest_url,
             });
+        }
+        Ok((404, _)) => {
+            head_not_found = true;
+            debug!(
+                url = %latest_url,
+                "HEAD /releases/latest returned 404; verifying with web JSON"
+            );
         }
         Ok((status, _)) => {
             debug!(
@@ -3216,9 +3248,14 @@ async fn probe_latest_stable_tag(
     {
         Ok(Some(web)) => {
             let tag = web.tag_name.trim();
-            Ok((!tag.is_empty()).then(|| tag.to_owned()))
+            if tag.is_empty() {
+                Ok(LatestTagProbe::Fallback)
+            } else {
+                Ok(LatestTagProbe::Found(tag.to_owned()))
+            }
         }
-        Ok(None) => Ok(None),
+        Ok(None) if head_not_found => Ok(LatestTagProbe::NotFound),
+        Ok(None) => Ok(LatestTagProbe::Fallback),
         Err(err) if err.is_rate_limited() => Err(err),
         Err(err) => {
             debug!(
@@ -3226,7 +3263,7 @@ async fn probe_latest_stable_tag(
                 error = %err.into_message(),
                 "web JSON /releases/latest failed; falling back to API"
             );
-            Ok(None)
+            Ok(LatestTagProbe::Fallback)
         }
     }
 }
@@ -3312,64 +3349,92 @@ async fn check_stable_update_with(
         current_version_label(build.pkg_ver, build.channel, build.sha);
     let is_running_nightly = build.channel.eq_ignore_ascii_case("nightly");
 
-    if let Some(tag) =
-        probe_latest_stable_tag(client, endpoints, GITHUB_REPO).await?
-    {
-        let latest = tag.trim_start_matches(['v', 'V']).to_owned();
-        let page_url = endpoints.tagged_release_page(GITHUB_REPO, &tag);
-        let version_qualifies = !latest.is_empty()
-            && (version_gt(&latest, build.pkg_ver)
-                || (allow_equal_from_nightly && is_running_nightly));
-        if !version_qualifies {
+    match probe_latest_stable_tag(client, endpoints, GITHUB_REPO).await? {
+        LatestTagProbe::Found(tag) => {
+            let latest = tag.trim_start_matches(['v', 'V']).to_owned();
+            let page_url = endpoints.tagged_release_page(GITHUB_REPO, &tag);
+            let version_qualifies = !latest.is_empty()
+                && (version_gt(&latest, build.pkg_ver)
+                    || (allow_equal_from_nightly && is_running_nightly));
+            if !version_qualifies {
+                return Ok(UpdateInfo {
+                    current,
+                    latest,
+                    has_update: false,
+                    url: page_url,
+                    channel: "stable".to_owned(),
+                });
+            }
+
+            let asset_ready = match target_id {
+                None => true,
+                Some(tid) => {
+                    let meta_url = endpoints.release_download(
+                        GITHUB_REPO,
+                        &tag,
+                        &update_meta_filename(tid),
+                    );
+                    if fetch_update_meta(client, &meta_url).await?.is_some() {
+                        true
+                    } else {
+                        let expected = expected_asset_for_ver(&latest);
+                        if expected.is_empty() {
+                            true
+                        } else {
+                            probe_asset_direct_ready(
+                                client,
+                                endpoints,
+                                GITHUB_REPO,
+                                &tag,
+                                &expected,
+                            )
+                            .await?
+                            .is_some()
+                        }
+                    }
+                }
+            };
+
             return Ok(UpdateInfo {
                 current,
                 latest,
-                has_update: false,
+                has_update: asset_ready,
                 url: page_url,
                 channel: "stable".to_owned(),
             });
         }
-
-        let asset_ready = match target_id {
-            None => true,
-            Some(tid) => {
-                let meta_url = endpoints.release_download(
-                    GITHUB_REPO,
-                    &tag,
-                    &update_meta_filename(tid),
-                );
-                if fetch_update_meta(client, &meta_url).await?.is_some() {
-                    true
-                } else {
-                    let expected = expected_asset_for_ver(&latest);
-                    if expected.is_empty() {
-                        true
-                    } else {
-                        probe_asset_direct_ready(
-                            client,
-                            endpoints,
-                            GITHUB_REPO,
-                            &tag,
-                            &expected,
-                        )
-                        .await?
-                        .is_some()
-                    }
-                }
-            }
-        };
-
-        return Ok(UpdateInfo {
-            current,
-            latest,
-            has_update: asset_ready,
-            url: page_url,
-            channel: "stable".to_owned(),
-        });
+        LatestTagProbe::NotFound => {
+            debug!(
+                repo = GITHUB_REPO,
+                "stable release probe returned 404; treating as no update available"
+            );
+            return Ok(UpdateInfo {
+                latest: current.clone(),
+                current,
+                has_update: false,
+                url: endpoints.latest_release_page(GITHUB_REPO),
+                channel: "stable".to_owned(),
+            });
+        }
+        LatestTagProbe::Fallback => {}
     }
 
     let api = endpoints.latest_release_api(GITHUB_REPO);
-    let release = github_release_with_client(client, &api).await?;
+    let Some(release) =
+        github_release_optional_with_client(client, &api).await?
+    else {
+        debug!(
+            repo = GITHUB_REPO,
+            "stable release API returned 404; treating as no update available"
+        );
+        return Ok(UpdateInfo {
+            latest: current.clone(),
+            current,
+            has_update: false,
+            url: endpoints.latest_release_page(GITHUB_REPO),
+            channel: "stable".to_owned(),
+        });
+    };
     let mut info =
         resolve_stable_update(build.pkg_ver, build.channel, build.sha, release);
     if !allow_equal_from_nightly
@@ -3407,7 +3472,23 @@ async fn check_nightly_only_with(
     }
 
     let api = endpoints.tagged_release_api(NIGHTLY_GITHUB_REPO, NIGHTLY_TAG);
-    let release = github_release_with_client(client, &api).await?;
+    let Some(release) =
+        github_release_optional_with_client(client, &api).await?
+    else {
+        debug!(
+            repo = NIGHTLY_GITHUB_REPO,
+            "nightly release API returned 404; treating as no update available"
+        );
+        let current =
+            current_version_label(build.pkg_ver, build.channel, build.sha);
+        return Ok(UpdateInfo {
+            latest: current.clone(),
+            current,
+            has_update: false,
+            url: page_url,
+            channel: "nightly".to_owned(),
+        });
+    };
     resolve_nightly_update(
         build.pkg_ver,
         build.channel,
@@ -3520,15 +3601,32 @@ async fn resolve_download_target_with(
 
     let api = endpoints.tagged_release_api(repo, &tag);
     let release = github_release_with_client(client, &api).await?;
-    let url = release_asset_url(&release, fallback_filename)
-        .map_err(UpdateFetchError::Other)?;
+    let asset = find_release_asset(&release, fallback_filename).ok_or_else(
+        || {
+            let available = available_asset_summary(&release);
+            let msg = if available.is_empty() {
+                format!("release asset not found: {fallback_filename}")
+            } else {
+                format!(
+                    "release asset not found: {fallback_filename}; available: {available}"
+                )
+            };
+            UpdateFetchError::Other(msg)
+        },
+    )?;
+    let resolved_name = if is_safe_asset_filename(asset.name.trim()) {
+        asset.name.trim().to_owned()
+    } else {
+        fallback_filename.to_owned()
+    };
     Ok(DownloadTarget {
-        filename: fallback_filename.to_owned(),
-        url,
+        filename: resolved_name,
+        url: asset.browser_download_url.clone(),
         expected_sha256: None,
     })
 }
 
+#[cfg(test)]
 fn release_asset_url(
     release: &GithubRelease,
     filename: &str,
@@ -3892,6 +3990,100 @@ fn apply_update_installer(
     apply_installer_inner(app, dest)
 }
 
+#[cfg(any(target_os = "macos", test))]
+const MACOS_UPDATE_SCRIPT: &str = r#"#!/bin/sh
+# ETLP macOS auto-update: wait for the app to quit, atomically replace the
+# installed bundle from the downloaded DMG (supporting cross-name rebrands such
+# as Genshin.app -> Kiseki.app), then relaunch the new version.
+set -e
+PID="$1"
+DMG="$2"
+TARGET="${3%/}"
+UPDATED=0
+NEW=""
+OLD=""
+FINAL_TARGET="$TARGET"
+
+# Wait for the running app to exit so its bundle can be replaced safely.
+while kill -0 "$PID" 2>/dev/null; do sleep 0.3; done
+
+MOUNT=$(mktemp -d /tmp/etlp-update.XXXXXX)
+cleanup() {
+    rc=$?
+    hdiutil detach "$MOUNT" >/dev/null 2>&1 || true
+    rmdir "$MOUNT" 2>/dev/null || true
+    if [ -n "$NEW" ]; then
+        rm -rf "$NEW" 2>/dev/null || true
+    fi
+    if [ "$rc" -ne 0 ] && [ "$UPDATED" -eq 0 ]; then
+        open "$DMG" >/dev/null 2>&1 || open -a "$TARGET" >/dev/null 2>&1 || true
+    fi
+    rm -f "$0"
+}
+trap cleanup EXIT
+
+if ! hdiutil attach "$DMG" -nobrowse -noautoopen -mountpoint "$MOUNT" \
+        >/dev/null 2>&1; then
+    open "$DMG"
+    UPDATED=1
+    exit 0
+fi
+
+SRC=""
+for candidate in "$MOUNT"/*.app; do
+    if [ -d "$candidate" ]; then
+        SRC="$candidate"
+        break
+    fi
+done
+
+if [ -z "$SRC" ]; then
+    exit 1
+fi
+
+TARGET_DIR=$(dirname "$TARGET")
+SRC_NAME=$(basename "$SRC")
+FINAL_TARGET="${TARGET_DIR}/${SRC_NAME}"
+NEW="${FINAL_TARGET}.new"
+OLD="${FINAL_TARGET}.old"
+
+rm -rf "$NEW" "$OLD"
+ditto "$SRC" "$NEW"
+xattr -dr com.apple.quarantine "$NEW" 2>/dev/null || true
+
+TARGET_LOWER=$(printf '%s' "$TARGET" | tr '[:upper:]' '[:lower:]')
+FINAL_LOWER=$(printf '%s' "$FINAL_TARGET" | tr '[:upper:]' '[:lower:]')
+
+if [ "$FINAL_TARGET" = "$TARGET" ] || [ "$FINAL_LOWER" = "$TARGET_LOWER" ]; then
+    mv "$TARGET" "$OLD"
+    if mv "$NEW" "$FINAL_TARGET"; then
+        rm -rf "$OLD"
+        UPDATED=1
+    else
+        mv "$OLD" "$TARGET" || true
+        exit 1
+    fi
+else
+    HAD_EXISTING_FINAL=0
+    if [ -e "$FINAL_TARGET" ] || [ -L "$FINAL_TARGET" ]; then
+        mv "$FINAL_TARGET" "$OLD"
+        HAD_EXISTING_FINAL=1
+    fi
+    if mv "$NEW" "$FINAL_TARGET"; then
+        rm -rf "$OLD"
+        UPDATED=1
+        rm -rf "$TARGET" 2>/dev/null || true
+    else
+        if [ "$HAD_EXISTING_FINAL" -eq 1 ]; then
+            mv "$OLD" "$FINAL_TARGET" || true
+        fi
+        exit 1
+    fi
+fi
+
+open -a "$FINAL_TARGET"
+"#;
+
 #[cfg(target_os = "macos")]
 fn apply_installer_inner(
     app: &tauri::AppHandle,
@@ -3915,61 +4107,9 @@ fn apply_installer_inner(
     };
 
     let pid = std::process::id();
-    let script = r#"#!/bin/sh
-# ETLP macOS auto-update: wait for the app to quit, atomically replace the
-# installed bundle from the downloaded DMG, then relaunch the new version.
-set -e
-PID="$1"
-DMG="$2"
-TARGET="$3"
-NEW="${TARGET}.new"
-OLD="${TARGET}.old"
-UPDATED=0
-
-# Wait for the running app to exit so its bundle can be replaced safely.
-while kill -0 "$PID" 2>/dev/null; do sleep 0.3; done
-
-MOUNT=$(mktemp -d /tmp/etlp-update.XXXXXX)
-cleanup() {
-    rc=$?
-    hdiutil detach "$MOUNT" >/dev/null 2>&1 || true
-    rmdir "$MOUNT" 2>/dev/null || true
-    rm -rf "$NEW" 2>/dev/null || true
-    if [ "$rc" -ne 0 ] && [ "$UPDATED" -eq 0 ]; then
-        open "$DMG" >/dev/null 2>&1 || open -a "$TARGET" >/dev/null 2>&1 || true
-    fi
-    rm -f "$0"
-}
-trap cleanup EXIT
-
-if ! hdiutil attach "$DMG" -nobrowse -noautoopen -mountpoint "$MOUNT" \
-        >/dev/null 2>&1; then
-    open "$DMG"
-    UPDATED=1
-    exit 0
-fi
-
-SRC=$(ls -d "$MOUNT"/*.app 2>/dev/null | head -n 1)
-if [ -n "$SRC" ]; then
-    rm -rf "$NEW" "$OLD"
-    ditto "$SRC" "$NEW"
-    xattr -dr com.apple.quarantine "$NEW" 2>/dev/null || true
-    mv "$TARGET" "$OLD"
-    if mv "$NEW" "$TARGET"; then
-        rm -rf "$OLD"
-        UPDATED=1
-    else
-        mv "$OLD" "$TARGET" || true
-        exit 1
-    fi
-fi
-
-open -a "$TARGET"
-"#;
-
     let script_path =
         std::env::temp_dir().join(format!("etlp-update-{pid}.sh"));
-    std::fs::write(&script_path, script)
+    std::fs::write(&script_path, MACOS_UPDATE_SCRIPT)
         .map_err(|e| format!("write install script: {e}"))?;
 
     // Spawn detached via `/bin/sh` with positional arguments so arbitrary paths
@@ -4195,14 +4335,23 @@ PID="$1"
 NEW="$2"
 TARGET="$3"
 STAGED="${TARGET}.new"
+UPDATED=0
 
-trap 'rm -f "$0" "$STAGED"' EXIT
+cleanup() {
+    rc=$?
+    rm -f "$0" "$STAGED"
+    if [ "$rc" -ne 0 ] && [ "$UPDATED" -eq 0 ]; then
+        "$TARGET" >/dev/null 2>&1 &
+    fi
+}
+trap cleanup EXIT
 
 while kill -0 "$PID" 2>/dev/null; do sleep 0.3; done
 
 cp -f "$NEW" "$STAGED"
 chmod 0755 "$STAGED"
 mv -f "$STAGED" "$TARGET"
+UPDATED=1
 "$TARGET" &
 "#;
 
@@ -5494,19 +5643,19 @@ mod tests {
         let base = spawn_mock_http(
             axum::Router::new()
                 .route(
-                    "/PiliPili-Team/etlp/releases/latest",
+                    "/PiliPili-Squad/Kiseki/releases/latest",
                     axum::routing::head(|| async {
                         (
                             axum::http::StatusCode::FOUND,
                             [(
                                 axum::http::header::LOCATION,
-                                "https://github.com/PiliPili-Team/etlp/releases/tag/v0.3.0",
+                                "https://github.com/PiliPili-Squad/Kiseki/releases/tag/v0.3.1",
                             )],
                         )
                     }),
                 )
                 .route(
-                    "/repos/PiliPili-Team/etlp/releases/latest",
+                    "/repos/PiliPili-Squad/Kiseki/releases/latest",
                     axum::routing::get(move || {
                         let hits = Arc::clone(&api_hits_c);
                         async move {
@@ -5531,7 +5680,7 @@ mod tests {
             &client,
             &endpoints,
             super::BuildIdentity {
-                pkg_ver: "0.3.0",
+                pkg_ver: "0.3.1",
                 channel: "stable",
                 sha: "",
             },
@@ -5542,7 +5691,7 @@ mod tests {
         .await
         .expect("stable check");
         assert!(!info.has_update);
-        assert_eq!(info.latest, "0.3.0");
+        assert_eq!(info.latest, "0.3.1");
         assert_eq!(api_hits.load(Ordering::SeqCst), 0);
     }
 
@@ -5553,10 +5702,10 @@ mod tests {
         let win_meta = serde_json::json!({
             "schema": 1,
             "channel": "nightly",
-            "version": "0.3.0",
+            "version": "0.4.0",
             "tag": "nightly",
             "sha": "bbbbbbb",
-            "filename": "Genshin-portable-x64-nightly.zip",
+            "filename": "Kiseki-portable-x64-nightly.zip",
             "sha256": "a".repeat(64),
             "size": 1024
         })
@@ -5564,10 +5713,10 @@ mod tests {
         let mac_meta = serde_json::json!({
             "schema": 1,
             "channel": "nightly",
-            "version": "0.3.0",
+            "version": "0.4.0",
             "tag": "nightly",
             "sha": "aaaaaaa",
-            "filename": "Genshin_nightly_aarch64.dmg",
+            "filename": "Kiseki_nightly_aarch64.dmg",
             "sha256": "b".repeat(64),
             "size": 2048
         })
@@ -5576,33 +5725,33 @@ mod tests {
         let base = spawn_mock_http(
             axum::Router::new()
                 .route(
-                    "/PiliPili-Team/etlp/releases/latest",
+                    "/PiliPili-Squad/Kiseki/releases/latest",
                     axum::routing::head(|| async {
                         (
                             axum::http::StatusCode::FOUND,
                             [(
                                 axum::http::header::LOCATION,
-                                "https://github.com/PiliPili-Team/etlp/releases/tag/v0.3.0",
+                                "https://github.com/PiliPili-Squad/Kiseki/releases/tag/v0.3.1",
                             )],
                         )
                     }),
                 )
                 .route(
-                    "/PiliPili-Squad/etlp/releases/download/nightly/update-meta-windows-portable.json",
+                    "/PiliPili-Squad/Kiseki/releases/download/nightly/update-meta-windows-portable.json",
                     axum::routing::get(move || {
                         let body = win_meta.clone();
                         async move { body }
                     }),
                 )
                 .route(
-                    "/PiliPili-Squad/etlp/releases/download/nightly/update-meta-macos-aarch64.json",
+                    "/PiliPili-Squad/Kiseki/releases/download/nightly/update-meta-macos-aarch64.json",
                     axum::routing::get(move || {
                         let body = mac_meta.clone();
                         async move { body }
                     }),
                 )
                 .route(
-                    "/repos/PiliPili-Squad/etlp/releases/tags/nightly",
+                    "/repos/PiliPili-Squad/Kiseki/releases/tags/nightly",
                     axum::routing::get(move || {
                         let hits = Arc::clone(&api_hits_c);
                         async move {
@@ -5628,7 +5777,7 @@ mod tests {
             &client,
             &endpoints,
             super::BuildIdentity {
-                pkg_ver: "0.3.0",
+                pkg_ver: "0.3.1",
                 channel: "nightly",
                 sha: "aaaaaaa",
             },
@@ -5645,7 +5794,7 @@ mod tests {
             &client,
             &endpoints,
             super::BuildIdentity {
-                pkg_ver: "0.3.0",
+                pkg_ver: "0.3.1",
                 channel: "nightly",
                 sha: "aaaaaaa",
             },
@@ -5657,6 +5806,240 @@ mod tests {
         assert!(!mac_info.has_update);
         assert_eq!(mac_info.latest, "nightly-aaaaaaa");
         assert_eq!(api_hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn update_checks_treat_404_as_no_update_during_migration_window() {
+        // Case 1: target repo does not exist yet (all endpoints return 404).
+        let stable_api_hits = Arc::new(AtomicUsize::new(0));
+        let stable_api_hits_c = Arc::clone(&stable_api_hits);
+        let base_404 = spawn_mock_http(
+            axum::Router::new()
+                .route(
+                    "/PiliPili-Squad/Kiseki/releases/latest",
+                    axum::routing::head(|| async {
+                        axum::http::StatusCode::NOT_FOUND
+                    })
+                    .get(|| async { axum::http::StatusCode::NOT_FOUND }),
+                )
+                .route(
+                    "/repos/PiliPili-Squad/Kiseki/releases/latest",
+                    axum::routing::get(move || {
+                        let hits = Arc::clone(&stable_api_hits_c);
+                        async move {
+                            hits.fetch_add(1, Ordering::SeqCst);
+                            axum::http::StatusCode::NOT_FOUND
+                        }
+                    }),
+                )
+                .route(
+                    "/PiliPili-Squad/Kiseki/releases/download/nightly/update-meta-windows-portable.json",
+                    axum::routing::get(|| async {
+                        axum::http::StatusCode::NOT_FOUND
+                    }),
+                )
+                .route(
+                    "/repos/PiliPili-Squad/Kiseki/releases/tags/nightly",
+                    axum::routing::get(|| async {
+                        axum::http::StatusCode::NOT_FOUND
+                    }),
+                ),
+        )
+        .await;
+
+        let client = etlp_net::HttpClientBuilder::new()
+            .proxy_enabled(false)
+            .build()
+            .expect("http client");
+        let endpoints_404 = super::UpdateEndpoints {
+            web_base: base_404.clone(),
+            api_base: base_404,
+        };
+
+        let stable_info = super::check_stable_update_with(
+            &client,
+            &endpoints_404,
+            super::BuildIdentity {
+                pkg_ver: "0.3.1",
+                channel: "stable",
+                sha: "",
+            },
+            Some("windows-portable"),
+            &|v| format!("Genshin-portable-x64-{v}.zip"),
+            true,
+        )
+        .await
+        .expect("stable 404 must not error");
+        assert!(!stable_info.has_update);
+        assert_eq!(stable_info.latest, "0.3.1");
+        assert_eq!(stable_info.channel, "stable");
+        assert_eq!(
+            stable_api_hits.load(Ordering::SeqCst),
+            0,
+            "double-404 web probe should skip API fallback"
+        );
+
+        let nightly_info = super::check_nightly_update_with(
+            &client,
+            &endpoints_404,
+            super::BuildIdentity {
+                pkg_ver: "0.3.1",
+                channel: "nightly",
+                sha: "1234567",
+            },
+            Some("windows-portable"),
+            &|v| format!("Genshin-portable-x64-{v}.zip"),
+        )
+        .await
+        .expect("nightly 404 must not error");
+        assert!(!nightly_info.has_update);
+        assert_eq!(nightly_info.latest, "0.3.1-nightly+1234567");
+        assert_eq!(nightly_info.channel, "nightly");
+
+        // Case 2: repo exists but has no releases yet (web redirects to
+        // /releases without /tag/, API returns 404).
+        let base_empty_repo = spawn_mock_http(
+            axum::Router::new()
+                .route(
+                    "/PiliPili-Squad/Kiseki/releases/latest",
+                    axum::routing::head(|| async {
+                        (
+                            axum::http::StatusCode::FOUND,
+                            [(
+                                axum::http::header::LOCATION,
+                                "https://github.com/PiliPili-Squad/Kiseki/releases",
+                            )],
+                        )
+                    })
+                    .get(|| async { "<html>no releases</html>" }),
+                )
+                .route(
+                    "/repos/PiliPili-Squad/Kiseki/releases/latest",
+                    axum::routing::get(|| async {
+                        axum::http::StatusCode::NOT_FOUND
+                    }),
+                ),
+        )
+        .await;
+        let endpoints_empty = super::UpdateEndpoints {
+            web_base: base_empty_repo.clone(),
+            api_base: base_empty_repo,
+        };
+        let empty_info = super::check_stable_update_with(
+            &client,
+            &endpoints_empty,
+            super::BuildIdentity {
+                pkg_ver: "0.3.1",
+                channel: "stable",
+                sha: "",
+            },
+            Some("windows-portable"),
+            &|v| format!("Genshin-portable-x64-{v}.zip"),
+            true,
+        )
+        .await
+        .expect("empty repo 404 must not error");
+        assert!(!empty_info.has_update);
+        assert_eq!(empty_info.latest, "0.3.1");
+    }
+
+    #[tokio::test]
+    async fn transitional_resolver_accepts_kiseki_assets_via_meta_and_fallback()
+    {
+        let meta = serde_json::json!({
+            "schema": 1,
+            "channel": "stable",
+            "version": "0.4.0",
+            "tag": "v0.4.0",
+            "filename": "Kiseki-portable-x64-0.4.0.zip",
+            "sha256": "c".repeat(64),
+            "size": 4096
+        })
+        .to_string();
+
+        let base = spawn_mock_http(
+            axum::Router::new()
+                .route(
+                    "/PiliPili-Squad/Kiseki/releases/download/v0.4.0/update-meta-windows-portable.json",
+                    axum::routing::get(move || {
+                        let body = meta.clone();
+                        async move { body }
+                    }),
+                )
+                .route(
+                    "/PiliPili-Squad/Kiseki/releases/download/v0.4.0/update-meta-macos-aarch64.json",
+                    axum::routing::get(|| async {
+                        axum::http::StatusCode::NOT_FOUND
+                    }),
+                )
+                .route(
+                    "/PiliPili-Squad/Kiseki/releases/download/v0.4.0/Kiseki_0.4.0_aarch64.dmg",
+                    axum::routing::head(|| async { axum::http::StatusCode::OK }),
+                ),
+        )
+        .await;
+
+        let client = etlp_net::HttpClientBuilder::new()
+            .proxy_enabled(false)
+            .build()
+            .expect("http client");
+        let endpoints = super::UpdateEndpoints {
+            web_base: base.clone(),
+            api_base: base,
+        };
+
+        let win_target = super::resolve_download_target_with(
+            &client,
+            &endpoints,
+            false,
+            "0.4.0",
+            "Genshin-portable-x64-0.4.0.zip",
+            Some("windows-portable"),
+        )
+        .await
+        .expect("resolve via meta");
+        assert_eq!(win_target.filename, "Kiseki-portable-x64-0.4.0.zip");
+        assert_eq!(
+            win_target.expected_sha256.as_deref(),
+            Some("c".repeat(64).as_str())
+        );
+
+        let mac_target = super::resolve_download_target_with(
+            &client,
+            &endpoints,
+            false,
+            "0.4.0",
+            "Genshin_0.4.0_aarch64.dmg",
+            Some("macos-aarch64"),
+        )
+        .await
+        .expect("resolve via direct Kiseki asset fallback");
+        assert_eq!(mac_target.filename, "Kiseki_0.4.0_aarch64.dmg");
+
+        let nightly_names =
+            super::compatible_asset_names("Genshin-portable-x64-nightly.zip");
+        assert_eq!(
+            nightly_names,
+            vec![
+                "Kiseki-portable-x64-nightly.zip".to_owned(),
+                "Genshin-portable-x64-nightly.zip".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn macos_update_script_handles_cross_name_bundle_replacement() {
+        let script = super::MACOS_UPDATE_SCRIPT;
+        assert!(script.contains("TARGET_DIR=$(dirname \"$TARGET\")"));
+        assert!(script.contains("SRC_NAME=$(basename \"$SRC\")"));
+        assert!(script.contains("FINAL_TARGET=\"${TARGET_DIR}/${SRC_NAME}\""));
+        assert!(script.contains("rm -rf \"$TARGET\" 2>/dev/null || true"));
+        assert!(script.contains("open -a \"$FINAL_TARGET\""));
+        assert!(
+            script.contains(
+                "open \"$DMG\" >/dev/null 2>&1 || open -a \"$TARGET\""
+            )
+        );
     }
 
     #[tokio::test]
