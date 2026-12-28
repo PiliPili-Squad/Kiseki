@@ -6,9 +6,10 @@
 
 Emby & Jellyfin to mpv, with seamless Bangumi & Trakt sync.
 
-[Releases](https://github.com/PiliPili-Squad/Kiseki/releases) · [Userscript](https://greasyfork.org/en/scripts/584775-kiseki) · English / [简体中文](README.zh-CN.md)
+English · [简体中文](README.zh-CN.md)
 
 [![Release](https://img.shields.io/github/v/release/PiliPili-Squad/Kiseki?style=flat-square&label=release&color=4c9f85)](https://github.com/PiliPili-Squad/Kiseki/releases)
+[![Userscript](https://img.shields.io/badge/userscript-Greasy%20Fork-3b434f?style=flat-square&logo=tampermonkey&logoColor=white)](https://greasyfork.org/en/scripts/584775-kiseki)
 [![CI](https://img.shields.io/github/actions/workflow/status/PiliPili-Squad/Kiseki/ci-rust.yml?style=flat-square&label=build)](https://github.com/PiliPili-Squad/Kiseki/actions/workflows/ci-rust.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0-5c6370?style=flat-square)](LICENSE)
 
@@ -21,6 +22,7 @@ Emby & Jellyfin to mpv, with seamless Bangumi & Trakt sync.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/branding/workflow-dark-en.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/branding/workflow-light-en.svg" />
   <img alt="Kiseki local workflow: Emby or Jellyfin through Kiseki and local mpv to Bangumi and Trakt" src="assets/branding/workflow-light-en.svg" width="840" />
 </picture>
 
@@ -49,11 +51,11 @@ Kiseki drives your existing local `mpv` over JSON IPC (keeping your `mpv.conf`, 
 
 ## Quick Start
 
-**Before you start:** install [mpv](https://mpv.io/) (or [IINA](https://iina.io/) on macOS) and [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+**Requirements:** a local player (`mpv` recommended, or `IINA` on macOS) and a userscript manager (Tampermonkey or Violentmonkey).
 
 1. **Install Kiseki** — Download for Windows, macOS, or Linux from [Releases](https://github.com/PiliPili-Squad/Kiseki/releases).
-2. **Add the userscript** — Install [Kiseki on Greasy Fork](https://greasyfork.org/en/scripts/584775-kiseki) in your userscript manager (source: [`kiseki.user.js`](assets/userscripts/kiseki.user.js)).
-3. **Open Kiseki once, then play in your browser** — Pick your player on the **Player** page (and optionally connect **Bangumi** or **Trakt**), then click play in the Emby or Jellyfin web UI. Closing Kiseki's window leaves it running in the tray.
+2. **Add the userscript** — Install the Kiseki userscript from [Greasy Fork](https://greasyfork.org/en/scripts/584775-kiseki).
+3. **Configure once, then play** — Open Kiseki to pick your player (and optionally connect Bangumi or Trakt), then play as usual in the Emby or Jellyfin web UI. Closing the window leaves Kiseki running in the tray.
 
 The local bridge listens only on `127.0.0.1:58000`, with secret redaction in logs enabled by default.
 

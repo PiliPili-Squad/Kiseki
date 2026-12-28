@@ -6,9 +6,10 @@
 
 在本地 mpv 观看 Emby / Jellyfin，自动同步 Bangumi 与 Trakt 观看记录。
 
-[下载发布版](https://github.com/PiliPili-Squad/Kiseki/releases) · [油猴脚本](https://greasyfork.org/zh-CN/scripts/584775-kiseki) · [English](README.md) / 简体中文
+[English](README.md) · 简体中文
 
 [![Release](https://img.shields.io/github/v/release/PiliPili-Squad/Kiseki?style=flat-square&label=release&color=4c9f85)](https://github.com/PiliPili-Squad/Kiseki/releases)
+[![Userscript](https://img.shields.io/badge/userscript-Greasy%20Fork-3b434f?style=flat-square&logo=tampermonkey&logoColor=white)](https://greasyfork.org/zh-CN/scripts/584775-kiseki)
 [![CI](https://img.shields.io/github/actions/workflow/status/PiliPili-Squad/Kiseki/ci-rust.yml?style=flat-square&label=build)](https://github.com/PiliPili-Squad/Kiseki/actions/workflows/ci-rust.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0-5c6370?style=flat-square)](LICENSE)
 
@@ -21,6 +22,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/branding/workflow-dark-zh.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/branding/workflow-light-zh.svg" />
   <img alt="Kiseki 本地工作流：Emby / Jellyfin 网页端经由 Kiseki 唤起本地 mpv，并回写 Emby 与同步 Bangumi / Trakt" src="assets/branding/workflow-light-zh.svg" width="840" />
 </picture>
 
@@ -49,11 +51,11 @@ Kiseki 通过 JSON IPC 接入你本地既有的 `mpv`（完整保留 `mpv.conf`�
 
 ## 快速开始
 
-**开始之前：** 准备好 [mpv](https://mpv.io/)（macOS 也可用 [IINA](https://iina.io/)）与 [Tampermonkey](https://www.tampermonkey.net/) 或 [Violentmonkey](https://violentmonkey.github.io/)。
+**前置准备：** 本地播放器（推荐 `mpv`，macOS 也可用 `IINA`）与浏览器脚本管理器（Tampermonkey 或 Violentmonkey）。
 
-1. **安装 Kiseki** — 前往 [发布页](https://github.com/PiliPili-Squad/Kiseki/releases) 下载对应平台版本（Windows / macOS / Linux）。
-2. **安装油猴脚本** — 在脚本管理器中安装 [Greasy Fork · Kiseki](https://greasyfork.org/zh-CN/scripts/584775-kiseki)（源码位于 [`kiseki.user.js`](assets/userscripts/kiseki.user.js)）。
-3. **先打开配一次，再回网页点播** — 在「播放器」页面选好播放器（按需配置 Bangumi 或 Trakt），随后回到 Emby / Jellyfin 网页端正常点击播放即可。关闭窗口后 Kiseki 会自动留在系统托盘运行。
+1. **安装 Kiseki** — 前往 [发布页](https://github.com/PiliPili-Squad/Kiseki/releases) 下载对应平台版本。
+2. **安装油猴脚本** — 前往 [Greasy Fork](https://greasyfork.org/zh-CN/scripts/584775-kiseki) 安装 Kiseki 脚本。
+3. **首次配置并点播** — 打开 Kiseki 选好播放器（按需配置 Bangumi / Trakt），之后在 Emby / Jellyfin 网页端正常点播即可；关闭窗口后留在系统托盘运行。
 
 Kiseki 仅在本地监听 `127.0.0.1:58000`，日志默认自动脱敏。
 
