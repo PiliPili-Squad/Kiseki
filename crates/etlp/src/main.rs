@@ -1,4 +1,4 @@
-//! Binary entry point for `etlp`.
+//! Binary entry point for `kiseki`.
 //!
 //! Startup sequence:
 //! 1. Parse CLI args.

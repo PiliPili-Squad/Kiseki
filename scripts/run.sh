@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# run.sh — Run the Kiseki CLI binary (etlp) in the foreground, as a background
+# run.sh — Run the Kiseki CLI binary (kiseki) in the foreground, as a background
 #          daemon, or install/remove the OS autostart entry.
 #
 # Usage:
@@ -42,11 +42,14 @@ DRY_RUN=false
 BINARY=""
 DATA_DIR=""
 
-ETLP_BINARY_CANDIDATES=(
+KISEKI_BINARY_CANDIDATES=(
+    "${REPO_ROOT}/target/release/kiseki"
+    "${REPO_ROOT}/target/x86_64-unknown-linux-gnu/release/kiseki"
+    "${REPO_ROOT}/target/aarch64-apple-darwin/release/kiseki"
+    "${REPO_ROOT}/target/x86_64-apple-darwin/release/kiseki"
+    "/usr/local/bin/kiseki"
+    "/opt/homebrew/bin/kiseki"
     "${REPO_ROOT}/target/release/etlp"
-    "${REPO_ROOT}/target/x86_64-unknown-linux-gnu/release/etlp"
-    "${REPO_ROOT}/target/aarch64-apple-darwin/release/etlp"
-    "${REPO_ROOT}/target/x86_64-apple-darwin/release/etlp"
     "/usr/local/bin/etlp"
     "/opt/homebrew/bin/etlp"
 )
@@ -67,10 +70,10 @@ _find_binary() {
         _log_err "specified binary not found or not executable: ${BINARY}"
         return 1
     fi
-    for candidate in "${ETLP_BINARY_CANDIDATES[@]}"; do
+    for candidate in "${KISEKI_BINARY_CANDIDATES[@]}"; do
         if [[ -x "${candidate}" ]]; then printf "%s" "${candidate}"; return 0; fi
     done
-    _log_err "etlp binary not found; build it first with scripts/build-macos-binary.sh"
+    _log_err "kiseki binary not found; build it first with scripts/build-macos-binary.sh or scripts/build-linux-binary.sh"
     return 1
 }
 
@@ -214,7 +217,7 @@ _linux_remove_autostart() {
 
 show_help() {
     cat <<'EOF'
-run.sh — Run the Kiseki CLI binary (etlp) or manage OS autostart
+run.sh — Run the Kiseki CLI binary (kiseki) or manage OS autostart
 
 USAGE
     bash scripts/run.sh [OPTIONS]
@@ -223,7 +226,7 @@ OPTIONS
     --daemon              Run Kiseki in the background (nohup)
     --install-autostart   Install OS-level autostart (LaunchAgent / systemd)
     --remove-autostart    Remove OS-level autostart
-    --binary PATH         Path to the Kiseki CLI binary (etlp, auto-detected if absent)
+    --binary PATH         Path to the Kiseki CLI binary (kiseki, auto-detected if absent)
     --data-dir DIR        Override data directory passed to Kiseki
     --dry-run             Print actions without executing
     --help, -h            Show this help

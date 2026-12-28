@@ -9,7 +9,7 @@ repository.workspace = true
 description = "Kiseki — Emby/Jellyfin/Plex local player bridge (CLI binary)"
 
 [[bin]]
-name = "etlp"
+name = "kiseki"
 path = "src/main.rs"
 
 [dependencies]

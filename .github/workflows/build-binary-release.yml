@@ -57,12 +57,12 @@ jobs:
             target_name: linux-amd64
             platform: linux
             arch: amd64
-            asset: etlp-linux-amd64.tar.gz
+            asset: kiseki-linux-amd64.tar.gz
           - os: ubuntu-24.04-arm
             target_name: linux-arm64
             platform: linux
             arch: arm64
-            asset: etlp-linux-arm64.tar.gz
+            asset: kiseki-linux-arm64.tar.gz
           - os: macos-latest
             target_name: macos
             platform: macos
@@ -70,7 +70,7 @@ jobs:
             target_name: windows-amd64
             platform: windows
             arch: amd64
-            asset: etlp-windows-amd64.zip
+            asset: kiseki-windows-amd64.zip
 
     steps:
       - uses: actions/checkout@v4
@@ -87,9 +87,9 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/build-macos-binary.sh --arch arm64
-          gh release upload "${GITHUB_REF_NAME}" dist/binaries/etlp-macos-arm64.tar.gz --clobber --repo "${GITHUB_REPOSITORY}"
+          gh release upload "${GITHUB_REF_NAME}" dist/binaries/kiseki-macos-arm64.tar.gz --clobber --repo "${GITHUB_REPOSITORY}"
           bash scripts/build-macos-binary.sh --arch amd64
-          gh release upload "${GITHUB_REF_NAME}" dist/binaries/etlp-macos-amd64.tar.gz --clobber --repo "${GITHUB_REPOSITORY}"
+          gh release upload "${GITHUB_REF_NAME}" dist/binaries/kiseki-macos-amd64.tar.gz --clobber --repo "${GITHUB_REPOSITORY}"
 
       - name: Build and publish binary
         if: matrix.platform != 'macos'
