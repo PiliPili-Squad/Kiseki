@@ -10,10 +10,10 @@
 </p>
 
 [![Release](https://img.shields.io/github/v/release/PiliPili-Squad/Kiseki?style=flat-square&label=release&color=4c9f85)](https://github.com/PiliPili-Squad/Kiseki/releases)
-[![Userscript](https://img.shields.io/badge/userscript-Greasy%20Fork-670000?style=flat-square&logo=greasyfork&logoColor=white)](https://greasyfork.org/scripts/613472-kiseki)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-2f81f7?style=flat-square)](https://github.com/PiliPili-Squad/Kiseki/releases)
+[![Userscript](https://img.shields.io/badge/userscript-Greasy%20Fork-3b434f?style=flat-square&logo=greasyfork&logoColor=white)](https://greasyfork.org/scripts/613472-kiseki)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-5c6370?style=flat-square)](https://github.com/PiliPili-Squad/Kiseki/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/PiliPili-Squad/Kiseki/ci-rust.yml?style=flat-square&label=build)](https://github.com/PiliPili-Squad/Kiseki/actions/workflows/ci-rust.yml)
-[![License](https://img.shields.io/badge/license-GPL--3.0-7e6bc4?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/license-GPL--3.0-5c6370?style=flat-square)](LICENSE)
 
 English · [简体中文](README.zh-CN.md)
 
