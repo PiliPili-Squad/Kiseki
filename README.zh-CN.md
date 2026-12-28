@@ -14,13 +14,18 @@
 
 </div>
 
-**保留你自己的 `mpv` 配置、着色器与脚本。** Kiseki 驻留在系统托盘（后台常驻内存约 7 MB），帮你处理好整季播放队列、字幕衔接与追番同步。
+**保留你自己的 `mpv` 配置、着色器与脚本。** Kiseki 驻留在系统托盘，帮你处理好整季播放队列、字幕衔接与追番同步。
 
 ## 核心特性
+
+**追番同步**
 
 - **经得起复杂片库考验的 Bangumi 同步** — 自动处理多季拆条目、刮削器错标 ID 与同日多更；极少数边界情况提供 `subject_map` 手动映射与一键搜索兜底。
 - **私密、安全的历史回补** — 默认私密收藏，绝不覆盖“抛弃”状态，并自动回补 Emby 中此前已看的剧集。
 - **Trakt 单向同步与播后汇总** — 按单集 ID 推送已看剧集、电影及未完播续播位置，播完提供桌面汇总通知与概览页直达链接。
+
+**mpv 播放**
+
 - **整季锁定同一发行组** — 点下第 1 集立刻拉起 `mpv`，后台按你选定的压制组/字幕组补全整季队列，保留 `.strm` 直链与内封 ASS 特效字幕。
 - **记住偏好的外挂字幕与章节** — 完整挂载 Emby 外挂字幕并保留原始标题，切集自动延续你手动切换的字幕轨，并支持注入 Emby 片头片尾章节。
 - **不断档的 `mpv` 会话连续性** — 按剧集身份追踪进度，在 `mpv` 内随意删集或调序也不会串集错标；中途关闭或更新重启 Kiseki 后自动重连仍在运行的 `mpv` IPC。
@@ -35,13 +40,13 @@
 
 ## 快速开始
 
-**开始之前：** 准备好本地播放器（推荐 `mpv`，macOS 可用 `IINA`）与浏览器脚本管理器（[Tampermonkey](https://www.tampermonkey.net/) 或 [Violentmonkey](https://violentmonkey.github.io/)）。
+**开始之前：** 准备好 `mpv` 与 [Tampermonkey](https://www.tampermonkey.net/) 或 [Violentmonkey](https://violentmonkey.github.io/)。
 
 1. **安装 Kiseki** — 前往 [Releases](https://github.com/PiliPili-Squad/Kiseki/releases) 下载对应平台版本（Windows / macOS / Linux）。
 2. **安装油猴脚本** — 在脚本管理器中安装 [Greasy Fork · Kiseki](https://greasyfork.org/zh-CN/scripts/584775-kiseki)。
 3. **打开配一次，之后照常点播** — 在 **「播放器」** 页面选好播放器（按需连接 **Bangumi** 或 **Trakt**），随后回到 Emby / Jellyfin 正常点击播放即可。关闭窗口后 Kiseki 会自动留在系统托盘运行。
 
-Kiseki 仅在本地监听 `127.0.0.1:58000`，日志默认自动脱敏。
+Kiseki 仅在本地监听 `127.0.0.1:58000`（后台常驻内存约 7 MB），日志默认自动脱敏。
 
 <details>
 <summary>首次启动被 macOS 或 Windows 拦截？</summary>
@@ -65,14 +70,12 @@ Kiseki 仅在本地监听 `127.0.0.1:58000`，日志默认自动脱敏。
 | **PotPlayer · VLC · MPC-HC · DandanPlay** | **基础支持** — 拉起播放与退出时回写进度 |
 
 <details>
-<summary>无界面 CLI（etlp）、配置路径与源码构建</summary>
-
-无界面 CLI 二进制暂沿用上游名称 `etlp`（对应 Releases 中的 `etlp-*` 压缩包）：
+<summary>无界面 CLI、配置路径与源码构建</summary>
 
 ```bash
-./etlp                                                 # 启动本地服务（默认 127.0.0.1:58000）
-./etlp trakt-auth                                      # 通过 Device Code 完成 Trakt 授权
-./etlp bgm-mark-played --subject-id <id> --ep <ep>     # 手动标记 Bangumi 指定剧集已看
+./kiseki                                                 # 启动本地服务（默认 127.0.0.1:58000）
+./kiseki trakt-auth                                      # 通过 Device Code 完成 Trakt 授权
+./kiseki bgm-mark-played --subject-id <id> --ep <ep>     # 手动标记 Bangumi 指定剧集已看
 ```
 
 - 配置与数据目录：macOS / Linux 为 `~/.config/kiseki` 与 `~/.local/share/kiseki`，Windows 为 `%APPDATA%\kiseki` 与 `%LOCALAPPDATA%\kiseki`；日志位于 `log/kiseki.log`。

@@ -14,13 +14,18 @@ English · [简体中文](README.zh-CN.md)
 
 </div>
 
-**Keep your own `mpv` config, shaders, and scripts.** Kiseki runs in the tray (~7 MB idle RAM) and handles season queues, subtitles, and watch-history sync for you.
+**Keep your own `mpv` config, shaders, and scripts.** Kiseki runs in the tray and handles season queues, subtitles, and watch-history sync for you.
 
 ## Features
+
+**Watch-History Sync**
 
 - **Bangumi sync that actually holds up** — Resolves split-cour seasons, mislabeled scraper IDs, and same-day releases automatically, with `subject_map` overrides and one-click search for rare edge cases.
 - **Safe, private history backfill** — Keeps collections private by default, never overwrites *Dropped*, and backfills prior watched episodes from Emby automatically.
 - **Trakt push sync & post-play summaries** — Pushes watched episodes, movies, and resume points to Trakt by episode ID, with desktop sync summaries and direct links in the Overview.
+
+**mpv Playback**
+
 - **Season-wide release lock** — Launches your local `mpv` on episode 1 immediately while queuing the rest of the season in your chosen fansub or release, preserving direct `.strm` playback and ASS subtitles.
 - **Subtitles & chapters that remember** — Mounts all Emby external subtitles with native titles, carries manual track switches to the next episode, and injects Emby chapters.
 - **Resilient mpv session continuity** — Tracks episodes by identity so reordering or deleting in `mpv` never mis-marks progress, and reconnects over IPC if Kiseki restarts mid-playback.
@@ -35,13 +40,13 @@ English · [简体中文](README.zh-CN.md)
 
 ## Quick Start
 
-**Before you start:** install a local player (`mpv` recommended, or `IINA` on macOS) and a browser userscript manager ([Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/)).
+**Before you start:** install `mpv` and [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
 1. **Install Kiseki** — Download for Windows, macOS, or Linux from [Releases](https://github.com/PiliPili-Squad/Kiseki/releases).
 2. **Add the userscript** — Install [Kiseki on Greasy Fork](https://greasyfork.org/en/scripts/584775-kiseki) in your userscript manager.
 3. **Open Kiseki once, then play as usual** — Pick your player on the **Player** page (and optionally connect **Bangumi** or **Trakt**), then click play in Emby or Jellyfin. Closing Kiseki's window leaves it running in the tray.
 
-Kiseki runs strictly locally on `127.0.0.1:58000` with secret redaction in logs enabled by default.
+Kiseki runs strictly locally on `127.0.0.1:58000` (~7 MB idle RAM) with secret redaction in logs enabled by default.
 
 <details>
 <summary>First launch blocked by macOS or Windows?</summary>
@@ -65,14 +70,12 @@ Release builds are currently unsigned:
 | **PotPlayer · VLC · MPC-HC · DandanPlay** | **Basic** — launch and on-exit progress write-back |
 
 <details>
-<summary>Headless CLI (etlp), config paths &amp; building from source</summary>
-
-The headless CLI binary retains the upstream `etlp` name (`etlp-*` archives in Releases):
+<summary>Headless CLI, config paths &amp; building from source</summary>
 
 ```bash
-./etlp                                                 # Start local bridge on 127.0.0.1:58000
-./etlp trakt-auth                                      # Complete Trakt Device Code authorization
-./etlp bgm-mark-played --subject-id <id> --ep <ep>     # Manually mark a Bangumi episode watched
+./kiseki                                                 # Start local bridge on 127.0.0.1:58000
+./kiseki trakt-auth                                      # Complete Trakt Device Code authorization
+./kiseki bgm-mark-played --subject-id <id> --ep <ep>     # Manually mark a Bangumi episode watched
 ```
 
 - Config & data: `~/.config/kiseki` & `~/.local/share/kiseki` (macOS/Linux), `%APPDATA%\kiseki` & `%LOCALAPPDATA%\kiseki` (Windows). Logs: `log/kiseki.log`.
