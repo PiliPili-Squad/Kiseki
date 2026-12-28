@@ -10,8 +10,12 @@
 ;      completion and never races with Kiseki's installation or first launch.
 ;
 ; Post-install:
-;   Remove stray macOS `.lproj` directories that older versions accidentally
-;   shipped at the Windows install root.
+;   1. Remove stray macOS `.lproj` directories that older versions accidentally
+;      shipped at the Windows install root.
+;   2. Relaunch Kiseki after silent migration from legacy Genshin when `/R` was
+;      not passed (v0.3.1's updater invoked the NSIS setup with `/S` only).
+
+Var KisekiMigratedFromGenshin
 
 !macro NSIS_HOOK_PREINSTALL
   Push $R0
@@ -20,6 +24,7 @@
   Push $R3
   Push $R4
   Push $R5
+  StrCpy $KisekiMigratedFromGenshin ""
 
   ; 1. Capture legacy "Genshin" autostart key before running any old uninstaller.
   ClearErrors
@@ -75,6 +80,7 @@
 
   _kiseki_hkcu_run_uninst:
   IfFileExists "$R0" 0 _kiseki_try_hklm_uninstall
+  StrCpy $KisekiMigratedFromGenshin "1"
   StrCmp $R1 "" 0 _kiseki_hkcu_sync_uninst
     DetailPrint "Removing previous Genshin installation..."
     ExecWait '"$R0" /S'
@@ -130,6 +136,7 @@
   _kiseki_hklm_run_uninst:
   IfFileExists "$R0" 0 _kiseki_done_preinstall
   StrCmp $R1 "" _kiseki_done_preinstall
+    StrCpy $KisekiMigratedFromGenshin "1"
     DetailPrint "Removing previous per-machine Genshin installation..."
     ClearErrors
     ExecWait '"$R0" /S _?=$R1' $R5
@@ -167,4 +174,22 @@
   RMDir /r "$INSTDIR\th.lproj"
   RMDir /r "$INSTDIR\pl.lproj"
   RMDir /r "$INSTDIR\id.lproj"
+
+  ; v0.3.1's in-app updater invokes the NSIS installer with `/S` only (without `/R`),
+  ; so Tauri's `.onInstSuccess` skips relaunching the app. When running silently
+  ; right after migrating a legacy Genshin installation and `/R` was not passed,
+  ; launch Kiseki as the desktop user so the upgrade visibly finishes.
+  ${If} ${Silent}
+  ${AndIf} $KisekiMigratedFromGenshin == "1"
+    Push $R0
+    Push $R1
+    ${GetParameters} $R0
+    ClearErrors
+    ${GetOptions} $R0 "/R" $R1
+    ${If} ${Errors}
+      nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
+    ${EndIf}
+    Pop $R1
+    Pop $R0
+  ${EndIf}
 !macroend

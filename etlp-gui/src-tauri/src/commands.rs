@@ -4228,13 +4228,20 @@ fn should_retry_with_elevation(error: &std::io::Error) -> bool {
 }
 
 #[cfg(target_os = "windows")]
+fn windows_silent_install_args() -> Vec<String> {
+    vec![String::from("/S"), String::from("/R")]
+}
+
+#[cfg(target_os = "windows")]
 fn apply_installer_inner(
     app: &tauri::AppHandle,
     dest: &std::path::Path,
 ) -> Result<bool, String> {
-    // Silent NSIS install. Exit the app immediately so the installer can
-    // replace the locked executable without a file-lock conflict.
-    shell_execute_runas(dest, &[String::from("/S")])?;
+    // Silent NSIS install with `/R` so Tauri's `.onInstSuccess` relaunches
+    // the updated app as the desktop user once file replacement finishes.
+    // Exit immediately so the installer can replace the locked executable
+    // without a file-lock conflict.
+    shell_execute_runas(dest, &windows_silent_install_args())?;
 
     app.exit(0);
     Ok(true)
@@ -6045,6 +6052,13 @@ mod tests {
                 "open \"$DMG\" >/dev/null 2>&1 || open -a \"$TARGET\""
             )
         );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_silent_install_args_include_relaunch_flag() {
+        let args = super::windows_silent_install_args();
+        assert_eq!(args, vec![String::from("/S"), String::from("/R")]);
     }
 
     #[tokio::test]
