@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/branding/kiseki-icon.svg" width="76" height="76" alt="Kiseki" />
+<img src="assets/branding/kiseki-icon-rounded.svg" width="76" height="76" alt="Kiseki" />
 
 # Kiseki
 
