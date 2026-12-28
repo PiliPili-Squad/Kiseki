@@ -323,7 +323,7 @@ function AboutCard({
                     className="about-link-btn"
                     title="Greasy Fork (Tampermonkey)"
                     onClick={() =>
-                        void openLink("https://greasyfork.org/zh-CN/scripts/584775-etlp")
+                        void openLink("https://greasyfork.org/scripts/613472-kiseki")
                     }
                 >
                     {/* Tampermonkey userscript icon */}
