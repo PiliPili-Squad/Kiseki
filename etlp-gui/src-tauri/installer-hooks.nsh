@@ -8,6 +8,9 @@
 ;   2. Synchronously uninstall any legacy per-user (HKCU) or per-machine (HKLM)
 ;      Genshin installation using `/S _?=$R1` so the uninstaller blocks until
 ;      completion and never races with Kiseki's installation or first launch.
+;   3. During silent migration (no `/D=` and no existing Kiseki install),
+;      inherit the legacy Genshin parent directory (`<parent>\Kiseki`) instead
+;      of resetting a custom install path back to `%LOCALAPPDATA%\Kiseki`.
 ;
 ; Post-install:
 ;   1. Remove stray macOS `.lproj` directories that older versions accidentally
@@ -16,6 +19,7 @@
 ;      not passed (v0.3.1's updater invoked the NSIS setup with `/S` only).
 
 Var KisekiMigratedFromGenshin
+Var KisekiLegacyInstallDir
 
 !macro NSIS_HOOK_PREINSTALL
   Push $R0
@@ -25,6 +29,7 @@ Var KisekiMigratedFromGenshin
   Push $R4
   Push $R5
   StrCpy $KisekiMigratedFromGenshin ""
+  StrCpy $KisekiLegacyInstallDir ""
 
   ; 1. Capture legacy "Genshin" autostart key before running any old uninstaller.
   ClearErrors
@@ -86,6 +91,7 @@ Var KisekiMigratedFromGenshin
     ExecWait '"$R0" /S'
     Goto _kiseki_try_hklm_uninstall
   _kiseki_hkcu_sync_uninst:
+    StrCpy $KisekiLegacyInstallDir "$R1"
     DetailPrint "Removing previous Genshin installation..."
     ClearErrors
     ExecWait '"$R0" /S _?=$R1' $R5
@@ -142,10 +148,42 @@ Var KisekiMigratedFromGenshin
     ExecWait '"$R0" /S _?=$R1' $R5
     IfErrors _kiseki_done_preinstall
     IntCmp $R5 0 0 _kiseki_done_preinstall _kiseki_done_preinstall
+      StrCmp $KisekiLegacyInstallDir "" 0 +2
+        StrCpy $KisekiLegacyInstallDir "$R1"
       Delete "$R0"
       RMDir "$R1"
 
   _kiseki_done_preinstall:
+  ; 4. Inherit legacy Genshin custom install location during silent migration
+  ;    (e.g., `D:\Desktop\Genshin` -> `D:\Desktop\Kiseki`) when neither `/D=`
+  ;    nor an existing Kiseki installation already chose `$INSTDIR`.
+  ${If} ${Silent}
+  ${AndIf} $KisekiLegacyInstallDir != ""
+  ${AndIf} $CmdLineInstallDir == ""
+  ${AndIf} $PreviousInstallDir == ""
+    StrCpy $R5 $KisekiLegacyInstallDir 8 -8
+    StrCmp $R5 "\Genshin" 0 _kiseki_check_already_kiseki_dir
+      StrCpy $R4 $KisekiLegacyInstallDir -8
+      StrCmp $R4 "" _kiseki_skip_inherit_instdir
+      StrCpy $R3 "$R4\${PRODUCTNAME}"
+      Goto _kiseki_apply_inherited_instdir
+    _kiseki_check_already_kiseki_dir:
+      StrCpy $R5 $KisekiLegacyInstallDir 7 -7
+      StrCmp $R5 "\${PRODUCTNAME}" 0 _kiseki_append_product_dir
+        StrCpy $R3 "$KisekiLegacyInstallDir"
+        Goto _kiseki_apply_inherited_instdir
+    _kiseki_append_product_dir:
+      StrCpy $R3 "$KisekiLegacyInstallDir\${PRODUCTNAME}"
+    _kiseki_apply_inherited_instdir:
+      StrCmp $R3 "$INSTDIR" _kiseki_skip_inherit_instdir
+        StrCpy $R2 "$INSTDIR"
+        StrCpy $INSTDIR "$R3"
+        SetOutPath "$INSTDIR"
+        ; Remove the empty default placeholder folder created before this hook.
+        RMDir "$R2"
+    _kiseki_skip_inherit_instdir:
+  ${EndIf}
+
   Pop $R5
   Pop $R4
   Pop $R3
