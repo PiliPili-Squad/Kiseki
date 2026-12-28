@@ -3,14 +3,21 @@
     <filter id="dial-shadow" x="-25%" y="-25%" width="150%" height="150%">
       <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000000" flood-opacity="0.10"/>
     </filter>
+    <!-- 01 Mint -> 02 Lavender (left to right) -->
     <linearGradient id="arc-top" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#1f8265"/><stop offset="1" stop-color="#684bc0"/>
+      <stop offset="0" stop-color="#1f8265"/>
+      <stop offset="1" stop-color="#684bc0"/>
     </linearGradient>
-    <linearGradient id="arc-right" x1="1" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#684bc0"/><stop offset="1" stop-color="#b84f68"/>
+    <!-- 03 Lavender -> 04 Rose (right to left, smooth lilac midpoint) -->
+    <linearGradient id="arc-bot" x1="1" y1="0" x2="0" y2="0">
+      <stop offset="0" stop-color="#684bc0"/>
+      <stop offset="0.5" stop-color="#904d94"/>
+      <stop offset="1" stop-color="#b84f68"/>
     </linearGradient>
-    <linearGradient id="arc-bot" x1="1" y1="1" x2="0" y2="0">
-      <stop offset="0" stop-color="#b84f68"/><stop offset="1" stop-color="#1f8265"/>
+    <!-- 04 Rose -> 01 Mint return dashed arc (bottom to top) -->
+    <linearGradient id="arc-left" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b84f68"/>
+      <stop offset="1" stop-color="#1f8265"/>
     </linearGradient>
   </defs>
   <style>
@@ -21,17 +28,17 @@
   <!-- Outer precision tick track -->
   <circle cx="420" cy="143" r="118" fill="none" stroke="#cbd4de" stroke-width="1" stroke-dasharray="2 5"/>
 
-  <!-- Clockwise brand-accented orbital loop (r=92) -->
+  <!-- Clockwise seamless orbital loop (r=92): 01 Mint -> 02 Lav -> 03 Lav -> 04 Rose -> 01 Mint -->
   <path d="M 340 97 A 92 92 0 0 1 500 97" fill="none" stroke="url(#arc-top)" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="M 500 97 A 92 92 0 0 1 500 189" fill="none" stroke="url(#arc-right)" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M 500 97 A 92 92 0 0 1 500 189" fill="none" stroke="#684bc0" stroke-width="2.2" stroke-linecap="round"/>
   <path d="M 500 189 A 92 92 0 0 1 340 189" fill="none" stroke="url(#arc-bot)" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="M 340 189 A 92 92 0 0 1 340 97" fill="none" stroke="#1f8265" stroke-opacity="0.52" stroke-width="1.6" stroke-dasharray="4 4"/>
+  <path d="M 340 189 A 92 92 0 0 1 340 97" fill="none" stroke="url(#arc-left)" stroke-opacity="0.52" stroke-width="1.6" stroke-dasharray="4 4"/>
 
-  <!-- Subtle clockwise direction chevrons -->
-  <path d="M 417 47 L 424 51 L 417 55" fill="none" stroke="#684bc0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 423 231 L 416 235 L 423 239" fill="none" stroke="#b84f68" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Subtle clockwise direction chevrons matching exact arc midpoint hues -->
+  <path d="M 417 47 L 424 51 L 417 55" fill="none" stroke="#446793" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 423 231 L 416 235 L 423 239" fill="none" stroke="#904d94" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
 
-  <!-- 01 Top-Left -->
+  <!-- 01 Top-Left (Mint) -->
   <line x1="258" y1="84" x2="328" y2="95" stroke="#c2cbd5" stroke-width="1.2"/>
   <circle cx="340" cy="97" r="4.8" fill="#ffffff" stroke="#1f8265" stroke-width="2.1"/>
   <g text-anchor="end">
@@ -40,7 +47,7 @@
     <text x="246" y="104" class="sans" font-size="12" fill="#57606a">网页端无感拦截 · 零服务端配置</text>
   </g>
 
-  <!-- 02 Top-Right -->
+  <!-- 02 Top-Right (Lavender) -->
   <line x1="512" y1="95" x2="582" y2="84" stroke="#c2cbd5" stroke-width="1.2"/>
   <circle cx="500" cy="97" r="4.8" fill="#ffffff" stroke="#684bc0" stroke-width="2.1"/>
   <g text-anchor="start">
@@ -49,7 +56,7 @@
     <text x="594" y="104" class="sans" font-size="12" fill="#57606a">保留配置、着色器与脚本，即刻起播</text>
   </g>
 
-  <!-- 03 Bottom-Right -->
+  <!-- 03 Bottom-Right (Lavender) -->
   <line x1="512" y1="191" x2="582" y2="202" stroke="#c2cbd5" stroke-width="1.2"/>
   <circle cx="500" cy="189" r="4.8" fill="#ffffff" stroke="#684bc0" stroke-width="2.1"/>
   <g text-anchor="start">
@@ -58,7 +65,7 @@
     <text x="594" y="228" class="sans" font-size="12" fill="#57606a">字幕轨记忆 · 章节注入 · 断线重连</text>
   </g>
 
-  <!-- 04 Bottom-Left -->
+  <!-- 04 Bottom-Left (Rose) -->
   <line x1="258" y1="202" x2="328" y2="191" stroke="#c2cbd5" stroke-width="1.2"/>
   <circle cx="340" cy="189" r="4.8" fill="#ffffff" stroke="#b84f68" stroke-width="2.1"/>
   <g text-anchor="end">
