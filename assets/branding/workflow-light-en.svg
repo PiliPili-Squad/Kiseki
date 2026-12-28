@@ -3,6 +3,15 @@
     <filter id="dial-shadow" x="-25%" y="-25%" width="150%" height="150%">
       <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000000" flood-opacity="0.10"/>
     </filter>
+    <linearGradient id="arc-top" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#1f8265"/><stop offset="1" stop-color="#684bc0"/>
+    </linearGradient>
+    <linearGradient id="arc-right" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#684bc0"/><stop offset="1" stop-color="#b84f68"/>
+    </linearGradient>
+    <linearGradient id="arc-bot" x1="1" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#b84f68"/><stop offset="1" stop-color="#1f8265"/>
+    </linearGradient>
   </defs>
   <style>
     .sans { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Helvetica, Arial, sans-serif; }
@@ -12,46 +21,48 @@
   <!-- Outer precision tick track -->
   <circle cx="420" cy="143" r="118" fill="none" stroke="#cbd4de" stroke-width="1" stroke-dasharray="2 5"/>
 
-  <!-- Clockwise monochrome closed-loop ring (r=92) -->
-  <path d="M 340 97 A 92 92 0 1 1 340 189" fill="none" stroke="#7d8793" stroke-width="1.6" stroke-linecap="round"/>
-  <path d="M 340 189 A 92 92 0 0 1 340 97" fill="none" stroke="#9aa4b0" stroke-width="1.4" stroke-dasharray="4 4"/>
+  <!-- Clockwise brand-accented orbital loop (r=92) -->
+  <path d="M 340 97 A 92 92 0 0 1 500 97" fill="none" stroke="url(#arc-top)" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M 500 97 A 92 92 0 0 1 500 189" fill="none" stroke="url(#arc-right)" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M 500 189 A 92 92 0 0 1 340 189" fill="none" stroke="url(#arc-bot)" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M 340 189 A 92 92 0 0 1 340 97" fill="none" stroke="#1f8265" stroke-opacity="0.52" stroke-width="1.6" stroke-dasharray="4 4"/>
 
   <!-- Subtle clockwise direction chevrons -->
-  <path d="M 417 47 L 424 51 L 417 55" fill="none" stroke="#57606a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 423 231 L 416 235 L 423 239" fill="none" stroke="#57606a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 417 47 L 424 51 L 417 55" fill="none" stroke="#684bc0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 423 231 L 416 235 L 423 239" fill="none" stroke="#b84f68" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
 
   <!-- 01 Top-Left -->
   <line x1="258" y1="84" x2="328" y2="95" stroke="#c2cbd5" stroke-width="1.2"/>
-  <circle cx="340" cy="97" r="4.5" fill="#ffffff" stroke="#57606a" stroke-width="1.8"/>
+  <circle cx="340" cy="97" r="4.8" fill="#ffffff" stroke="#1f8265" stroke-width="2.1"/>
   <g text-anchor="end">
-    <text x="246" y="64" class="mono" font-size="11" fill="#57606a">01 · TRIGGER</text>
+    <text x="246" y="64" class="mono" font-size="11" fill="#1f8265">01 · TRIGGER</text>
     <text x="246" y="85" class="sans" font-size="14.5" font-weight="700" fill="#1f2328">Emby / Jellyfin</text>
     <text x="246" y="104" class="sans" font-size="12" fill="#57606a">Browser intercept · no server plugins</text>
   </g>
 
   <!-- 02 Top-Right -->
   <line x1="512" y1="95" x2="582" y2="84" stroke="#c2cbd5" stroke-width="1.2"/>
-  <circle cx="500" cy="97" r="4.5" fill="#ffffff" stroke="#57606a" stroke-width="1.8"/>
+  <circle cx="500" cy="97" r="4.8" fill="#ffffff" stroke="#684bc0" stroke-width="2.1"/>
   <g text-anchor="start">
-    <text x="594" y="64" class="mono" font-size="11" fill="#57606a">02 · PLAYBACK</text>
+    <text x="594" y="64" class="mono" font-size="11" fill="#684bc0">02 · PLAYBACK</text>
     <text x="594" y="85" class="sans" font-size="14.5" font-weight="700" fill="#1f2328">Launch your mpv / IINA</text>
     <text x="594" y="104" class="sans" font-size="12" fill="#57606a">Config, shaders &amp; scripts untouched</text>
   </g>
 
   <!-- 03 Bottom-Right -->
   <line x1="512" y1="191" x2="582" y2="202" stroke="#c2cbd5" stroke-width="1.2"/>
-  <circle cx="500" cy="189" r="4.5" fill="#ffffff" stroke="#57606a" stroke-width="1.8"/>
+  <circle cx="500" cy="189" r="4.8" fill="#ffffff" stroke="#684bc0" stroke-width="2.1"/>
   <g text-anchor="start">
-    <text x="594" y="188" class="mono" font-size="11" fill="#57606a">03 · JSON IPC</text>
+    <text x="594" y="188" class="mono" font-size="11" fill="#684bc0">03 · JSON IPC</text>
     <text x="594" y="209" class="sans" font-size="14.5" font-weight="700" fill="#1f2328">Season queue &amp; subtitles</text>
     <text x="594" y="228" class="sans" font-size="12" fill="#57606a">Sticky subs · chapters · auto-reconnect</text>
   </g>
 
   <!-- 04 Bottom-Left -->
   <line x1="258" y1="202" x2="328" y2="191" stroke="#c2cbd5" stroke-width="1.2"/>
-  <circle cx="340" cy="189" r="4.5" fill="#ffffff" stroke="#57606a" stroke-width="1.8"/>
+  <circle cx="340" cy="189" r="4.8" fill="#ffffff" stroke="#b84f68" stroke-width="2.1"/>
   <g text-anchor="end">
-    <text x="246" y="188" class="mono" font-size="11" fill="#57606a">04 · SYNC &amp; BACKFILL</text>
+    <text x="246" y="188" class="mono" font-size="11" fill="#b84f68">04 · SYNC &amp; BACKFILL</text>
     <text x="246" y="209" class="sans" font-size="14.5" font-weight="700" fill="#1f2328">Emby · Bangumi · Trakt</text>
     <text x="246" y="228" class="sans" font-size="12" fill="#57606a">Write-back · graph match · backfill</text>
   </g>
