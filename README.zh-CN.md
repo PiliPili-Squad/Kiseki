@@ -9,7 +9,7 @@
 [English](README.md) · 简体中文
 
 [![Release](https://img.shields.io/github/v/release/PiliPili-Squad/Kiseki?style=flat-square&label=release&color=4c9f85)](https://github.com/PiliPili-Squad/Kiseki/releases)
-[![Userscript](https://img.shields.io/badge/userscript-Greasy%20Fork-3b434f?style=flat-square&logo=tampermonkey&logoColor=white)](https://greasyfork.org/zh-CN/scripts/584775-kiseki)
+[![Userscript](https://img.shields.io/badge/userscript-install-3b434f?style=flat-square&logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/PiliPili-Squad/Kiseki/main/assets/userscripts/kiseki.user.js)
 [![CI](https://img.shields.io/github/actions/workflow/status/PiliPili-Squad/Kiseki/ci-rust.yml?style=flat-square&label=build)](https://github.com/PiliPili-Squad/Kiseki/actions/workflows/ci-rust.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0-5c6370?style=flat-square)](LICENSE)
 
@@ -53,7 +53,7 @@ Kiseki 通过 JSON IPC 接入你本地既有的 `mpv`（完整保留 `mpv.conf`�
 **前置准备：** 本地播放器（推荐 `mpv`，macOS 也可用 `IINA`）与浏览器脚本管理器（Tampermonkey 或 Violentmonkey）。
 
 1. **安装 Kiseki** — 前往 [发布页](https://github.com/PiliPili-Squad/Kiseki/releases) 下载对应平台版本。
-2. **安装油猴脚本** — 前往 [Greasy Fork](https://greasyfork.org/zh-CN/scripts/584775-kiseki) 安装 Kiseki 脚本。
+2. **安装油猴脚本** — 点击一键安装 [`kiseki.user.js`](https://raw.githubusercontent.com/PiliPili-Squad/Kiseki/main/assets/userscripts/kiseki.user.js)（需已启用脚本管理器）。
 3. **首次配置并点播** — 打开 Kiseki 选好播放器（按需配置 Bangumi / Trakt），之后在 Emby / Jellyfin 网页端正常点播即可；关闭窗口后留在系统托盘运行。
 
 Kiseki 仅在本地监听 `127.0.0.1:58000`，日志默认自动脱敏。

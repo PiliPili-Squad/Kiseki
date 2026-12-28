@@ -1,7 +1,10 @@
 // ==UserScript==
 // @name         Kiseki
 // @name:zh-CN   Kiseki
-// @namespace    https://github.com/PiliPili-Team/etlp
+// @namespace    https://github.com/PiliPili-Squad/Kiseki
+// @homepageURL  https://github.com/PiliPili-Squad/Kiseki
+// @downloadURL  https://raw.githubusercontent.com/PiliPili-Squad/Kiseki/main/assets/userscripts/kiseki.user.js
+// @updateURL    https://raw.githubusercontent.com/PiliPili-Squad/Kiseki/main/assets/userscripts/kiseki.user.js
 // @version      2026.12.27
 // @description  Send Emby, Jellyfin, and Plex playback to Kiseki.
 // @author       PiliPili-Squad
