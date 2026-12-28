@@ -6,47 +6,56 @@
 
 Emby & Jellyfin to mpv, with seamless Bangumi & Trakt sync.
 
-English · [简体中文](README.zh-CN.md)
+[Releases](https://github.com/PiliPili-Squad/Kiseki/releases) · [Userscript](https://greasyfork.org/en/scripts/584775-kiseki) · English / [简体中文](README.zh-CN.md)
 
 [![Release](https://img.shields.io/github/v/release/PiliPili-Squad/Kiseki?style=flat-square&label=release&color=4c9f85)](https://github.com/PiliPili-Squad/Kiseki/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/PiliPili-Squad/Kiseki/ci-rust.yml?style=flat-square&label=build)](https://github.com/PiliPili-Squad/Kiseki/actions/workflows/ci-rust.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0-5c6370?style=flat-square)](LICENSE)
 
-</div>
+<br />
 
-**Keep your own `mpv` config, shaders, and scripts.** Kiseki runs in the tray and handles season queues, subtitles, and watch-history sync for you.
+<p>
+  <strong>Keep your own mpv config, shaders, and scripts.</strong><br />
+  Kiseki runs in the tray and handles season queues, subtitles, and watch-history sync.
+</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/branding/workflow-dark-en.svg" />
+  <img alt="Kiseki local workflow: Emby or Jellyfin through Kiseki and local mpv to Bangumi and Trakt" src="assets/branding/workflow-light-en.svg" width="840" />
+</picture>
+
+</div>
 
 ## Features
 
-**Watch-History Sync**
-
-- **Bangumi sync that actually holds up** — Resolves split-cour seasons, mislabeled scraper IDs, and same-day releases automatically, with `subject_map` overrides and one-click search for rare edge cases.
-- **Safe, private history backfill** — Keeps collections private by default, never overwrites *Dropped*, and backfills prior watched episodes from Emby automatically.
-- **Trakt push sync & post-play summaries** — Pushes watched episodes, movies, and resume points to Trakt by episode ID, with desktop sync summaries and direct links in the Overview.
-
-**mpv Playback**
-
-- **Season-wide release lock** — Launches your local `mpv` on episode 1 immediately while queuing the rest of the season in your chosen fansub or release, preserving direct `.strm` playback and ASS subtitles.
-- **Subtitles & chapters that remember** — Mounts all Emby external subtitles with native titles, carries manual track switches to the next episode, and injects Emby chapters.
-- **Resilient mpv session continuity** — Tracks episodes by identity so reordering or deleting in `mpv` never mis-marks progress, and reconnects over IPC if Kiseki restarts mid-playback.
+- **Reliable Bangumi matching** — Resolves split-cour seasons, mislabeled scraper IDs, and same-day releases automatically, with manual `subject_map` overrides and one-click search in the desktop app for rare edge cases.
+- **Private collection & history backfill** — Marks collections private by default and automatically backfills prior watched episodes from Emby once sync is enabled for a server.
+- **Trakt sync & post-play summaries** — Pushes watched episodes (matched by episode ID with show-level fallback), movies, and resume points to Trakt, with post-play desktop summaries and direct links in Kiseki's **Overview**.
+- **Season-wide release lock** — Launches `mpv` on the selected episode immediately while queuing subsequent episodes in your chosen fansub or release, preserving direct `.strm` playback and ASS subtitles.
+- **External subtitles & chapters** — Mounts all Emby external subtitles with native titles, carries manual track switches to the next episode, and injects Emby chapters.
+- **Resilient mpv session continuity** — Tracks episodes by identity so reordering or removing items from the `mpv` playlist never mis-marks progress, and reconnects over IPC if Kiseki restarts mid-playback.
 
 <details>
 <summary>Under the hood: Bangumi matching &amp; season-wide release lock</summary>
 
-- **Bangumi resolution**: Checks manual `subject_map` first → filters non-anime via Emby/TMDB genres (built-in read-only TMDB fallback key) → searches with Emby/TMDB dual air dates (`±2d` → `±15d` → text) and CJK aliases (`JP / CN / TW / HK`) → traverses `Prequel` / `Sequel` and cross-worldview relations with 30-day causal pruning → disambiguates same-day episodes with `±1` week drift protection → commits batched `PATCH` updates (automatic legacy read failover when Bangumi v0 returns `503`).
+- **Bangumi resolution**: Checks manual `subject_map` first → filters non-anime via Emby/TMDB genres (built-in read-only TMDB fallback key) → searches with Emby/TMDB dual air dates (`±2d` → `±15d` → text) and CJK aliases (`JP / CN / TW / HK`) → traverses `Prequel` / `Sequel` and franchise / spin-off relations with 30-day causal pruning → disambiguates same-day episodes with `±1` week drift protection → commits batched `PATCH` updates (handles transient `429`/`5xx` retries with legacy search failover on `503`).
 - **Season-wide release lock**: Auto-detects `AlternateMediaSources` and falls back through parameterized episode naming templates, raw derivations, release fingerprints, and built-in priority tags, with per-episode `PlaySessionId` and 302 pre-resolution.
 
 </details>
 
+## Positioning
+
+Kiseki drives your existing local `mpv` over JSON IPC (keeping your `mpv.conf`, shaders, and scripts untouched instead of bundling a closed player) and handles playback handoff and matching locally in the browser — no media server admin access, plugins, or per-server webhooks required (works with browser-accessible Emby servers, plus experimental Jellyfin support). Progress write-back and watch-history sync trigger on desktop playback; if you mainly watch across mobile or living-room devices, a server-side webhook sync tool is a better fit.
+
 ## Quick Start
 
-**Before you start:** install `mpv` and [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+**Before you start:** install [mpv](https://mpv.io/) (or [IINA](https://iina.io/) on macOS) and [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
 1. **Install Kiseki** — Download for Windows, macOS, or Linux from [Releases](https://github.com/PiliPili-Squad/Kiseki/releases).
-2. **Add the userscript** — Install [Kiseki on Greasy Fork](https://greasyfork.org/en/scripts/584775-kiseki) in your userscript manager.
-3. **Open Kiseki once, then play as usual** — Pick your player on the **Player** page (and optionally connect **Bangumi** or **Trakt**), then click play in Emby or Jellyfin. Closing Kiseki's window leaves it running in the tray.
+2. **Add the userscript** — Install [Kiseki on Greasy Fork](https://greasyfork.org/en/scripts/584775-kiseki) in your userscript manager (source: [`kiseki.user.js`](assets/userscripts/kiseki.user.js)).
+3. **Open Kiseki once, then play in your browser** — Pick your player on the **Player** page (and optionally connect **Bangumi** or **Trakt**), then click play in the Emby or Jellyfin web UI. Closing Kiseki's window leaves it running in the tray.
 
-Kiseki runs strictly locally on `127.0.0.1:58000` (~7 MB idle RAM) with secret redaction in logs enabled by default.
+The local bridge listens only on `127.0.0.1:58000`, with secret redaction in logs enabled by default.
 
 <details>
 <summary>First launch blocked by macOS or Windows?</summary>
@@ -57,7 +66,7 @@ Release builds are currently unsigned:
   ```bash
   sudo xattr -dr com.apple.quarantine /Applications/Kiseki.app
   ```
-- **Windows**: choose **More info → Run anyway** in SmartScreen and allow Firewall access. Extract portable builds outside `C:\Program Files\` so local config/data folders stay writable.
+- **Windows**: choose **More info → Run anyway** in SmartScreen. Extract portable builds outside `C:\Program Files\` so local `config/` and `data/` folders stay writable.
 
 </details>
 
@@ -74,12 +83,11 @@ Release builds are currently unsigned:
 
 ```bash
 ./kiseki                                                 # Start local bridge on 127.0.0.1:58000
-./kiseki trakt-auth                                      # Complete Trakt Device Code authorization
+./kiseki trakt-auth                                      # Trakt Device Code auth (requires TRAKT_CLIENT_ID or [trakt].client_id)
 ./kiseki bgm-mark-played --subject-id <id> --ep <ep>     # Manually mark a Bangumi episode watched
 ```
 
-- Config & data: `~/.config/kiseki` & `~/.local/share/kiseki` (macOS/Linux), `%APPDATA%\kiseki` & `%LOCALAPPDATA%\kiseki` (Windows). Logs: `log/kiseki.log`.
-- Full configuration reference (`path_map`, `subject_map`, troubleshooting): [Wiki](https://github.com/PiliPili-Squad/Kiseki/wiki)
+- Config & data: `~/.config/kiseki` & `~/.local/share/kiseki` (macOS/Linux), `%APPDATA%\kiseki` & `%LOCALAPPDATA%\kiseki` (Windows; portable builds use `config/` and `data/` beside the executable). Logs: `<data-dir>/log/kiseki.log`.
 - Build from source: `cargo build --release` builds the CLI (Rust `1.89+`); the desktop GUI builds from `etlp-gui/` (Node.js + Tauri v2).
 
 </details>
