@@ -354,7 +354,7 @@ function AboutCard({
                     &nbsp;{t("about_thanks_desc")}
                 </div>
                 <div style={{ marginTop: 8, fontSize: 11 }}>
-                    © 2024–2026 PiliPili Team · GPL-3.0 ·{" "}
+                    © 2024–2026 PiliPili-Squad &amp; PiliPili Team · GPL-3.0 ·{" "}
                     <a
                         href="#"
                         onClick={(e) => {
