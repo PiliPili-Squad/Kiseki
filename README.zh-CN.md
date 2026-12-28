@@ -4,21 +4,19 @@
 
 # Kiseki
 
-在本地 mpv 观看 Emby / Jellyfin，自动同步 Bangumi 与 Trakt 观看记录。
-
-[English](README.md) · 简体中文
+<p>
+  <strong>保留你原有的 mpv 配置、着色器与脚本。</strong><br />
+  在本地 mpv 观看 Emby / Jellyfin，自动接管整季队列、外挂字幕与 Bangumi / Trakt 同步。
+</p>
 
 [![Release](https://img.shields.io/github/v/release/PiliPili-Squad/Kiseki?style=flat-square&label=release&color=4c9f85)](https://github.com/PiliPili-Squad/Kiseki/releases)
 [![Userscript](https://img.shields.io/badge/userscript-install-3b434f?style=flat-square&logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/PiliPili-Squad/Kiseki/main/assets/userscripts/kiseki.user.js)
 [![CI](https://img.shields.io/github/actions/workflow/status/PiliPili-Squad/Kiseki/ci-rust.yml?style=flat-square&label=build)](https://github.com/PiliPili-Squad/Kiseki/actions/workflows/ci-rust.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0-5c6370?style=flat-square)](LICENSE)
 
-<br />
+[English](README.md) · 简体中文
 
-<p>
-  <strong>保留你原有的 mpv 配置、着色器与脚本。</strong><br />
-  Kiseki 常驻系统托盘，自动接管整季同版本队列、外挂字幕衔接与追番进度同步。
-</p>
+<br />
 
 <p>
   <img src="assets/branding/workflow-dark-zh.svg#gh-dark-mode-only" alt="Kiseki 本地工作流：Emby / Jellyfin 网页端经由 Kiseki 唤起本地 mpv，并回写 Emby 与同步 Bangumi / Trakt" width="840" />

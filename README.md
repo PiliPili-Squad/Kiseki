@@ -4,21 +4,19 @@
 
 # Kiseki
 
-Emby & Jellyfin to mpv, with seamless Bangumi & Trakt sync.
-
-English · [简体中文](README.zh-CN.md)
+<p>
+  <strong>Keep your own mpv config, shaders, and scripts.</strong><br />
+  Emby &amp; Jellyfin to local mpv, with season queues, subtitles, and seamless Bangumi &amp; Trakt sync.
+</p>
 
 [![Release](https://img.shields.io/github/v/release/PiliPili-Squad/Kiseki?style=flat-square&label=release&color=4c9f85)](https://github.com/PiliPili-Squad/Kiseki/releases)
 [![Userscript](https://img.shields.io/badge/userscript-install-3b434f?style=flat-square&logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/PiliPili-Squad/Kiseki/main/assets/userscripts/kiseki.user.js)
 [![CI](https://img.shields.io/github/actions/workflow/status/PiliPili-Squad/Kiseki/ci-rust.yml?style=flat-square&label=build)](https://github.com/PiliPili-Squad/Kiseki/actions/workflows/ci-rust.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0-5c6370?style=flat-square)](LICENSE)
 
-<br />
+English · [简体中文](README.zh-CN.md)
 
-<p>
-  <strong>Keep your own mpv config, shaders, and scripts.</strong><br />
-  Kiseki runs in the tray and handles season queues, subtitles, and watch-history sync.
-</p>
+<br />
 
 <p>
   <img src="assets/branding/workflow-dark-en.svg#gh-dark-mode-only" alt="Kiseki local workflow: Emby or Jellyfin through Kiseki and local mpv to Bangumi and Trakt" width="840" />
