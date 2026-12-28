@@ -5,8 +5,8 @@
 # Kiseki
 
 <p>
-  <strong>保留你原有的 mpv 配置、着色器与脚本。</strong><br />
-  在本地 mpv 观看 Emby / Jellyfin，自动接管整季队列、外挂字幕与 Bangumi / Trakt 同步。
+  <strong>在本地 mpv 观看 Emby / Jellyfin，自动同步 Bangumi 与 Trakt 观看记录。</strong><br />
+  保留你原有的 mpv 环境，自带整季同版本队列、跨集字幕记忆，且无需任何服务端插件。
 </p>
 
 [![Release](https://img.shields.io/github/v/release/PiliPili-Squad/Kiseki?style=flat-square&label=release&color=4c9f85)](https://github.com/PiliPili-Squad/Kiseki/releases)
@@ -27,12 +27,11 @@
 
 ## 核心特性
 
-- **高容错 Bangumi 自动匹配** — 自动处理多季拆条目、刮削器错标 ID 与同日多更；极少数边界情况支持在桌面端通过 `subject_map` 手动映射或一键搜索兜底。
-- **私密收藏与历史回补** — 默认私密收藏，为媒体服务器启用同步后自动回补 Emby 中此前已看的剧集。
-- **Trakt 单向同步与播后汇总** — 向 Trakt 推送已看剧集（优先按单集 ID 匹配）、电影及续播位置，播完提供桌面端汇总与 Kiseki「概览」页直达链接。
-- **整季锁定同一发行组** — 点播当前集立刻拉起 `mpv`，后台按你选定的压制组/字幕组补全后续剧集队列，保留 `.strm` 直链播放与 ASS 特效字幕。
-- **外挂字幕衔接与章节注入** — 完整挂载 Emby 外挂字幕并保留原始标题，切集自动延续你手动切换的字幕轨，并注入 Emby 章节标记。
-- **重启也不断的 `mpv` 会话** — 按剧集身份追踪进度，在 `mpv` 播放列表内随意调序或移除剧集也不会串集错标；中途重启 Kiseki 后自动重连仍在运行的 `mpv` IPC。
+- 自动解析 Bangumi 多季拆条目、错标 ID 与同日多更，并自动回补 Emby 历史已看记录。
+- 支持 Trakt 剧集、电影与续播点推送，并与 Bangumi 统一呈现播后桌面汇总及概览页直达链接。
+- 点播当前集立刻拉起 mpv，后台按选定压制/字幕组补全整季队列，保留 .strm 直链与 ASS 特效字幕。
+- 挂载全量 Emby 外挂字幕并保留原始标题，切集延续手动切换的字幕轨，并自动注入章节标记。
+- 按剧集身份追踪精确进度，播放列表内调序或移除剧集不错标，重启 Kiseki 后自动重连运行中的 mpv。
 
 <details>
 <summary>实现机制：Bangumi 匹配链路与整季锁定同一发行组</summary>

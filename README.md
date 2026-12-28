@@ -5,8 +5,8 @@
 # Kiseki
 
 <p>
-  <strong>Keep your own mpv config, shaders, and scripts.</strong><br />
-  Emby &amp; Jellyfin to local mpv, with season queues, subtitles, and seamless Bangumi &amp; Trakt sync.
+  <strong>Emby &amp; Jellyfin to mpv, with seamless Bangumi &amp; Trakt sync.</strong><br />
+  Keeps your own mpv setup intact — with release-locked season queues, sticky subtitles, and zero server-side plugins.
 </p>
 
 [![Release](https://img.shields.io/github/v/release/PiliPili-Squad/Kiseki?style=flat-square&label=release&color=4c9f85)](https://github.com/PiliPili-Squad/Kiseki/releases)
@@ -27,12 +27,11 @@ English · [简体中文](README.zh-CN.md)
 
 ## Features
 
-- **Reliable Bangumi matching** — Resolves split-cour seasons, mislabeled scraper IDs, and same-day releases automatically, with manual `subject_map` overrides and one-click search in the desktop app for rare edge cases.
-- **Private collection & history backfill** — Marks collections private by default and automatically backfills prior watched episodes from Emby once sync is enabled for a server.
-- **Trakt sync & post-play summaries** — Pushes watched episodes (matched by episode ID with show-level fallback), movies, and resume points to Trakt, with post-play desktop summaries and direct links in Kiseki's **Overview**.
-- **Season-wide release lock** — Launches `mpv` on the selected episode immediately while queuing subsequent episodes in your chosen fansub or release, preserving direct `.strm` playback and ASS subtitles.
-- **External subtitles & chapters** — Mounts all Emby external subtitles with native titles, carries manual track switches to the next episode, and injects Emby chapters.
-- **Resilient mpv session continuity** — Tracks episodes by identity so reordering or removing items from the `mpv` playlist never mis-marks progress, and reconnects over IPC if Kiseki restarts mid-playback.
+- Resolves Bangumi split-cour seasons, mislabeled scraper IDs, and same-day releases automatically, with Emby history backfill, manual overrides, and one-click search.
+- Pushes watched episodes, movies, and resume points to Trakt, with unified post-play desktop summaries and direct Overview links for both Bangumi and Trakt.
+- Launches mpv immediately on the selected episode while queuing the rest of the season in your chosen release, preserving direct .strm playback and ASS subtitles.
+- Mounts all Emby external subtitles with native titles, carries manual subtitle switches across episodes, and injects Emby chapters.
+- Tracks episodes by identity so reordering or removing items in the mpv playlist never mis-marks progress, and reconnects over IPC if Kiseki restarts mid-playback.
 
 <details>
 <summary>Under the hood: Bangumi matching &amp; season-wide release lock</summary>
