@@ -20,11 +20,10 @@ English · [简体中文](README.zh-CN.md)
   Kiseki runs in the tray and handles season queues, subtitles, and watch-history sync.
 </p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/branding/workflow-dark-en.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="assets/branding/workflow-light-en.svg" />
-  <img alt="Kiseki local workflow: Emby or Jellyfin through Kiseki and local mpv to Bangumi and Trakt" src="assets/branding/workflow-light-en.svg" width="840" />
-</picture>
+<p>
+  <img src="assets/branding/workflow-dark-en.svg#gh-dark-mode-only" alt="Kiseki local workflow: Emby or Jellyfin through Kiseki and local mpv to Bangumi and Trakt" width="840" />
+  <img src="assets/branding/workflow-light-en.svg#gh-light-mode-only" alt="Kiseki local workflow: Emby or Jellyfin through Kiseki and local mpv to Bangumi and Trakt" width="840" />
+</p>
 
 </div>
 

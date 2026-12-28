@@ -20,11 +20,10 @@
   Kiseki 常驻系统托盘，自动接管整季同版本队列、外挂字幕衔接与追番进度同步。
 </p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/branding/workflow-dark-zh.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="assets/branding/workflow-light-zh.svg" />
-  <img alt="Kiseki 本地工作流：Emby / Jellyfin 网页端经由 Kiseki 唤起本地 mpv，并回写 Emby 与同步 Bangumi / Trakt" src="assets/branding/workflow-light-zh.svg" width="840" />
-</picture>
+<p>
+  <img src="assets/branding/workflow-dark-zh.svg#gh-dark-mode-only" alt="Kiseki 本地工作流：Emby / Jellyfin 网页端经由 Kiseki 唤起本地 mpv，并回写 Emby 与同步 Bangumi / Trakt" width="840" />
+  <img src="assets/branding/workflow-light-zh.svg#gh-light-mode-only" alt="Kiseki 本地工作流：Emby / Jellyfin 网页端经由 Kiseki 唤起本地 mpv，并回写 Emby 与同步 Bangumi / Trakt" width="840" />
+</p>
 
 </div>
 
