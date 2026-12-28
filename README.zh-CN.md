@@ -11,6 +11,7 @@
 
 [![Release](https://img.shields.io/github/v/release/PiliPili-Squad/Kiseki?style=flat-square&label=release&color=4c9f85)](https://github.com/PiliPili-Squad/Kiseki/releases)
 [![Userscript](https://img.shields.io/badge/userscript-install-3b434f?style=flat-square&logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/PiliPili-Squad/Kiseki/main/assets/userscripts/kiseki.user.js)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-5c6370?style=flat-square)](https://github.com/PiliPili-Squad/Kiseki/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/PiliPili-Squad/Kiseki/ci-rust.yml?style=flat-square&label=build)](https://github.com/PiliPili-Squad/Kiseki/actions/workflows/ci-rust.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0-5c6370?style=flat-square)](LICENSE)
 
@@ -43,7 +44,9 @@
 
 ## 定位与边界
 
-Kiseki 通过 JSON IPC 接入你本地既有的 `mpv`（完整保留 `mpv.conf`、着色器与脚本，不打包封闭播放器），并在浏览器内本地拦截起播与完成匹配——无需媒体服务器管理员权限，也无需逐服配置插件或 Webhook（适用于允许网页端访问的 Emby，Jellyfin 为实验性支持）。进度回写与追番同步在电脑播放时触发；如果你主要在手机、电视等多端观看，服务端同步类工具会更合适。
+- 通过 JSON IPC 接入你本地既有的 mpv，完整保留 `mpv.conf`、着色器与脚本，而非打包封闭播放器。
+- 在浏览器端本地拦截起播与匹配，无需媒体服务器管理员权限，也无需逐服配置插件或 Webhook（适用于允许网页端访问的 Emby，Jellyfin 为实验性支持）。
+- 进度回写与追番同步在电脑播放时触发；如果你主要在手机、电视等多端观看，服务端同步类工具会更合适。
 
 ## 快速开始
 

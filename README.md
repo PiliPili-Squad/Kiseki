@@ -11,6 +11,7 @@
 
 [![Release](https://img.shields.io/github/v/release/PiliPili-Squad/Kiseki?style=flat-square&label=release&color=4c9f85)](https://github.com/PiliPili-Squad/Kiseki/releases)
 [![Userscript](https://img.shields.io/badge/userscript-install-3b434f?style=flat-square&logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/PiliPili-Squad/Kiseki/main/assets/userscripts/kiseki.user.js)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-5c6370?style=flat-square)](https://github.com/PiliPili-Squad/Kiseki/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/PiliPili-Squad/Kiseki/ci-rust.yml?style=flat-square&label=build)](https://github.com/PiliPili-Squad/Kiseki/actions/workflows/ci-rust.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0-5c6370?style=flat-square)](LICENSE)
 
@@ -43,7 +44,9 @@ English · [简体中文](README.zh-CN.md)
 
 ## Positioning
 
-Kiseki drives your existing local `mpv` over JSON IPC (keeping your `mpv.conf`, shaders, and scripts untouched instead of bundling a closed player) and handles playback handoff and matching locally in the browser — no media server admin access, plugins, or per-server webhooks required (works with browser-accessible Emby servers, plus experimental Jellyfin support). Progress write-back and watch-history sync trigger on desktop playback; if you mainly watch across mobile or living-room devices, a server-side webhook sync tool is a better fit.
+- Drives your existing local mpv over JSON IPC, keeping your own `mpv.conf`, shaders, and scripts intact instead of bundling a closed player.
+- Runs locally from the browser with zero server-side setup — no admin access, plugins, or per-server webhooks required (supports browser-accessible Emby servers; Jellyfin support is experimental).
+- Triggers progress write-back and watch-history sync on desktop playback; if you mainly watch on mobile or TV devices, a server-side webhook sync tool is a better fit.
 
 ## Quick Start
 
