@@ -1,11 +1,14 @@
 //! Tauri command handlers exposed to the frontend.
 
+use std::collections::VecDeque;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
+use std::sync::atomic::{
+    AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering,
+};
 
 use tauri::State;
 use tower::Layer;
@@ -206,25 +209,343 @@ fn truncate_log_file_with_diagnostics(
 
 // ── Managed state ─────────────────────────────────────────────────────────────
 
-/// Maximum number of recent sync records kept in memory.
-pub const SYNC_HISTORY_MAX: usize = 20;
+// ── Recent sync history persistence ───────────────────────────────────────────
 
-/// Append actionable records from `batch` into the bounded front-ordered ring
-/// buffer `history`.
-pub(crate) fn push_recent_syncs(
-    history: &std::sync::Mutex<
-        std::collections::VecDeque<etlp_server::SyncRecord>,
-    >,
-    batch: &etlp_server::SyncBatchSummary,
+/// File name of the persisted recent-sync history inside the data directory.
+pub(crate) const SYNC_HISTORY_FILE: &str = "sync-history.json";
+
+/// On-disk envelope version for `sync-history.json`.
+const SYNC_HISTORY_SCHEMA: u32 = 1;
+
+/// Versioned envelope persisted to `sync-history.json`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct SyncHistoryFile {
+    schema: u32,
+    #[serde(default)]
+    records: Vec<etlp_server::SyncRecord>,
+}
+
+/// Resolve `data_dir()/sync-history.json`, or `None` when the data directory
+/// cannot be determined.
+fn sync_history_path() -> Option<PathBuf> {
+    platform::data_dir().map(|dir| dir.join(SYNC_HISTORY_FILE))
+}
+
+/// Drop the oldest records until at most `limit` remain (`0` = unlimited).
+///
+/// The buffer is newest-first, so the tail holds the oldest entries.
+fn truncate_recent_history(
+    buf: &mut VecDeque<etlp_server::SyncRecord>,
+    limit: usize,
 ) {
-    if let Ok(mut buf) = history.lock() {
-        for item in batch.items.iter().rev() {
-            buf.push_front(item.clone());
-        }
-        while buf.len() > SYNC_HISTORY_MAX {
-            let _ = buf.pop_back();
+    if limit == 0 {
+        return;
+    }
+    while buf.len() > limit {
+        let _ = buf.pop_back();
+    }
+}
+
+/// Append actionable records from `batch` into `history` (newest first),
+/// apply the retention `limit` (`0` = unlimited) and return a snapshot of the
+/// resulting buffer.
+pub(crate) fn append_recent_syncs(
+    history: &Mutex<VecDeque<etlp_server::SyncRecord>>,
+    limit: usize,
+    batch: &etlp_server::SyncBatchSummary,
+) -> Vec<etlp_server::SyncRecord> {
+    let Ok(mut buf) = history.lock() else {
+        return Vec::new();
+    };
+    for item in batch.items.iter().rev() {
+        buf.push_front(item.clone());
+    }
+    truncate_recent_history(&mut buf, limit);
+    buf.iter().cloned().collect()
+}
+
+/// Write `body` to `path` through a sibling `.tmp` file + `sync_all` + rename so
+/// a crash can never leave a half-written file behind.
+fn write_file_atomic(path: &Path, body: &str) -> Result<(), String> {
+    use std::io::Write as _;
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("create dir {}: {e}", parent.display()))?;
+    }
+
+    let mut tmp_name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
+    tmp_name.push(".tmp");
+    let tmp = path.with_file_name(tmp_name);
+
+    {
+        let mut file = std::fs::File::create(&tmp)
+            .map_err(|e| format!("create {}: {e}", tmp.display()))?;
+        if let Err(e) = file
+            .write_all(body.as_bytes())
+            .and_then(|()| file.sync_all())
+        {
+            drop(file);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("write {}: {e}", tmp.display()));
         }
     }
+
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(first) => {
+            // Windows can refuse to replace a file another process (antivirus,
+            // indexer) still holds open; drop the old file and retry once so the
+            // write still lands instead of silently losing the record.
+            if path.exists() {
+                let _ = std::fs::remove_file(path);
+                if std::fs::rename(&tmp, path).is_ok() {
+                    return Ok(());
+                }
+            }
+            let _ = std::fs::remove_file(&tmp);
+            Err(format!("replace {}: {first}", path.display()))
+        }
+    }
+}
+
+/// Serialize `records` into the versioned envelope and write it atomically.
+fn write_sync_history_file(
+    path: &Path,
+    records: &[etlp_server::SyncRecord],
+) -> Result<(), String> {
+    let envelope = SyncHistoryFile {
+        schema: SYNC_HISTORY_SCHEMA,
+        records: records.to_vec(),
+    };
+    let body = serde_json::to_string_pretty(&envelope)
+        .map_err(|e| format!("serialize sync history: {e}"))?;
+    write_file_atomic(path, &body)
+}
+
+/// Load persisted recent sync records from `path`, capped to `limit`
+/// (`0` = unlimited).
+///
+/// A missing, corrupt or version-mismatched file logs a warning and yields an
+/// empty list so it can never block startup.
+pub(crate) fn load_sync_history_file(
+    path: &Path,
+    limit: usize,
+) -> Vec<etlp_server::SyncRecord> {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Vec::new();
+        }
+        Err(e) => {
+            warn!(path = %path.display(), "cannot read sync history: {e}");
+            return Vec::new();
+        }
+    };
+    let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    let envelope: SyncHistoryFile = match serde_json::from_str(raw) {
+        Ok(envelope) => envelope,
+        Err(e) => {
+            warn!(
+                path = %path.display(),
+                "ignoring unreadable sync history: {e}"
+            );
+            return Vec::new();
+        }
+    };
+    if envelope.schema != SYNC_HISTORY_SCHEMA {
+        warn!(
+            path = %path.display(),
+            schema = envelope.schema,
+            "ignoring sync history with unsupported schema"
+        );
+        return Vec::new();
+    }
+    let mut records = envelope.records;
+    if limit > 0 && records.len() > limit {
+        records.truncate(limit);
+    }
+    records
+}
+
+/// Remove the persisted history file. `Ok(true)` when a file was removed and
+/// `Ok(false)` when none existed.
+fn remove_sync_history_file(path: &Path) -> Result<bool, String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("remove {}: {e}", path.display())),
+    }
+}
+
+/// Persist the current in-memory history to `path`, serialized by the state's
+/// disk lock so concurrent writers, clears, and persistence toggles can never
+/// interleave or resurrect cleared records.
+fn persist_sync_history_current(
+    state: &GuiState,
+    path: &Path,
+) -> Result<(), String> {
+    let Ok(_guard) = state.sync_history_disk_lock.lock() else {
+        return Err("lock sync_history_disk_lock".to_owned());
+    };
+    if !state.persist_recent_syncs.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let limit = state.recent_sync_limit.load(Ordering::Acquire);
+    let snapshot = snapshot_recent_syncs(state, limit);
+    write_sync_history_file(path, &snapshot)
+}
+
+/// Snapshot the in-memory history (newest first), trimmed to `limit`.
+fn snapshot_recent_syncs(
+    state: &GuiState,
+    limit: usize,
+) -> Vec<etlp_server::SyncRecord> {
+    state
+        .sync_history
+        .lock()
+        .map(|buf| {
+            buf.iter()
+                .take(if limit == 0 { usize::MAX } else { limit })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Append actionable records from `batch` into the state's history, applying the
+/// live retention limit and persisting atomically when enabled.
+///
+/// The history mutex is released before touching disk, and `persist_sync_history_current`
+/// re-checks the persistence flag and snapshots under `sync_history_disk_lock`.
+pub(crate) fn push_recent_syncs(
+    state: &GuiState,
+    batch: &etlp_server::SyncBatchSummary,
+) {
+    let limit = state.recent_sync_limit.load(Ordering::Acquire);
+    let _ = append_recent_syncs(&state.sync_history, limit, batch);
+    if !state.persist_recent_syncs.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(path) = sync_history_path() else {
+        warn!("cannot resolve data dir; sync history not persisted");
+        return;
+    };
+    if let Err(e) = persist_sync_history_current(state, &path) {
+        warn!(path = %path.display(), "persist sync history failed: {e}");
+    }
+}
+
+/// Apply the live `persist_recent_syncs` setting.
+///
+/// Turning it off removes the on-disk file while keeping the in-memory list;
+/// turning it on immediately writes the current in-memory list.
+pub(crate) fn set_persist_recent_syncs(
+    state: &GuiState,
+    enabled: bool,
+    path: &Path,
+) -> Result<(), String> {
+    let Ok(_guard) = state.sync_history_disk_lock.lock() else {
+        return Err("lock sync_history_disk_lock".to_owned());
+    };
+    state.persist_recent_syncs.store(enabled, Ordering::Release);
+    if enabled {
+        let limit = state.recent_sync_limit.load(Ordering::Acquire);
+        let snapshot = snapshot_recent_syncs(state, limit);
+        return write_sync_history_file(path, &snapshot);
+    }
+    let removed = remove_sync_history_file(path)?;
+    debug!(removed, path = %path.display(), "sync history persistence off");
+    Ok(())
+}
+
+/// Apply the live `recent_sync_limit` (`0` = unlimited): trim the in-memory
+/// history immediately and re-persist when persistence is enabled.
+pub(crate) fn set_recent_sync_limit(
+    state: &GuiState,
+    limit: usize,
+    path: &Path,
+) -> Result<(), String> {
+    let Ok(_guard) = state.sync_history_disk_lock.lock() else {
+        return Err("lock sync_history_disk_lock".to_owned());
+    };
+    state.recent_sync_limit.store(limit, Ordering::Release);
+    let Ok(mut buf) = state.sync_history.lock() else {
+        return Err("lock sync_history".to_owned());
+    };
+    truncate_recent_history(&mut buf, limit);
+    let snapshot: Vec<etlp_server::SyncRecord> = buf.iter().cloned().collect();
+    drop(buf);
+    if state.persist_recent_syncs.load(Ordering::Acquire) {
+        write_sync_history_file(path, &snapshot)?;
+    }
+    Ok(())
+}
+
+/// Apply a `[gui].persist_recent_syncs` edit to the live state, degrading to an
+/// in-memory-only flag when the data directory is unavailable.
+fn apply_persist_recent_syncs_live(state: &GuiState, enabled: bool) {
+    match sync_history_path() {
+        Some(path) => {
+            if let Err(e) = set_persist_recent_syncs(state, enabled, &path) {
+                warn!("apply persist_recent_syncs failed: {e}");
+            }
+        }
+        None => {
+            state.persist_recent_syncs.store(enabled, Ordering::Release);
+            warn!(
+                "cannot resolve data dir; persistence toggled in memory only"
+            );
+        }
+    }
+}
+
+/// Apply a `[gui].recent_sync_limit` edit to the live state, degrading to an
+/// in-memory-only limit when the data directory is unavailable.
+fn apply_recent_sync_limit_live(state: &GuiState, limit: usize) {
+    match sync_history_path() {
+        Some(path) => {
+            if let Err(e) = set_recent_sync_limit(state, limit, &path) {
+                warn!("apply recent_sync_limit failed: {e}");
+            }
+        }
+        None => {
+            state.recent_sync_limit.store(limit, Ordering::Release);
+            warn!("cannot resolve data dir; limit updated in memory only");
+        }
+    }
+}
+
+/// Restore the persisted recent-sync history at startup and seed the record-id
+/// counter so freshly minted ids can never collide with restored ones.
+///
+/// Returns the number of restored records.
+pub(crate) fn load_recent_syncs_on_startup(state: &GuiState) -> usize {
+    if !state.persist_recent_syncs.load(Ordering::Acquire) {
+        return 0;
+    }
+    let Some(path) = sync_history_path() else {
+        return 0;
+    };
+    let limit = state.recent_sync_limit.load(Ordering::Acquire);
+    let records = load_sync_history_file(&path, limit);
+    let count = records.len();
+    if count == 0 {
+        return 0;
+    }
+    let max_id = records.iter().map(|r| r.id).max().unwrap_or(0);
+    if let Ok(mut buf) = state.sync_history.lock() {
+        buf.clear();
+        for record in records {
+            buf.push_back(record);
+        }
+    }
+    etlp_server::seed_next_record_id(max_id.saturating_add(1));
+    info!(count, max_id, "restored recent sync history");
+    count
 }
 
 /// Overview-navigation handshake state shared between native notification
@@ -269,10 +590,20 @@ pub struct GuiState {
     /// In-memory ring buffer of recent actionable sync outcomes (newest first).
     /// Lives on `GuiState` so restarting/reloading the embedded server does not
     /// wipe history.
-    pub sync_history:
-        Arc<Mutex<std::collections::VecDeque<etlp_server::SyncRecord>>>,
+    pub sync_history: Arc<Mutex<VecDeque<etlp_server::SyncRecord>>>,
     /// Reusable channel sender attached to each newly created `AppState`.
     pub sync_notify_tx: Mutex<Option<etlp_server::SyncNotifySender>>,
+    /// Live mirror of `[gui].persist_recent_syncs`.
+    pub persist_recent_syncs: AtomicBool,
+    /// Live mirror of `[gui].recent_sync_limit` (`0` = unlimited).
+    pub recent_sync_limit: AtomicUsize,
+    /// Serializes atomic rewrites of `sync-history.json` so concurrent
+    /// `push_recent_syncs` calls never interleave temp-file/rename pairs.
+    pub sync_history_disk_lock: Mutex<()>,
+    /// Generation counter for the single active Trakt device-auth poll.
+    pub trakt_auth_epoch: AtomicU64,
+    /// Cancellation handle for the active Trakt device-auth poll.
+    pub trakt_auth_cancel: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
 /// RAII guard that resets [`GuiState::update_in_progress`] when dropped.
@@ -287,10 +618,20 @@ impl Drop for UpdateInProgressGuard<'_> {
 impl Default for GuiState {
     fn default() -> Self {
         let data = platform::data_dir().unwrap_or_else(|| PathBuf::from("."));
-        let initial_port = platform::config_dir()
-            .and_then(|d| etlp_config::Config::load_from_dir(&d).ok())
+        let initial_config = platform::config_dir()
+            .and_then(|d| etlp_config::Config::load_from_dir(&d).ok());
+        let initial_port = initial_config
+            .as_ref()
             .and_then(|c| u16::try_from(c.server.listen_port).ok())
             .unwrap_or(etlp_config::DEFAULT_LISTEN_PORT as u16);
+        let initial_persist = initial_config
+            .as_ref()
+            .map(|c| c.gui.persist_recent_syncs)
+            .unwrap_or(true);
+        let initial_limit = initial_config
+            .as_ref()
+            .map(|c| c.gui.recent_sync_limit)
+            .unwrap_or(etlp_config::DEFAULT_RECENT_SYNC_LIMIT);
         Self {
             running: AtomicBool::new(false),
             app_state: Mutex::new(None),
@@ -310,10 +651,13 @@ impl Default for GuiState {
             overview_nav_state: std::sync::atomic::AtomicU8::new(
                 OVERVIEW_NAV_NOT_READY,
             ),
-            sync_history: Arc::new(Mutex::new(
-                std::collections::VecDeque::new(),
-            )),
+            sync_history: Arc::new(Mutex::new(VecDeque::new())),
             sync_notify_tx: Mutex::new(None),
+            persist_recent_syncs: AtomicBool::new(initial_persist),
+            recent_sync_limit: AtomicUsize::new(initial_limit),
+            sync_history_disk_lock: Mutex::new(()),
+            trakt_auth_epoch: AtomicU64::new(0),
+            trakt_auth_cancel: Mutex::new(None),
         }
     }
 }
@@ -433,11 +777,20 @@ pub fn get_recent_syncs(
         .unwrap_or_default()
 }
 
-/// Clear all in-memory recent sync records.
+/// Clear all in-memory recent sync records and remove the persisted file.
 #[tauri::command]
 pub fn clear_recent_syncs(state: State<'_, GuiState>) {
+    let _disk_guard = state.sync_history_disk_lock.lock();
     if let Ok(mut buf) = state.sync_history.lock() {
         buf.clear();
+    }
+    if let Some(path) = sync_history_path()
+        && let Err(e) = remove_sync_history_file(&path)
+    {
+        warn!(
+            path = %path.display(),
+            "cannot remove persisted sync history: {e}"
+        );
     }
 }
 
@@ -503,6 +856,9 @@ pub struct ConfigDto {
     pub check_update: bool,
     pub update_channel: String,
     pub sync_notify_mode: String,
+    pub onboarding_completed: bool,
+    pub persist_recent_syncs: bool,
+    pub recent_sync_limit: usize,
     // [trakt]
     pub trakt_client_id: String,
     pub trakt_client_secret: String,
@@ -587,6 +943,9 @@ impl From<&Config> for ConfigDto {
                 etlp_config::UpdateChannel::Nightly => "nightly".to_string(),
             },
             sync_notify_mode: c.gui.sync_notify_mode.as_str().to_string(),
+            onboarding_completed: c.gui.onboarding_completed,
+            persist_recent_syncs: c.gui.persist_recent_syncs,
+            recent_sync_limit: c.gui.recent_sync_limit,
             trakt_client_id: c.trakt.client_id.clone(),
             trakt_client_secret: c.trakt.client_secret.clone(),
             trakt_user_name: c.trakt.user_name.clone(),
@@ -930,6 +1289,14 @@ pub async fn update_config_field(
         None
     };
 
+    // Capture the outgoing Trakt Client ID before patching so a change can
+    // invalidate the token that was minted under it.
+    let previous_trakt_client_id = if section == "trakt" && key == "client_id" {
+        Some(configured_trakt_client_id(&cfg_dir))
+    } else {
+        None
+    };
+
     match patch_field(&path, &section, &key, &value) {
         Ok(()) => {
             debug!(
@@ -972,6 +1339,34 @@ pub async fn update_config_field(
                     enabled = new_config.dev.mix_log,
                     "log masking rules applied live"
                 );
+            }
+            // [gui] recent-sync persistence controls take effect immediately.
+            // The reloaded config is authoritative (it also covers a key
+            // removal that falls back to the default).
+            if section == "gui" && key == "persist_recent_syncs" {
+                let enabled = load_or_default_config(&cfg_dir)
+                    .map(|cfg| cfg.gui.persist_recent_syncs)
+                    .unwrap_or_else(|_| value.as_bool().unwrap_or(false));
+                apply_persist_recent_syncs_live(&state, enabled);
+            }
+            if section == "gui" && key == "recent_sync_limit" {
+                let fallback = value
+                    .as_u64()
+                    .and_then(|raw| usize::try_from(raw).ok())
+                    .unwrap_or(usize::MAX);
+                let limit = load_or_default_config(&cfg_dir)
+                    .map(|cfg| cfg.gui.recent_sync_limit)
+                    .unwrap_or(fallback);
+                apply_recent_sync_limit_live(&state, limit);
+            }
+            // Changing the Trakt Client ID (including clearing it) invalidates
+            // the token minted under the previous one so a stale refresh token
+            // cannot loop forever.
+            if let Some(previous) = previous_trakt_client_id {
+                let next = configured_trakt_client_id(&cfg_dir);
+                if trakt_client_id_changed(&previous, &next) {
+                    invalidate_trakt_credentials(&state);
+                }
             }
             let should_reload = if let Some(previous) = previous_listen_port {
                 let next = configured_listen_port(&cfg_dir)?;
@@ -1380,6 +1775,11 @@ async fn reload_config_locked(state: &GuiState) -> Result<(), String> {
         }
     }
 
+    // Apply the reloaded recent-sync controls live (trim memory and sync/remove
+    // the on-disk file) — including before the early return below.
+    apply_recent_sync_limit_live(state, new_config.gui.recent_sync_limit);
+    apply_persist_recent_syncs_live(state, new_config.gui.persist_recent_syncs);
+
     if state.running.load(Ordering::Acquire)
         && state.port.load(Ordering::Acquire) != new_port
     {
@@ -1583,14 +1983,14 @@ pub const AUTH_OPENED: &str = "AUTH_OPENED";
 
 /// Build a [`TraktApi`] from the saved config, pointing at the data-dir token.
 ///
-/// Returns `Ok(None)` when Trakt is not configured (empty `client_id`).
+/// Returns `Ok(None)` when no effective `Client ID` is available (neither a
+/// user-configured one nor the compile-time built-in one).
 fn build_trakt_api() -> Result<Option<etlp_sync::TraktApi>, String> {
     let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
     let config = load_or_default_config(&cfg_dir)?;
-    let client_id = config.trakt.client_id.trim();
-    if client_id.is_empty() {
+    let Some(client_id) = config.trakt.effective_client_id() else {
         return Ok(None);
-    }
+    };
     let token_dir = platform::data_dir().ok_or_else(err_no_data_dir)?;
     let _ = std::fs::create_dir_all(&token_dir);
     let token_path = token_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
@@ -1763,6 +2163,357 @@ async fn begin_trakt_device_flow(
     Ok(AUTH_OPENED.to_owned())
 }
 
+// ── Trakt device-code authorization (GUI) ─────────────────────────────────────
+
+/// Tauri event carrying the outcome of the background device-code poll.
+pub const TRAKT_DEVICE_AUTH_STATUS_EVENT: &str = "trakt-device-auth-status";
+
+/// Descriptor returned by [`start_trakt_device_auth`].
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TraktDeviceAuthStart {
+    pub user_code: String,
+    pub verification_url: String,
+    pub activation_url: String,
+    pub expires_in: u64,
+    pub interval: u64,
+}
+
+/// Payload emitted on [`TRAKT_DEVICE_AUTH_STATUS_EVENT`].
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TraktDeviceAuthStatusEvent {
+    pub status: String,
+    pub username: Option<String>,
+    pub error: Option<String>,
+    pub invalid_client: bool,
+}
+
+/// Aggregate Trakt connection state rendered by Settings.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TraktAccountStatus {
+    pub has_builtin_client_id: bool,
+    pub using_custom_client_id: bool,
+    pub has_effective_client_id: bool,
+    pub authorized: bool,
+    pub username: Option<String>,
+}
+
+/// Whether `message` reports a Trakt `invalid_client` rejection (custom
+/// `Client ID` no longer accepted).
+fn trakt_error_is_invalid_client(message: &str) -> bool {
+    message.to_ascii_lowercase().contains("invalid_client")
+}
+
+/// Terminal-status string for a failed device-code poll.
+fn trakt_device_failure_status(error: &etlp_sync::SyncError) -> &'static str {
+    match error {
+        etlp_sync::SyncError::DeviceFlowTimeout => "expired",
+        etlp_sync::SyncError::Api { body, .. } => {
+            let lower = body.to_ascii_lowercase();
+            if lower.contains("access_denied") || lower.contains("denied") {
+                "denied"
+            } else if lower.contains("expired") {
+                "expired"
+            } else {
+                "error"
+            }
+        }
+        _ => "error",
+    }
+}
+
+/// Bump the device-auth generation and signal any in-flight poll to abort.
+///
+/// Returns the new generation so the caller's poll can tell whether it was
+/// superseded before emitting its result.
+pub(crate) fn cancel_trakt_device_auth_task(state: &GuiState) -> u64 {
+    let mut slot = state
+        .trakt_auth_cancel
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let epoch = state
+        .trakt_auth_epoch
+        .fetch_add(1, Ordering::AcqRel)
+        .wrapping_add(1);
+    if let Some(tx) = slot.take() {
+        let _ = tx.send(());
+    }
+    epoch
+}
+
+/// Whether the effective Trakt `Client ID` changed between two values.
+fn trakt_client_id_changed(previous: &str, next: &str) -> bool {
+    previous.trim() != next.trim()
+}
+
+/// Read `[trakt].client_id` (trimmed) from the config on disk; an unreadable
+/// config yields an empty string.
+fn configured_trakt_client_id(cfg_dir: &Path) -> String {
+    load_or_default_config(cfg_dir)
+        .map(|config| config.trakt.client_id.trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// Delete a token file, treating an absent file as success.
+fn delete_token_file_at(path: &Path) -> Result<bool, String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("remove {}: {e}", path.display())),
+    }
+}
+
+/// Delete the cached Trakt token bound to the previous `Client ID`.
+fn delete_trakt_token_file() -> Result<bool, String> {
+    let data_dir = platform::data_dir().ok_or_else(err_no_data_dir)?;
+    delete_token_file_at(&data_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME))
+}
+
+/// Abort any in-flight device-auth poll and drop the cached token so it can
+/// never be refreshed against a different `Client ID`.
+fn invalidate_trakt_credentials(state: &GuiState) {
+    let _ = cancel_trakt_device_auth_task(state);
+    match delete_trakt_token_file() {
+        Ok(true) => {
+            info!("trakt token file removed after client_id change");
+        }
+        Ok(false) => {}
+        Err(e) => warn!("cannot remove trakt token file: {e}"),
+    }
+}
+
+/// Start the Trakt Device Code flow: request a code, open the pre-filled
+/// activation page, and poll in the background until authorized, cancelled or
+/// expired.
+///
+/// Progress is reported on [`TRAKT_DEVICE_AUTH_STATUS_EVENT`] so the UI can
+/// react without polling the command again.
+#[tauri::command]
+pub async fn start_trakt_device_auth(
+    app: tauri::AppHandle,
+    state: State<'_, GuiState>,
+) -> Result<TraktDeviceAuthStart, String> {
+    use tauri::Emitter as _;
+    use tauri_plugin_opener::OpenerExt as _;
+
+    let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
+    let config = load_or_default_config(&cfg_dir)?;
+    let Some(client_id) = config.trakt.effective_client_id() else {
+        return Err("trakt_not_configured".to_owned());
+    };
+    let token_dir = platform::data_dir().ok_or_else(err_no_data_dir)?;
+    let _ = std::fs::create_dir_all(&token_dir);
+    let token_path = token_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
+    let mut api = etlp_sync::TraktApi::new(
+        client_id,
+        config.trakt.client_secret.trim(),
+        &config.trakt.user_name,
+        &token_path,
+        etlp_sync::TraktApi::DEFAULT_BASE_URL,
+        etlp_sync::SyncProxy::new(
+            config.dev.proxy_http.clone(),
+            config.dev.proxy_https.clone(),
+            config.dev.proxy_enabled,
+        ),
+    )
+    .map_err(|e| format!("init trakt client: {e}"))?;
+
+    // Only one poll may be live at a time: abort any previous session first.
+    let epoch = cancel_trakt_device_auth_task(&state);
+
+    let code_resp = match api.request_device_code().await {
+        Ok(resp) => resp,
+        Err(e) => {
+            // The Trakt response body rides along in the message, so an
+            // `invalid_client` rejection stays detectable by the UI.
+            let message = format!("request trakt device code: {e}");
+            warn!(%message, "start_trakt_device_auth failed");
+            return Err(message);
+        }
+    };
+
+    let activation_url = trakt_device_activation_url(
+        &code_resp.verification_url,
+        &code_resp.user_code,
+    );
+
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
+    {
+        let mut slot = state
+            .trakt_auth_cancel
+            .lock()
+            .map_err(|e| format!("lock trakt_auth_cancel: {e}"))?;
+        if state.trakt_auth_epoch.load(Ordering::Acquire) != epoch {
+            info!(
+                "start_trakt_device_auth: superseded or cancelled while requesting device code"
+            );
+            return Err("trakt_auth_cancelled".to_owned());
+        }
+        *slot = Some(cancel_tx);
+    }
+
+    info!(
+        user_code = %code_resp.user_code,
+        activation_url = %activation_url,
+        "start_trakt_device_auth: opening activation page"
+    );
+    if let Err(e) = app.opener().open_url(&activation_url, None::<&str>) {
+        // A missing browser must not kill the flow: the user code is still
+        // returned so the UI can offer it as a copyable fallback.
+        warn!("start_trakt_device_auth: cannot open browser: {e}");
+    }
+
+    let device_code = code_resp.device_code.clone();
+    let interval = code_resp.interval;
+    let expires_in = code_resp.expires_in;
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let poll = tokio::select! {
+            biased;
+            _ = cancel_rx => None,
+            outcome = api.poll_device_token(
+                &device_code,
+                interval,
+                expires_in,
+            ) => Some(outcome),
+        };
+        // A newer session (or an explicit cancel) bumped the epoch: stay quiet.
+        let current_epoch = {
+            use tauri::Manager as _;
+            app_handle
+                .state::<GuiState>()
+                .trakt_auth_epoch
+                .load(Ordering::Acquire)
+        };
+        if current_epoch != epoch {
+            info!("start_trakt_device_auth: poll cancelled");
+            return;
+        }
+        let payload = match poll {
+            None => return,
+            Some(Ok(_token)) => {
+                let username =
+                    api.get_user_settings().await.ok().map(|p| p.username);
+                info!(
+                    connected = username.is_some(),
+                    "trakt device authorization completed"
+                );
+                TraktDeviceAuthStatusEvent {
+                    status: "authorized".to_owned(),
+                    username,
+                    error: None,
+                    invalid_client: false,
+                }
+            }
+            Some(Err(e)) => {
+                let message = e.to_string();
+                let invalid_client = trakt_error_is_invalid_client(&message);
+                let status = trakt_device_failure_status(&e);
+                warn!(
+                    %status,
+                    %message,
+                    invalid_client,
+                    "trakt device authorization failed"
+                );
+                TraktDeviceAuthStatusEvent {
+                    status: status.to_owned(),
+                    username: None,
+                    error: Some(message),
+                    invalid_client,
+                }
+            }
+        };
+        if let Err(e) = app_handle.emit(TRAKT_DEVICE_AUTH_STATUS_EVENT, payload)
+        {
+            warn!("cannot emit trakt device auth status: {e}");
+        }
+    });
+
+    Ok(TraktDeviceAuthStart {
+        user_code: code_resp.user_code,
+        verification_url: code_resp.verification_url,
+        activation_url,
+        expires_in: code_resp.expires_in,
+        interval: code_resp.interval,
+    })
+}
+
+/// Abort an in-flight Trakt device-code poll immediately.
+#[tauri::command]
+pub fn cancel_trakt_device_auth(
+    state: State<'_, GuiState>,
+) -> Result<(), String> {
+    let _ = cancel_trakt_device_auth_task(&state);
+    Ok(())
+}
+
+/// Report the Trakt connection state: built-in vs. custom `Client ID`, whether
+/// a usable token exists, and the connected account name when it can be fetched.
+///
+/// Never fails because the account-name lookup failed or the machine is
+/// offline: an authorized token with no reachable `/users/settings` reports
+/// `authorized = true, username = None`.
+#[tauri::command]
+pub async fn get_trakt_account_status() -> Result<TraktAccountStatus, String> {
+    let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
+    let config = load_or_default_config(&cfg_dir)?;
+    let has_builtin_client_id =
+        etlp_config::TraktSection::has_builtin_client_id();
+    let using_custom_client_id = config.trakt.using_custom_client_id();
+    let has_effective_client_id = config.trakt.effective_client_id().is_some();
+
+    let mut authorized = false;
+    let mut username = None;
+    if has_effective_client_id
+        && let Some(mut api) = build_trakt_api()?
+        && api.load_token().unwrap_or(false)
+        && matches!(api.ensure_auth().await, Ok(true))
+    {
+        authorized = true;
+        username = api.get_user_settings().await.ok().map(|p| p.username);
+    }
+
+    Ok(TraktAccountStatus {
+        has_builtin_client_id,
+        using_custom_client_id,
+        has_effective_client_id,
+        authorized,
+        username,
+    })
+}
+
+/// Switch Trakt to the built-in Kiseki `Client ID`: cancel any active device
+/// auth, clear the custom credentials, drop the token minted under the old
+/// `Client ID`, and reload the running server config.
+#[tauri::command]
+pub async fn switch_trakt_to_builtin(
+    state: State<'_, GuiState>,
+) -> Result<(), String> {
+    if !etlp_config::TraktSection::has_builtin_client_id() {
+        return Err("trakt_no_builtin_client_id".to_owned());
+    }
+    let _cfg_guard = state.config_lock.lock().await;
+    let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
+    let path = etlp_config::existing_config_path(&cfg_dir)
+        .unwrap_or_else(|| cfg_dir.join("config.toml"));
+    if !path.exists() {
+        write_default_config(&path)?;
+    }
+
+    let _ = cancel_trakt_device_auth_task(&state);
+    let empty = serde_json::Value::String(String::new());
+    patch_field(&path, "trakt", "client_id", &empty)
+        .map_err(|e| format!("clear trakt.client_id: {e}"))?;
+    patch_field(&path, "trakt", "client_secret", &empty)
+        .map_err(|e| format!("clear trakt.client_secret: {e}"))?;
+    match delete_trakt_token_file() {
+        Ok(removed) => {
+            info!(removed, "switch_trakt_to_builtin: cached token cleared");
+        }
+        Err(e) => warn!("switch_trakt_to_builtin: cannot remove token: {e}"),
+    }
+    reload_config_locked(&state).await
+}
+
 /// Refresh the Trakt authorization.
 ///
 /// Loads the saved token and tries to refresh it; when interactive
@@ -1780,10 +2531,10 @@ pub async fn refresh_trakt_auth(
 ) -> Result<String, String> {
     let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
     let config = load_or_default_config(&cfg_dir)?;
-    let client_id = config.trakt.client_id.trim().to_owned();
-    if client_id.is_empty() {
+    let Some(client_id) = config.trakt.effective_client_id() else {
         return Err(ERR_NOT_CONFIGURED.to_owned());
-    }
+    };
+    let client_id = client_id.to_owned();
     let client_secret = config.trakt.client_secret.trim().to_owned();
     let token_dir = platform::data_dir().ok_or_else(err_no_data_dir)?;
     let _ = std::fs::create_dir_all(&token_dir);
@@ -1918,6 +2669,768 @@ pub async fn test_bangumi_auth() -> Result<bool, String> {
         }
         Err(e) => Err(format!("bangumi auth check failed: {e}")),
     }
+}
+
+// ── Sync diagnostics ──────────────────────────────────────────────────────────
+
+/// Maximum number of `bangumi:` log lines embedded in a diagnostic report.
+const DIAGNOSTIC_LOG_MAX_LINES: usize = 40;
+
+/// Fallback number of `bangumi:` lines used when the timestamp window yields
+/// no match.
+const DIAGNOSTIC_LOG_FALLBACK_LINES: usize = 20;
+
+/// Tail of the app log scanned when assembling a diagnostic report.
+const DIAGNOSTIC_LOG_TAIL_LINES: usize = 2_000;
+
+/// Milliseconds before the diagnostic timestamp kept in the log excerpt.
+const DIAGNOSTIC_LOG_WINDOW_BEFORE_MS: i64 = 30_000;
+
+/// Milliseconds after the diagnostic timestamp kept in the log excerpt.
+const DIAGNOSTIC_LOG_WINDOW_AFTER_MS: i64 = 15_000;
+
+/// Placeholder rendered when the media server reported no TMDB id.
+const DIAGNOSTIC_MISSING_TMDB_ID: &str = "缺失";
+
+/// Extract the Unix-millisecond timestamp from the leading timestamp of a
+/// `kiseki.log` line, or `None` when the line has no parseable timestamp.
+fn parse_log_timestamp_ms(line: &str) -> Option<i64> {
+    const FORMATS: &[&str] = &[
+        "%Y-%m-%d %H:%M:%S%.f%:z",
+        "%Y-%m-%d %H:%M:%S%:z",
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S",
+    ];
+    let trimmed = line.trim_start();
+    // A timestamp spans at most the first two whitespace-delimited tokens
+    // (date + time); probe every prefix boundary, longest first.
+    let mut boundaries: Vec<usize> = trimmed
+        .char_indices()
+        .filter(|(_, ch)| ch.is_whitespace())
+        .map(|(idx, _)| idx)
+        .take(3)
+        .collect();
+    boundaries.push(trimmed.len());
+    for end in boundaries.into_iter().rev() {
+        let Some(prefix) = trimmed.get(..end) else {
+            continue;
+        };
+        for format in FORMATS {
+            if let Ok(parsed) = chrono::DateTime::parse_from_str(prefix, format)
+            {
+                return Some(parsed.timestamp_millis());
+            }
+        }
+    }
+    None
+}
+
+/// Extract `host[:port]` from the configured proxy URLs so the masker can
+/// redact it wherever it appears.
+fn proxy_netloc(config: &Config) -> String {
+    for candidate in [
+        config.dev.proxy_http.as_deref(),
+        config.dev.proxy_https.as_deref(),
+    ] {
+        let Some(raw) = candidate else {
+            continue;
+        };
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let without_scheme = trimmed
+            .split_once("://")
+            .map(|(_, rest)| rest)
+            .unwrap_or(trimmed);
+        let authority = without_scheme
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or(without_scheme);
+        let host_port = authority
+            .rsplit_once('@')
+            .map(|(_, host)| host)
+            .unwrap_or(authority);
+        if !host_port.is_empty() {
+            return host_port.to_owned();
+        }
+    }
+    String::new()
+}
+
+/// Build the masking pipeline applied to every diagnostic excerpt.
+///
+/// Masking is **forced on**: the report is meant to be pasted into a public
+/// issue, so `dev.mix_log = false` must never weaken the redaction.
+fn diagnostic_masker(config: &Config) -> etlp_logging::Masker {
+    let tmdb_key = config.tmdb.api_key.as_deref().unwrap_or("").trim();
+    let masker = etlp_logging::Masker::new(true);
+    masker.set_request(tmdb_key, &proxy_netloc(config));
+    masker.set_users(&[
+        config.bangumi.username.trim(),
+        config.trakt.user_name.trim(),
+    ]);
+    for secret in [
+        config.bangumi.access_token.trim(),
+        config.trakt.client_id.trim(),
+        config.trakt.client_secret.trim(),
+        config.trakt.effective_client_id().unwrap_or("").trim(),
+        tmdb_key,
+        config.dev.proxy_http.as_deref().unwrap_or("").trim(),
+        config.dev.proxy_https.as_deref().unwrap_or("").trim(),
+    ] {
+        masker.add_user(secret);
+    }
+    masker
+}
+
+/// Select the `bangumi:` log lines around `diag.timestamp_ms`.
+///
+/// Falls back to the most recent `bangumi:` lines when the timestamp window
+/// yields nothing (bare lines, rotated file, or no parseable timestamps).
+fn select_diagnostic_log_lines(
+    diag: &etlp_server::BangumiSyncDiagnostic,
+    lines: &[String],
+) -> Vec<String> {
+    let bangumi_lines: Vec<&String> = lines
+        .iter()
+        .filter(|line| line.to_ascii_lowercase().contains("bangumi:"))
+        .collect();
+    if bangumi_lines.is_empty() {
+        return Vec::new();
+    }
+
+    let windowed: Vec<&String> = if diag.timestamp_ms == 0 {
+        Vec::new()
+    } else {
+        let anchor = i64::try_from(diag.timestamp_ms).unwrap_or(i64::MAX);
+        let low = anchor.saturating_sub(DIAGNOSTIC_LOG_WINDOW_BEFORE_MS);
+        let high = anchor.saturating_add(DIAGNOSTIC_LOG_WINDOW_AFTER_MS);
+        bangumi_lines
+            .iter()
+            .copied()
+            .filter(|line| {
+                parse_log_timestamp_ms(line)
+                    .is_some_and(|ts| ts >= low && ts <= high)
+            })
+            .collect()
+    };
+
+    let selected: &[&String] = if windowed.is_empty() {
+        let start = bangumi_lines
+            .len()
+            .saturating_sub(DIAGNOSTIC_LOG_FALLBACK_LINES);
+        bangumi_lines.get(start..).unwrap_or(&[])
+    } else {
+        let start = windowed.len().saturating_sub(DIAGNOSTIC_LOG_MAX_LINES);
+        windowed.get(start..).unwrap_or(&[])
+    };
+    selected.iter().map(|line| (*line).clone()).collect()
+}
+
+/// Read the tail of the app log for diagnostic extraction; any I/O problem
+/// yields an empty excerpt rather than failing the copy action.
+fn diagnostic_log_tail(state: &GuiState) -> Vec<String> {
+    let Ok(path) = resolve_log_path(state, None) else {
+        return Vec::new();
+    };
+    let Ok(len) = std::fs::metadata(&path).map(|m| m.len()) else {
+        return Vec::new();
+    };
+    match read_lines_before(&path, len, DIAGNOSTIC_LOG_TAIL_LINES) {
+        Ok((_, lines)) => lines,
+        Err(e) => {
+            warn!(
+                path = %path.display(),
+                "cannot read log for diagnostics: {e}"
+            );
+            Vec::new()
+        }
+    }
+}
+
+/// Normalize an optional diagnostic value to a trimmed, non-empty string.
+fn diagnostic_value(value: Option<&str>) -> &str {
+    value.map(str::trim).unwrap_or("")
+}
+
+/// Render the diagnostic Markdown for the record selected by `record_id`, or
+/// the newest record carrying a diagnostic when `None`.
+///
+/// Every log line and free-form reason passes through the forced masking
+/// pipeline, independent of `dev.mix_log`.
+fn build_diagnostic_markdown(
+    config: &Config,
+    records: &[etlp_server::SyncRecord],
+    record_id: Option<u64>,
+    log_lines: &[String],
+) -> Result<String, String> {
+    let record = match record_id {
+        Some(id) => {
+            let Some(found) = records.iter().find(|r| r.id == id) else {
+                return Err(format!("record_not_found:{id}"));
+            };
+            if found.bangumi_diagnostic.is_none() {
+                return Err("record_has_no_diagnostic".to_owned());
+            }
+            found
+        }
+        None => records
+            .iter()
+            .find(|r| r.bangumi_diagnostic.is_some())
+            .ok_or_else(|| "no_diagnostic_record".to_owned())?,
+    };
+    let Some(diag) = record.bangumi_diagnostic.as_ref() else {
+        return Err("no_diagnostic_record".to_owned());
+    };
+
+    let masker = diagnostic_masker(config);
+    let media_type = if diag.media_type.trim().is_empty() {
+        if record.is_movie { "movie" } else { "episode" }
+    } else {
+        diag.media_type.trim()
+    };
+    let episodes = if diag.episodes.is_empty() {
+        "-".to_owned()
+    } else {
+        diag.episodes
+            .iter()
+            .map(|ep| format!("E{ep}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let season = diag
+        .season_number
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| "-".to_owned());
+    let tmdb_id = diagnostic_value(diag.tmdb_id.as_deref());
+
+    let mut lines: Vec<String> = Vec::new();
+    lines.push("### Kiseki 同步诊断 / Sync Diagnostic".to_owned());
+    lines.push(String::new());
+    lines.push(format!("- 媒体名称 / Series: {}", diag.series_name.trim()));
+    if let Some(original) = diag.original_title.as_deref()
+        && !original.trim().is_empty()
+    {
+        lines.push(format!("- 原始标题 / Original title: {}", original.trim()));
+    }
+    lines.push(format!("- 媒体类型 / Media type: {media_type}"));
+    lines.push(format!("- 季 / Season: {season}"));
+    lines.push(format!("- 集 / Episodes: {episodes}"));
+    if tmdb_id.is_empty() {
+        lines.push(format!("- Emby TMDB ID: {DIAGNOSTIC_MISSING_TMDB_ID}"));
+    } else {
+        lines.push(format!("- Emby TMDB ID: {tmdb_id}"));
+    }
+    lines.push(format!(
+        "- Emby 剧集首播日 / Series premiere: {}",
+        or_placeholder(diagnostic_value(diag.emby_series_premiere.as_deref()))
+    ));
+    lines.push(format!(
+        "- Emby 本集播出日 / Episode air date: {}",
+        or_placeholder(diagnostic_value(diag.emby_episode_air_date.as_deref()))
+    ));
+    if let Some(value) = diag
+        .tmdb_series_premiere
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        lines.push(format!("- TMDB 剧集首播日 / Series premiere: {value}"));
+    }
+    if let Some(value) = diag
+        .tmdb_episode_air_date
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        lines.push(format!("- TMDB 本集播出日 / Episode air date: {value}"));
+    }
+    if diag.timestamp_ms > 0
+        && let Ok(ms) = i64::try_from(diag.timestamp_ms)
+        && let Some(dt) = chrono::DateTime::from_timestamp_millis(ms)
+    {
+        lines.push(format!(
+            "- 记录时间 / Recorded at: {}",
+            dt.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S")
+        ));
+    }
+
+    lines.push(String::new());
+    lines.push("#### [bangumi] 配置上下文".to_owned());
+    lines.push(format!(
+        "- date_preference: {}",
+        or_placeholder(diag.date_preference.trim())
+    ));
+    lines.push(format!("- genres: {}", or_placeholder(diag.genres.trim())));
+    lines.push(format!(
+        "- title_search_fallback: {}",
+        diag.title_search_fallback
+    ));
+    lines.push(format!(
+        "- history_follow_media_server: {}",
+        diag.history_follow_media_server
+    ));
+    lines.push(format!("- subject_map_hit: {}", diag.subject_map_hit));
+
+    lines.push(String::new());
+    lines.push("#### 失败 / 未命中原因".to_owned());
+    let reason = masker.mask(diag.reason.trim());
+    if reason.is_empty() {
+        lines.push("- (未记录原因 / no reason recorded)".to_owned());
+    } else {
+        lines.push(reason);
+    }
+
+    lines.push(String::new());
+    lines.push("#### kiseki.log 日志片段 (`bangumi:`)".to_owned());
+    lines.push("```text".to_owned());
+    let excerpt = select_diagnostic_log_lines(diag, log_lines);
+    if excerpt.is_empty() {
+        lines.push("(未找到 bangumi: 日志 / no bangumi: log lines)".to_owned());
+    } else {
+        for line in excerpt {
+            lines.push(masker.mask(&line));
+        }
+    }
+    lines.push("```".to_owned());
+
+    Ok(lines.join("\n"))
+}
+
+/// Render `value` or an em dash placeholder when it is empty.
+fn or_placeholder(value: &str) -> &str {
+    if value.is_empty() { "-" } else { value }
+}
+
+/// Build a sanitized Markdown diagnostic report for one recent sync record.
+///
+/// With `record_id = None` the newest record carrying a Bangumi diagnostic is
+/// used (the Logs-page "copy latest failure" entry point).
+#[tauri::command]
+pub async fn build_sync_diagnostic_markdown(
+    state: State<'_, GuiState>,
+    record_id: Option<u64>,
+) -> Result<String, String> {
+    let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
+    let config = load_or_default_config(&cfg_dir)?;
+    let records: Vec<etlp_server::SyncRecord> = state
+        .sync_history
+        .lock()
+        .map(|buf| buf.iter().cloned().collect())
+        .unwrap_or_default();
+    let log_lines = diagnostic_log_tail(&state);
+    build_diagnostic_markdown(&config, &records, record_id, &log_lines)
+}
+
+// ── First-run onboarding & player detection ───────────────────────────────────
+
+/// Onboarding gate consumed by the frontend on mount.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OnboardingState {
+    pub should_show: bool,
+    pub onboarding_completed: bool,
+    pub has_player_configured: bool,
+}
+
+/// A locally detected media player executable.
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+pub struct DetectedPlayer {
+    pub player_type: String,
+    pub name: String,
+    pub path: String,
+    pub recommended: bool,
+}
+
+/// Derive the onboarding gate from a loaded config.
+///
+/// Users upgrading from a previous version already have `player.exe` configured,
+/// so `should_show` is naturally `false` for them even though their
+/// `onboarding_completed` flag is absent.
+fn onboarding_state_from_config(config: &Config) -> OnboardingState {
+    let has_player_configured = !config
+        .dev
+        .player_path
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .is_empty();
+    let onboarding_completed = config.gui.onboarding_completed;
+    OnboardingState {
+        should_show: !onboarding_completed && !has_player_configured,
+        onboarding_completed,
+        has_player_configured,
+    }
+}
+
+/// Whether the config file on disk explicitly declares `[gui].onboarding_completed`.
+///
+/// Older releases never wrote this key, so an existing `config.toml` that lacks
+/// it belongs to an upgrading user (even when `player_path` is empty because
+/// `mpv` is resolved from `PATH`) and must never trigger first-run onboarding.
+fn config_has_explicit_onboarding_key(path: &Path) -> bool {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let content = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    let Ok(doc) = content.parse::<toml_edit::DocumentMut>() else {
+        return false;
+    };
+    doc.get("gui")
+        .and_then(|gui| gui.get("onboarding_completed"))
+        .is_some()
+}
+
+/// Derive the onboarding gate from a config directory and its loaded config.
+fn resolve_onboarding_state(
+    existing_config: Option<&Path>,
+    config: &Config,
+) -> OnboardingState {
+    let mut state = onboarding_state_from_config(config);
+    if let Some(path) = existing_config
+        && !config_has_explicit_onboarding_key(path)
+    {
+        state.should_show = false;
+    }
+    state
+}
+
+/// Report whether the first-run onboarding should be shown.
+#[tauri::command]
+pub async fn get_onboarding_state() -> Result<OnboardingState, String> {
+    let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
+    let existing = etlp_config::existing_config_path(&cfg_dir);
+    let config = load_or_default_config(&cfg_dir)?;
+    Ok(resolve_onboarding_state(existing.as_deref(), &config))
+}
+
+/// Mark the first-run onboarding as completed (or skipped).
+#[tauri::command]
+pub async fn complete_onboarding(
+    state: State<'_, GuiState>,
+) -> Result<(), String> {
+    let _cfg_guard = state.config_lock.lock().await;
+    let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
+    let path = etlp_config::existing_config_path(&cfg_dir)
+        .unwrap_or_else(|| cfg_dir.join("config.toml"));
+    if !path.exists() {
+        write_default_config(&path)?;
+    }
+    patch_field(
+        &path,
+        "gui",
+        "onboarding_completed",
+        &serde_json::Value::Bool(true),
+    )
+}
+
+/// Detection spec for one player: canonical `player_type`, display name,
+/// whether it is recommended on this platform, the bare executable names looked
+/// up on `PATH`, and the absolute install locations probed on disk.
+#[derive(Debug, Clone)]
+struct PlayerCandidateSpec {
+    player_type: &'static str,
+    name: &'static str,
+    recommended: bool,
+    exe_names: &'static [&'static str],
+    paths: Vec<PathBuf>,
+}
+
+/// Candidate install locations for mpv (Scoop / Chocolatey / Program Files /
+/// Homebrew / distro packages). No external process is ever spawned.
+fn mpv_install_paths() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(home) = dirs::home_dir() {
+            out.push(
+                home.join("scoop")
+                    .join("apps")
+                    .join("mpv")
+                    .join("current")
+                    .join("mpv.exe"),
+            );
+            out.push(home.join("scoop").join("shims").join("mpv.exe"));
+        }
+        out.push(PathBuf::from(r"D:\Scoop\apps\mpv\current\mpv.exe"));
+        out.push(PathBuf::from(r"D:\Scoop\shims\mpv.exe"));
+        out.push(PathBuf::from(r"C:\ProgramData\chocolatey\bin\mpv.exe"));
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            out.push(
+                PathBuf::from(local)
+                    .join("Programs")
+                    .join("mpv")
+                    .join("mpv.exe"),
+            );
+        }
+        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(dir) = std::env::var_os(var) {
+                let base = PathBuf::from(dir);
+                out.push(base.join("mpv").join("mpv.exe"));
+                out.push(base.join("mpv.net").join("mpvnet.exe"));
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        out.push(PathBuf::from("/Applications/mpv.app/Contents/MacOS/mpv"));
+        out.push(PathBuf::from("/opt/homebrew/bin/mpv"));
+        out.push(PathBuf::from("/usr/local/bin/mpv"));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        out.push(PathBuf::from("/usr/bin/mpv"));
+        out.push(PathBuf::from("/usr/local/bin/mpv"));
+        out.push(PathBuf::from("/snap/bin/mpv"));
+        out.push(PathBuf::from("/var/lib/flatpak/exports/bin/io.mpv.Mpv"));
+    }
+    out
+}
+
+/// Candidate install locations for IINA (macOS only).
+fn iina_install_paths() -> Vec<PathBuf> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        Vec::new()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut out = Vec::new();
+        out.push(PathBuf::from(
+            "/Applications/IINA.app/Contents/MacOS/iina-cli",
+        ));
+        out.push(PathBuf::from("/Applications/IINA.app/Contents/MacOS/IINA"));
+        if let Some(home) = dirs::home_dir() {
+            out.push(
+                home.join("Applications")
+                    .join("IINA.app")
+                    .join("Contents")
+                    .join("MacOS")
+                    .join("iina-cli"),
+            );
+        }
+        out
+    }
+}
+
+/// Candidate install locations for VLC.
+fn vlc_install_paths() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
+        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(dir) = std::env::var_os(var) {
+                out.push(
+                    PathBuf::from(dir)
+                        .join("VideoLAN")
+                        .join("VLC")
+                        .join("vlc.exe"),
+                );
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        out.push(PathBuf::from("/Applications/VLC.app/Contents/MacOS/VLC"));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        out.push(PathBuf::from("/usr/bin/vlc"));
+        out.push(PathBuf::from("/usr/local/bin/vlc"));
+        out.push(PathBuf::from("/snap/bin/vlc"));
+    }
+    out
+}
+
+/// Candidate install locations for PotPlayer (Windows only).
+fn potplayer_install_paths() -> Vec<PathBuf> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        Vec::new()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut out = Vec::new();
+        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(dir) = std::env::var_os(var) {
+                let base = PathBuf::from(dir).join("PotPlayer");
+                out.push(base.join("PotPlayerMini64.exe"));
+                out.push(base.join("PotPlayerMini.exe"));
+            }
+        }
+        out
+    }
+}
+
+/// Candidate install locations for MPC-HC (Windows only).
+fn mpc_install_paths() -> Vec<PathBuf> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        Vec::new()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut out = Vec::new();
+        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(dir) = std::env::var_os(var) {
+                let base = PathBuf::from(dir).join("MPC-HC");
+                out.push(base.join("mpc-hc64.exe"));
+                out.push(base.join("mpc-hc.exe"));
+            }
+        }
+        out
+    }
+}
+
+/// Candidate install locations for 弹弹Play (DandanPlay, Windows only).
+fn dandanplay_install_paths() -> Vec<PathBuf> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        Vec::new()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut out = Vec::new();
+        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(dir) = std::env::var_os(var) {
+                let base = PathBuf::from(dir);
+                out.push(base.join("DandanPlay").join("dandanplay.exe"));
+                out.push(base.join("ddplay").join("ddplay.exe"));
+            }
+        }
+        out
+    }
+}
+
+/// Build the ordered detection specs: `mpv` first (recommended everywhere),
+/// then macOS `IINA` (also recommended there), then the fallback players.
+fn player_candidate_specs() -> Vec<PlayerCandidateSpec> {
+    let windows = cfg!(target_os = "windows");
+    let macos = cfg!(target_os = "macos");
+    vec![
+        PlayerCandidateSpec {
+            player_type: "mpv",
+            name: "mpv",
+            recommended: true,
+            exe_names: if windows {
+                &["mpv.exe", "mpv", "mpvnet.exe", "mpvnet"]
+            } else {
+                &["mpv"]
+            },
+            paths: mpv_install_paths(),
+        },
+        PlayerCandidateSpec {
+            player_type: "iina",
+            name: "IINA",
+            recommended: macos,
+            exe_names: &["iina-cli", "iina"],
+            paths: iina_install_paths(),
+        },
+        PlayerCandidateSpec {
+            player_type: "vlc",
+            name: "VLC",
+            recommended: false,
+            exe_names: if windows {
+                &["vlc.exe", "vlc"]
+            } else {
+                &["vlc"]
+            },
+            paths: vlc_install_paths(),
+        },
+        PlayerCandidateSpec {
+            player_type: "potplayer",
+            name: "PotPlayer",
+            recommended: false,
+            exe_names: &["PotPlayerMini64.exe", "PotPlayerMini.exe"],
+            paths: potplayer_install_paths(),
+        },
+        PlayerCandidateSpec {
+            // Matches the `[emby].player` option value the Settings page offers.
+            player_type: "mpc-hc",
+            name: "MPC-HC",
+            recommended: false,
+            exe_names: &["mpc-hc64.exe", "mpc-hc.exe"],
+            paths: mpc_install_paths(),
+        },
+        PlayerCandidateSpec {
+            player_type: "dandanplay",
+            name: "弹弹Play",
+            recommended: false,
+            exe_names: &["dandanplay.exe", "ddplay.exe"],
+            paths: dandanplay_install_paths(),
+        },
+    ]
+}
+
+/// Normalize a player path for de-duplication: resolve symlinks when possible,
+/// unify separators, and case-fold on Windows.
+fn normalize_player_path(path: &Path) -> String {
+    let resolved =
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let unified = resolved.to_string_lossy().replace('\\', "/");
+    if cfg!(target_os = "windows") {
+        unified.to_lowercase()
+    } else {
+        unified
+    }
+}
+
+/// First existing executable for `spec`: `PATH` lookups first, then the
+/// platform install locations.
+fn first_existing_player_path(
+    spec: &PlayerCandidateSpec,
+    path_dirs: &[PathBuf],
+) -> Option<PathBuf> {
+    for name in spec.exe_names {
+        for dir in path_dirs {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    spec.paths.iter().find(|path| path.is_file()).cloned()
+}
+
+/// Scan `path_dirs` for bare executable names and probe each spec's absolute
+/// install locations, returning matches de-duplicated by normalized path with
+/// recommended players first.
+fn scan_player_candidates(
+    path_dirs: &[PathBuf],
+    specs: &[PlayerCandidateSpec],
+) -> Vec<DetectedPlayer> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut found: Vec<DetectedPlayer> = Vec::new();
+    for spec in specs {
+        let Some(path) = first_existing_player_path(spec, path_dirs) else {
+            continue;
+        };
+        let key = normalize_player_path(&path);
+        if seen.iter().any(|entry| entry == &key) {
+            continue;
+        }
+        seen.push(key);
+        found.push(DetectedPlayer {
+            player_type: spec.player_type.to_owned(),
+            name: spec.name.to_owned(),
+            path: path.to_string_lossy().into_owned(),
+            recommended: spec.recommended,
+        });
+    }
+    found.sort_by_key(|player| std::cmp::Reverse(player.recommended));
+    found
+}
+
+/// Detect locally installed media players.
+///
+/// Read-only filesystem and `PATH` probes only — no external process is ever
+/// spawned, so the scan stays in the millisecond range.
+#[tauri::command]
+pub fn detect_players() -> Vec<DetectedPlayer> {
+    let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|raw| std::env::split_paths(&raw).collect())
+        .unwrap_or_default();
+    scan_player_candidates(&path_dirs, &player_candidate_specs())
 }
 
 // ── Logs ───────────────────────────────────────────────────────────────────────
@@ -5419,8 +6932,9 @@ mod tests {
 
     #[test]
     fn push_recent_syncs_caps_buffer_at_max_newest_first() {
+        const LIMIT: usize = 20;
         let history = std::sync::Mutex::new(std::collections::VecDeque::new());
-        for i in 1..=(super::SYNC_HISTORY_MAX as u64 + 5) {
+        for i in 1..=(LIMIT as u64 + 5) {
             let batch = etlp_server::SyncBatchSummary {
                 timestamp_ms: i,
                 items: vec![etlp_server::SyncRecord {
@@ -5444,16 +6958,14 @@ mod tests {
                             url: None,
                         },
                     }],
+                    bangumi_diagnostic: None,
                 }],
             };
-            super::push_recent_syncs(&history, &batch);
+            super::append_recent_syncs(&history, LIMIT, &batch);
         }
         let buf = history.lock().unwrap_or_else(|e| e.into_inner());
-        assert_eq!(buf.len(), super::SYNC_HISTORY_MAX);
-        assert_eq!(
-            buf.front().map(|r| r.id),
-            Some(super::SYNC_HISTORY_MAX as u64 + 5)
-        );
+        assert_eq!(buf.len(), LIMIT);
+        assert_eq!(buf.front().map(|r| r.id), Some(LIMIT as u64 + 5));
         assert_eq!(buf.back().map(|r| r.id), Some(6));
     }
 
@@ -5480,21 +6992,26 @@ mod tests {
                     url: None,
                 },
             }],
+            bangumi_diagnostic: None,
         };
 
+        // An unlimited retention window (`0`).
+        const LIMIT: usize = 0;
         let history = std::sync::Mutex::new(std::collections::VecDeque::new());
 
         // First batch with 3 items: order within the batch must be preserved.
-        super::push_recent_syncs(
+        super::append_recent_syncs(
             &history,
+            LIMIT,
             &etlp_server::SyncBatchSummary {
                 timestamp_ms: 100,
                 items: vec![make_record(10), make_record(11), make_record(12)],
             },
         );
         // Second batch: newer batch precedes older batch, each keeping its own order.
-        super::push_recent_syncs(
+        super::append_recent_syncs(
             &history,
+            LIMIT,
             &etlp_server::SyncBatchSummary {
                 timestamp_ms: 200,
                 items: vec![make_record(20), make_record(21)],
@@ -5506,25 +7023,24 @@ mod tests {
             assert_eq!(ids, vec![20, 21, 10, 11, 12]);
         }
 
-        // Oversized single batch: primary item (first in batch) stays at front
-        // and trailing items beyond SYNC_HISTORY_MAX are dropped instead.
-        let large_items: Vec<_> = (1..=(super::SYNC_HISTORY_MAX as u64 + 5))
-            .map(make_record)
-            .collect();
-        super::push_recent_syncs(
+        // Oversized single batch under a positive retention limit: the primary
+        // item (first in batch) stays at front and the trailing items beyond
+        // the limit are dropped instead.
+        const CAP: usize = 25;
+        let large_items: Vec<_> =
+            (1..=(CAP as u64 + 5)).map(make_record).collect();
+        super::append_recent_syncs(
             &history,
+            CAP,
             &etlp_server::SyncBatchSummary {
                 timestamp_ms: 300,
                 items: large_items,
             },
         );
         let buf = history.lock().unwrap_or_else(|e| e.into_inner());
-        assert_eq!(buf.len(), super::SYNC_HISTORY_MAX);
+        assert_eq!(buf.len(), CAP);
         assert_eq!(buf.front().map(|r| r.id), Some(1));
-        assert_eq!(
-            buf.back().map(|r| r.id),
-            Some(super::SYNC_HISTORY_MAX as u64)
-        );
+        assert_eq!(buf.back().map(|r| r.id), Some(CAP as u64));
     }
 
     #[test]
@@ -6148,6 +7664,731 @@ mod tests {
         assert!(
             !bad_path.exists(),
             "corrupt downloaded file must be deleted"
+        );
+    }
+
+    // ── Recent sync history persistence ──────────────────────────────────────
+
+    /// Minimal persisted-sync record with a stable id and title.
+    fn simple_record(id: u64) -> etlp_server::SyncRecord {
+        etlp_server::SyncRecord {
+            id,
+            timestamp_ms: 1_700_000_000_000 + id,
+            title: format!("Show {id}"),
+            series_title: format!("Show {id}"),
+            season_label: Some("S1".to_owned()),
+            watched_summary: "E1".to_owned(),
+            backfill_count: 0,
+            is_movie: false,
+            results: vec![etlp_server::SyncPlatformResult {
+                platform: etlp_server::SyncPlatform::Bangumi,
+                outcome: etlp_server::SyncOutcome::Failed {
+                    target_title: format!("Show {id}"),
+                    reason: "unmatched".to_owned(),
+                    url: None,
+                    open_mapping: false,
+                    mapping_hint: None,
+                    search_url: None,
+                },
+            }],
+            bangumi_diagnostic: None,
+        }
+    }
+
+    /// Record carrying an optional Bangumi diagnostic snapshot.
+    fn record_with_diagnostic(
+        id: u64,
+        diag: Option<etlp_server::BangumiSyncDiagnostic>,
+    ) -> etlp_server::SyncRecord {
+        let mut record = simple_record(id);
+        record.bangumi_diagnostic = diag;
+        record
+    }
+
+    #[test]
+    fn sync_history_round_trip_is_atomic_and_newest_first() {
+        let Ok(dir) = tempfile::tempdir() else {
+            return;
+        };
+        let path = dir.path().join(super::SYNC_HISTORY_FILE);
+        let tmp = dir.path().join("sync-history.json.tmp");
+
+        let first = vec![simple_record(3), simple_record(2), simple_record(1)];
+        assert!(super::write_sync_history_file(&path, &first).is_ok());
+        assert!(path.is_file(), "history file must be created");
+        assert!(!tmp.exists(), "temp file must not be left behind");
+        let loaded = super::load_sync_history_file(&path, 0);
+        let ids: Vec<u64> = loaded.iter().map(|r| r.id).collect();
+        assert_eq!(ids, vec![3, 2, 1], "order must be preserved");
+
+        // The payload is a versioned envelope.
+        let raw = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(raw.contains("\"schema\": 1"), "envelope schema missing");
+        assert!(raw.contains("\"records\""));
+
+        // Rewriting must replace the existing file atomically.
+        let second = vec![simple_record(9), simple_record(8)];
+        assert!(super::write_sync_history_file(&path, &second).is_ok());
+        let loaded = super::load_sync_history_file(&path, 0);
+        let ids: Vec<u64> = loaded.iter().map(|r| r.id).collect();
+        assert_eq!(ids, vec![9, 8], "rewrite must replace old records");
+        assert!(!tmp.exists());
+    }
+
+    #[test]
+    fn sync_history_load_degrades_safely_on_bad_input() {
+        let Ok(dir) = tempfile::tempdir() else {
+            return;
+        };
+        let missing = dir.path().join("sync-history.json");
+        assert!(super::load_sync_history_file(&missing, 0).is_empty());
+
+        let corrupt = dir.path().join("corrupt.json");
+        if std::fs::write(&corrupt, "{not json at all").is_err() {
+            return;
+        }
+        assert!(
+            super::load_sync_history_file(&corrupt, 0).is_empty(),
+            "corrupt JSON must degrade to an empty history"
+        );
+
+        let foreign = dir.path().join("foreign.json");
+        if std::fs::write(&foreign, "{\"schema\": 99, \"records\": []}")
+            .is_err()
+        {
+            return;
+        }
+        assert!(
+            super::load_sync_history_file(&foreign, 0).is_empty(),
+            "unknown schema must be ignored"
+        );
+    }
+
+    #[test]
+    fn sync_history_limit_applies_on_load_and_zero_is_unlimited() {
+        let Ok(dir) = tempfile::tempdir() else {
+            return;
+        };
+        let path = dir.path().join(super::SYNC_HISTORY_FILE);
+        let records: Vec<etlp_server::SyncRecord> =
+            (1..=5).rev().map(simple_record).collect();
+        assert!(super::write_sync_history_file(&path, &records).is_ok());
+
+        let trimmed = super::load_sync_history_file(&path, 2);
+        let ids: Vec<u64> = trimmed.iter().map(|r| r.id).collect();
+        assert_eq!(ids, vec![5, 4], "limit must keep the newest records");
+
+        let unlimited = super::load_sync_history_file(&path, 0);
+        assert_eq!(unlimited.len(), 5, "0 must mean unlimited");
+    }
+
+    #[test]
+    fn disabling_persistence_removes_file_but_keeps_memory() {
+        let state = super::GuiState::default();
+        let Ok(dir) = tempfile::tempdir() else {
+            return;
+        };
+        let path = dir.path().join(super::SYNC_HISTORY_FILE);
+        state.persist_recent_syncs.store(true, Ordering::Release);
+        state.recent_sync_limit.store(0, Ordering::Release);
+        let records = vec![simple_record(2), simple_record(1)];
+        if let Ok(mut buf) = state.sync_history.lock() {
+            for record in records.clone() {
+                buf.push_back(record);
+            }
+        }
+        assert!(super::write_sync_history_file(&path, &records).is_ok());
+        assert!(path.is_file());
+
+        // Turning persistence off deletes the file but keeps the in-memory list.
+        assert!(super::set_persist_recent_syncs(&state, false, &path).is_ok());
+        assert!(
+            !path.exists(),
+            "disabling persistence must delete sync-history.json"
+        );
+        assert!(!state.persist_recent_syncs.load(Ordering::Acquire));
+        let in_memory =
+            state.sync_history.lock().map(|buf| buf.len()).unwrap_or(0);
+        assert_eq!(in_memory, 2, "in-memory history must survive");
+
+        // Turning it back on immediately persists the current in-memory list.
+        assert!(super::set_persist_recent_syncs(&state, true, &path).is_ok());
+        assert!(path.is_file());
+        let loaded = super::load_sync_history_file(&path, 0);
+        let ids: Vec<u64> = loaded.iter().map(|r| r.id).collect();
+        assert_eq!(ids, vec![2, 1]);
+    }
+
+    #[test]
+    fn lowering_recent_sync_limit_trims_memory_and_repersists() {
+        let state = super::GuiState::default();
+        let Ok(dir) = tempfile::tempdir() else {
+            return;
+        };
+        let path = dir.path().join(super::SYNC_HISTORY_FILE);
+        state.persist_recent_syncs.store(true, Ordering::Release);
+        state.recent_sync_limit.store(0, Ordering::Release);
+        if let Ok(mut buf) = state.sync_history.lock() {
+            for id in (1..=5).rev() {
+                buf.push_back(simple_record(id));
+            }
+        }
+
+        assert!(super::set_recent_sync_limit(&state, 3, &path).is_ok());
+        assert_eq!(state.recent_sync_limit.load(Ordering::Acquire), 3);
+        let in_memory: Vec<u64> = state
+            .sync_history
+            .lock()
+            .map(|buf| buf.iter().map(|r| r.id).collect())
+            .unwrap_or_default();
+        assert_eq!(in_memory, vec![5, 4, 3]);
+        let persisted: Vec<u64> = super::load_sync_history_file(&path, 0)
+            .iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(persisted, vec![5, 4, 3]);
+
+        // Raising it back to unlimited keeps what is already stored.
+        assert!(super::set_recent_sync_limit(&state, 0, &path).is_ok());
+        let in_memory: Vec<u64> = state
+            .sync_history
+            .lock()
+            .map(|buf| buf.iter().map(|r| r.id).collect())
+            .unwrap_or_default();
+        assert_eq!(in_memory, vec![5, 4, 3]);
+    }
+
+    #[test]
+    fn remove_sync_history_file_ignores_missing_and_reports_removal() {
+        let Ok(dir) = tempfile::tempdir() else {
+            return;
+        };
+        let path = dir.path().join(super::SYNC_HISTORY_FILE);
+        assert_eq!(super::remove_sync_history_file(&path), Ok(false));
+        if std::fs::write(&path, "{}").is_err() {
+            return;
+        }
+        assert_eq!(super::remove_sync_history_file(&path), Ok(true));
+        assert!(!path.exists());
+        assert_eq!(super::remove_sync_history_file(&path), Ok(false));
+    }
+
+    #[test]
+    fn restored_history_seeds_record_id_counter_past_the_highest_id() {
+        let Ok(dir) = tempfile::tempdir() else {
+            return;
+        };
+        let path = dir.path().join(super::SYNC_HISTORY_FILE);
+        let records = vec![simple_record(4_242), simple_record(17)];
+        assert!(super::write_sync_history_file(&path, &records).is_ok());
+
+        let restored = super::load_sync_history_file(&path, 0);
+        let max_id = restored.iter().map(|r| r.id).max().unwrap_or(0);
+        assert_eq!(max_id, 4_242);
+
+        etlp_server::seed_next_record_id(max_id.saturating_add(1));
+        let minted = etlp_server::sync_notify::next_record_id();
+        assert!(
+            minted > max_id,
+            "minted id {minted} must never collide with restored {max_id}"
+        );
+    }
+
+    // ── Sanitized diagnostic Markdown ────────────────────────────────────────
+
+    /// Config carrying a full set of secrets, with global log masking disabled.
+    fn diagnostic_test_config() -> etlp_config::Config {
+        let mut cfg = etlp_config::Config::with_defaults(
+            std::path::PathBuf::from("config.toml"),
+        );
+        cfg.dev.mix_log = false;
+        cfg.bangumi.username = "bgmuser".to_owned();
+        cfg.bangumi.access_token = "BGMSECRETTOKEN123".to_owned();
+        cfg.bangumi.genres = "动画|anime".to_owned();
+        cfg.trakt.user_name = "traktuser".to_owned();
+        cfg.trakt.client_id = "TRAKTCUSTOMCLIENTID".to_owned();
+        cfg.trakt.client_secret = "TRAKTSECRETVALUE".to_owned();
+        cfg.tmdb.api_key = Some("TMDBKEY987654321".to_owned());
+        cfg.dev.proxy_http = Some("http://10.20.30.40:8080".to_owned());
+        cfg
+    }
+
+    /// Parse `2025-01-02 03:04:05.678+08:00` into Unix milliseconds.
+    fn sample_log_timestamp_ms() -> i64 {
+        chrono::DateTime::parse_from_str(
+            "2025-01-02 03:04:05.678+08:00",
+            "%Y-%m-%d %H:%M:%S%.3f%:z",
+        )
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or(0)
+    }
+
+    #[test]
+    fn diagnostic_markdown_lists_required_fields_and_masks_secrets() {
+        let cfg = diagnostic_test_config();
+        let ts = sample_log_timestamp_ms();
+        assert!(ts > 0, "sample log timestamp must parse");
+
+        let diag = etlp_server::BangumiSyncDiagnostic {
+            series_name: "葬送的芙莉莲".to_owned(),
+            original_title: Some("葬送のフリーレン".to_owned()),
+            media_type: "episode".to_owned(),
+            season_number: Some(2),
+            episodes: vec![1, 2],
+            tmdb_id: None,
+            emby_series_premiere: Some("2023-09-29".to_owned()),
+            emby_episode_air_date: Some("2024-01-05".to_owned()),
+            tmdb_series_premiere: Some("2023-09-29".to_owned()),
+            tmdb_episode_air_date: Some("2024-01-05".to_owned()),
+            date_preference: "emby".to_owned(),
+            genres: "动画|anime".to_owned(),
+            title_search_fallback: true,
+            history_follow_media_server: false,
+            subject_map_hit: false,
+            reason: "unmatched: no candidate; token=BGMSECRETTOKEN123"
+                .to_owned(),
+            timestamp_ms: u64::try_from(ts).unwrap_or(0),
+        };
+        let records = vec![
+            record_with_diagnostic(2, Some(diag)),
+            record_with_diagnostic(1, None),
+        ];
+        let logs = vec![
+            "2025-01-02 03:04:05.678+08:00 INFO bangumi: GET \
+             https://media.private-host.example/Items?api_key=TMDBKEY987654321 \
+             token=BGMSECRETTOKEN123 proxy=http://10.20.30.40:8080 user=bgmuser"
+                .to_owned(),
+            "2025-01-02 03:50:00.000+08:00 INFO bangumi: far away line"
+                .to_owned(),
+        ];
+
+        // `None` selects the newest record that carries a diagnostic.
+        let md = super::build_diagnostic_markdown(&cfg, &records, None, &logs)
+            .unwrap_or_default();
+        assert!(!md.is_empty(), "diagnostic markdown must assemble");
+
+        assert!(md.contains("葬送的芙莉莲"));
+        assert!(md.contains("葬送のフリーレン"));
+        assert!(md.contains("Media type: episode"));
+        assert!(md.contains("Season: 2"));
+        assert!(md.contains("E1, E2"));
+        assert!(
+            md.contains("Emby TMDB ID: 缺失"),
+            "missing TMDB id must be called out"
+        );
+        assert!(md.contains("2023-09-29"));
+        assert!(md.contains("2024-01-05"));
+        assert!(md.contains("date_preference: emby"));
+        assert!(md.contains("genres: 动画|anime"));
+        assert!(md.contains("title_search_fallback: true"));
+        assert!(md.contains("history_follow_media_server: false"));
+        assert!(md.contains("subject_map_hit: false"));
+        assert!(md.contains("unmatched: no candidate"));
+        assert!(md.contains("```text"));
+
+        // Only in-window `bangumi:` lines are embedded.
+        assert!(md.contains("bangumi: GET"));
+        assert!(!md.contains("far away line"));
+
+        // Forced sanitization: secrets are gone even with `mix_log = false`.
+        for secret in [
+            "BGMSECRETTOKEN123",
+            "TRAKTCUSTOMCLIENTID",
+            "TRAKTSECRETVALUE",
+            "TMDBKEY987654321",
+            "bgmuser",
+            "traktuser",
+            "media.private-host.example",
+            "10.20.30.40",
+        ] {
+            assert!(
+                !md.contains(secret),
+                "diagnostic leaked sensitive value `{secret}`"
+            );
+        }
+        assert!(
+            md.contains("_hide_api_key_"),
+            "masked api key placeholder missing"
+        );
+    }
+
+    #[test]
+    fn diagnostic_markdown_reports_missing_diagnostics_and_keeps_tmdb_id() {
+        let cfg = diagnostic_test_config();
+        let ts = sample_log_timestamp_ms();
+        let records = vec![
+            record_with_diagnostic(7, Some(Default::default())),
+            record_with_diagnostic(5, None),
+        ];
+
+        // Explicit record without a snapshot is rejected with a clear reason.
+        assert_eq!(
+            super::build_diagnostic_markdown(&cfg, &records, Some(5), &[]),
+            Err("record_has_no_diagnostic".to_owned())
+        );
+        // Unknown record ids are reported verbatim.
+        let err =
+            super::build_diagnostic_markdown(&cfg, &records, Some(99), &[])
+                .err()
+                .unwrap_or_default();
+        assert!(err.contains("record_not_found"), "unexpected error: {err}");
+
+        // No diagnostic anywhere → the Logs-page entry point says so.
+        let none = vec![record_with_diagnostic(5, None)];
+        assert_eq!(
+            super::build_diagnostic_markdown(&cfg, &none, None, &[]),
+            Err("no_diagnostic_record".to_owned())
+        );
+
+        // A present TMDB id and the fallback excerpt placeholder both render.
+        let mut diag = etlp_server::BangumiSyncDiagnostic {
+            series_name: "Some Movie".to_owned(),
+            media_type: "movie".to_owned(),
+            tmdb_id: Some("123456".to_owned()),
+            timestamp_ms: u64::try_from(ts).unwrap_or(0),
+            ..Default::default()
+        };
+        diag.reason = "skip: movie".to_owned();
+        let with_id = vec![record_with_diagnostic(9, Some(diag))];
+        let md = super::build_diagnostic_markdown(&cfg, &with_id, Some(9), &[])
+            .unwrap_or_default();
+        assert!(md.contains("Emby TMDB ID: 123456"));
+        assert!(!md.contains("Emby TMDB ID: 缺失"));
+        assert!(md.contains("no bangumi: log lines"));
+    }
+
+    #[test]
+    fn diagnostic_log_window_filters_caps_and_falls_back() {
+        let ts = sample_log_timestamp_ms();
+        let anchor = u64::try_from(ts).unwrap_or(0);
+        let base = "2025-01-02 03:04:05.678+08:00";
+        let diag = etlp_server::BangumiSyncDiagnostic {
+            timestamp_ms: anchor,
+            ..Default::default()
+        };
+
+        let mut logs: Vec<String> = (0..60)
+            .map(|i| format!("{base} INFO bangumi: line {i}"))
+            .collect();
+        logs.push(
+            "2020-01-01 00:00:00.000+08:00 INFO bangumi: outside window"
+                .to_owned(),
+        );
+        logs.push(
+            "2025-01-02 03:04:05.700+08:00 INFO other: not bangumi".to_owned(),
+        );
+
+        let selected = super::select_diagnostic_log_lines(&diag, &logs);
+        assert_eq!(selected.len(), super::DIAGNOSTIC_LOG_MAX_LINES);
+        assert!(
+            !selected.iter().any(|line| line.contains("outside window")),
+            "lines outside the time window must be dropped"
+        );
+        assert!(
+            !selected.iter().any(|line| line.contains("not bangumi")),
+            "non-bangumi lines must be dropped"
+        );
+
+        // Lines without parseable timestamps fall back to the newest 20.
+        let bare: Vec<String> =
+            (0..30).map(|i| format!("bangumi: bare line {i}")).collect();
+        let fallback = super::select_diagnostic_log_lines(
+            &etlp_server::BangumiSyncDiagnostic::default(),
+            &bare,
+        );
+        assert_eq!(
+            fallback.len(),
+            super::DIAGNOSTIC_LOG_FALLBACK_LINES,
+            "fallback must cap at 20 lines"
+        );
+        assert!(
+            fallback
+                .first()
+                .map(|line| line.contains("bare line 10"))
+                .unwrap_or(false),
+            "fallback must keep the newest lines"
+        );
+
+        assert!(
+            super::parse_log_timestamp_ms("bangumi: no timestamp").is_none()
+        );
+        assert_eq!(super::parse_log_timestamp_ms(base), Some(ts));
+    }
+
+    // ── First-run onboarding & player detection ──────────────────────────────
+
+    #[test]
+    fn onboarding_gate_protects_existing_users_and_tracks_completion() {
+        let mut cfg = etlp_config::Config::with_defaults(
+            std::path::PathBuf::from("config.toml"),
+        );
+        cfg.gui.onboarding_completed = false;
+        cfg.dev.player_path = None;
+
+        // Brand-new install: no player configured, onboarding not completed.
+        let fresh = super::onboarding_state_from_config(&cfg);
+        assert!(fresh.should_show);
+        assert!(!fresh.onboarding_completed);
+        assert!(!fresh.has_player_configured);
+
+        // Existing user that already configured a player is never interrupted.
+        cfg.dev.player_path = Some(r"C:\Program Files\mpv\mpv.exe".to_owned());
+        let existing = super::onboarding_state_from_config(&cfg);
+        assert!(!existing.should_show);
+        assert!(existing.has_player_configured);
+
+        // A whitespace-only path does not count as configured.
+        cfg.dev.player_path = Some("   ".to_owned());
+        assert!(super::onboarding_state_from_config(&cfg).should_show);
+
+        // Completed onboarding stays hidden even without a player path.
+        cfg.dev.player_path = None;
+        cfg.gui.onboarding_completed = true;
+        let completed = super::onboarding_state_from_config(&cfg);
+        assert!(!completed.should_show);
+        assert!(completed.onboarding_completed);
+    }
+
+    #[test]
+    fn detect_players_scan_dedupes_and_orders_recommended_first() {
+        let Ok(dir) = tempfile::tempdir() else {
+            return;
+        };
+        let path_dir = dir.path().join("bin");
+        let apps_dir = dir.path().join("apps");
+        if std::fs::create_dir_all(&path_dir).is_err()
+            || std::fs::create_dir_all(&apps_dir).is_err()
+        {
+            return;
+        }
+        let mpv_on_path = path_dir.join("mpv");
+        let vlc_on_disk = apps_dir.join("vlc.exe");
+        let pot_on_disk = apps_dir.join("PotPlayerMini64.exe");
+        for candidate in [&mpv_on_path, &vlc_on_disk, &pot_on_disk] {
+            if std::fs::write(candidate, b"stub").is_err() {
+                return;
+            }
+        }
+
+        let specs = vec![
+            super::PlayerCandidateSpec {
+                player_type: "mpv",
+                name: "mpv",
+                recommended: true,
+                exe_names: &["mpv"],
+                paths: vec![apps_dir.join("mpv.exe")],
+            },
+            super::PlayerCandidateSpec {
+                player_type: "iina",
+                name: "IINA",
+                recommended: true,
+                exe_names: &["iina-cli"],
+                paths: vec![apps_dir.join("iina-cli")],
+            },
+            super::PlayerCandidateSpec {
+                player_type: "vlc",
+                name: "VLC",
+                recommended: false,
+                exe_names: &["vlc"],
+                paths: vec![vlc_on_disk.clone()],
+            },
+            super::PlayerCandidateSpec {
+                player_type: "potplayer",
+                name: "PotPlayer",
+                recommended: false,
+                exe_names: &["PotPlayerMini64.exe"],
+                paths: vec![pot_on_disk.clone()],
+            },
+            super::PlayerCandidateSpec {
+                player_type: "dandanplay",
+                name: "弹弹Play",
+                recommended: false,
+                exe_names: &["dandanplay.exe"],
+                paths: Vec::new(),
+            },
+        ];
+
+        let found = super::scan_player_candidates(
+            std::slice::from_ref(&path_dir),
+            &specs,
+        );
+        let types: Vec<&str> =
+            found.iter().map(|p| p.player_type.as_str()).collect();
+        assert_eq!(
+            types,
+            vec!["mpv", "vlc", "potplayer"],
+            "missing players are skipped and recommended ones come first"
+        );
+        assert_eq!(found.first().map(|p| p.recommended), Some(true));
+        assert_eq!(found.get(1).map(|p| p.recommended), Some(false));
+        assert!(
+            found
+                .iter()
+                .all(|p| std::path::Path::new(&p.path).is_file()),
+            "every detected path must exist on disk"
+        );
+        assert_eq!(
+            found.first().map(|p| p.name.clone()).unwrap_or_default(),
+            "mpv"
+        );
+
+        // The same player found twice (PATH and install dir) is reported once.
+        let mut dup_specs = specs.clone();
+        dup_specs.push(super::PlayerCandidateSpec {
+            player_type: "mpv",
+            name: "mpv",
+            recommended: true,
+            exe_names: &["mpv"],
+            paths: vec![mpv_on_path.clone()],
+        });
+        let deduped = super::scan_player_candidates(&[path_dir], &dup_specs);
+        assert_eq!(deduped.len(), 3, "duplicate player paths must collapse");
+        let mpv_entries =
+            deduped.iter().filter(|p| p.player_type == "mpv").count();
+        assert_eq!(mpv_entries, 1);
+    }
+
+    // ── Trakt device-auth helpers ────────────────────────────────────────────
+
+    #[test]
+    fn trakt_client_id_change_is_detected_after_trimming() {
+        assert!(!super::trakt_client_id_changed("abc", "  abc  "));
+        assert!(!super::trakt_client_id_changed("", "   "));
+        assert!(super::trakt_client_id_changed("abc", "def"));
+        assert!(super::trakt_client_id_changed("abc", ""));
+        assert!(super::trakt_client_id_changed("", "abc"));
+    }
+
+    #[test]
+    fn delete_token_file_removes_owned_token_and_ignores_missing() {
+        let Ok(dir) = tempfile::tempdir() else {
+            return;
+        };
+        let path = dir.path().join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
+        assert_eq!(super::delete_token_file_at(&path), Ok(false));
+        if std::fs::write(&path, "{}").is_err() {
+            return;
+        }
+        assert_eq!(super::delete_token_file_at(&path), Ok(true));
+        assert!(!path.exists(), "token file must be deleted");
+        assert_eq!(super::delete_token_file_at(&path), Ok(false));
+    }
+
+    #[test]
+    fn trakt_device_errors_classify_status_and_invalid_client() {
+        assert!(super::trakt_error_is_invalid_client(
+            "API error HTTP 400: {\"error\":\"invalid_client\"}"
+        ));
+        assert!(!super::trakt_error_is_invalid_client(
+            "API error HTTP 400: {}"
+        ));
+        assert_eq!(
+            super::trakt_device_failure_status(
+                &etlp_sync::SyncError::DeviceFlowTimeout
+            ),
+            "expired"
+        );
+        assert_eq!(
+            super::trakt_device_failure_status(&etlp_sync::SyncError::Api {
+                status: 400,
+                body: "{\"error\":\"access_denied\"}".to_owned(),
+            }),
+            "denied"
+        );
+        assert_eq!(
+            super::trakt_device_failure_status(&etlp_sync::SyncError::Api {
+                status: 400,
+                body: "{\"error\":\"invalid_client\"}".to_owned(),
+            }),
+            "error"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancel_trakt_device_auth_signals_poll_and_bumps_epoch() {
+        let state = super::GuiState::default();
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        if let Ok(mut slot) = state.trakt_auth_cancel.lock() {
+            *slot = Some(tx);
+        }
+        let epoch = super::cancel_trakt_device_auth_task(&state);
+        assert_eq!(epoch, 1);
+        assert_eq!(state.trakt_auth_epoch.load(Ordering::Acquire), 1);
+        assert!(
+            rx.await.is_ok(),
+            "cancel must signal the in-flight poll to stop"
+        );
+        // The slot is drained, so a repeated cancel is a harmless bump.
+        assert_eq!(super::cancel_trakt_device_auth_task(&state), 2);
+        assert_eq!(state.trakt_auth_epoch.load(Ordering::Acquire), 2);
+    }
+
+    #[test]
+    fn config_dto_exposes_gui_onboarding_and_persistence_fields() {
+        let mut cfg = etlp_config::Config::with_defaults(
+            std::path::PathBuf::from("config.toml"),
+        );
+        cfg.gui.onboarding_completed = true;
+        cfg.gui.persist_recent_syncs = false;
+        cfg.gui.recent_sync_limit = 42;
+
+        let dto = super::ConfigDto::from(&cfg);
+        assert!(dto.onboarding_completed);
+        assert!(!dto.persist_recent_syncs);
+        assert_eq!(dto.recent_sync_limit, 42);
+    }
+
+    #[test]
+    fn onboarding_skips_legacy_config_with_empty_player_path_but_shows_fresh_install()
+     {
+        let Ok(dir) = tempfile::tempdir() else {
+            return;
+        };
+        // Legacy existing config from an older release: `player = "mpv"` via PATH,
+        // `player_path = ""`, and no `[gui].onboarding_completed` key at all.
+        let legacy_path = dir.path().join("config.toml");
+        if std::fs::write(
+            &legacy_path,
+            "[emby]\nplayer = \"mpv\"\n[dev]\nplayer_path = \"\"\n[gui]\nsilent_start = false\n",
+        )
+        .is_err()
+        {
+            return;
+        }
+        let Ok(legacy_cfg) = etlp_config::Config::load_file(&legacy_path)
+        else {
+            return;
+        };
+        let legacy_state =
+            super::resolve_onboarding_state(Some(&legacy_path), &legacy_cfg);
+        assert!(
+            !legacy_state.should_show,
+            "upgrading user with legacy config.toml must never see onboarding"
+        );
+
+        // Fresh install: no config existed before boot -> template writes
+        // explicit `onboarding_completed = false`.
+        let fresh_dir = tempfile::tempdir();
+        let Ok(fresh_dir) = fresh_dir else {
+            return;
+        };
+        let fresh_path = fresh_dir.path().join("config.toml");
+        if std::fs::write(
+            &fresh_path,
+            "[emby]\nplayer = \"mpv\"\n[dev]\nplayer_path = \"\"\n[gui]\nonboarding_completed = false\n",
+        )
+        .is_err()
+        {
+            return;
+        }
+        let Ok(fresh_cfg) = etlp_config::Config::load_file(&fresh_path) else {
+            return;
+        };
+        let fresh_state =
+            super::resolve_onboarding_state(Some(&fresh_path), &fresh_cfg);
+        assert!(
+            fresh_state.should_show,
+            "fresh install with explicit onboarding_completed = false must show onboarding"
         );
     }
 }

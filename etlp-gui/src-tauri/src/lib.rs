@@ -1607,6 +1607,10 @@ pub fn run() {
         if let Ok(mut h) = s.log_handle.lock() {
             *h = log_handle;
         }
+        // Restore persisted recent-sync history before the window mounts so the
+        // Overview list is populated on the very first render.
+        let restored = commands::load_recent_syncs_on_startup(&s);
+        eprintln!("[etlp] restored {restored} recent sync record(s)");
         s
     };
 
@@ -1646,13 +1650,12 @@ pub fn run() {
             let (sync_tx, mut sync_rx) = tokio::sync::mpsc::unbounded_channel::<
                 etlp_server::SyncBatchSummary,
             >();
-            let sync_history = {
+            {
                 let state = app.state::<GuiState>();
                 if let Ok(mut slot) = state.sync_notify_tx.lock() {
                     *slot = Some(sync_tx);
                 }
-                state.sync_history.clone()
-            };
+            }
             let notify_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 while let Some(batch) = sync_rx.recv().await {
@@ -1660,7 +1663,8 @@ pub fn run() {
                     if actionable.is_empty() {
                         continue;
                     }
-                    commands::push_recent_syncs(&sync_history, &actionable);
+                    let gui_state = notify_app.state::<GuiState>();
+                    commands::push_recent_syncs(gui_state.inner(), &actionable);
                     let mode = current_sync_notify_mode(&notify_app);
                     if let Some(formatted) =
                         etlp_server::sync_notify::format_notification(
@@ -1827,6 +1831,14 @@ pub fn run() {
             commands::take_pending_overview,
             commands::get_recent_syncs,
             commands::clear_recent_syncs,
+            commands::start_trakt_device_auth,
+            commands::cancel_trakt_device_auth,
+            commands::get_trakt_account_status,
+            commands::switch_trakt_to_builtin,
+            commands::build_sync_diagnostic_markdown,
+            commands::get_onboarding_state,
+            commands::complete_onboarding,
+            commands::detect_players,
             set_window_visual_style,
         ])
         .on_window_event(|window, event| {
@@ -1849,10 +1861,11 @@ pub fn run() {
                 }
 
                 WindowEvent::Destroyed => {
-                    window
-                        .app_handle()
-                        .state::<GuiState>()
-                        .mark_main_window_not_ready();
+                    let state = window.app_handle().state::<GuiState>();
+                    state.mark_main_window_not_ready();
+                    // The WebView that could receive the result is gone: abort
+                    // any in-flight Trakt device-auth poll so it cannot linger.
+                    commands::cancel_trakt_device_auth_task(state.inner());
                 }
 
                 _ => {}

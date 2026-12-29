@@ -8,10 +8,12 @@ import {
 } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
     LangMode,
+    ThemeMode,
     DisplaySettings,
     AccentColor,
     FixedAccentColor,
@@ -82,6 +84,11 @@ interface ConfigDto {
     bangumi_date_preference: string;
     tmdb_api_key: string;
     config_path: string;
+    // GuiSection additions (recent sync history + first-run onboarding).
+    onboarding_completed: boolean;
+    persist_recent_syncs: boolean;
+    /** `0` means unlimited retention. */
+    recent_sync_limit: number;
 }
 
 export type SectionTab =
@@ -102,6 +109,8 @@ interface Props {
     customIconUrl: string | null;
     onCustomIconChange: (url: string | null) => void;
     onAbout: () => void;
+    /** Re-opens the 3-step first-run onboarding overlay. */
+    onOpenOnboarding: () => void;
     updateInstall: UpdateInstallState;
     pendingMappingJump?: MappingJumpIntent | null;
     onConsumeMappingJump?: (seq: number) => void;
@@ -1352,6 +1361,7 @@ export default function Settings({
     customIconUrl,
     onCustomIconChange,
     onAbout,
+    onOpenOnboarding,
     updateInstall,
     pendingMappingJump,
     onConsumeMappingJump,
@@ -1464,6 +1474,7 @@ export default function Settings({
                 onCustomIconChange={onCustomIconChange}
                 addToast={addToast}
                 onAbout={onAbout}
+                onOpenOnboarding={onOpenOnboarding}
                 updateInstall={updateInstall}
             />
         );
@@ -1494,7 +1505,6 @@ function PlayerSection({
 
     return (
         <>
-            <div className="page-title">{t("page_player")}</div>
             <div className="settings-group">
                 <SelectRow
                     label={t("pl_type")}
@@ -1584,8 +1594,9 @@ function VersionPreferSection({
     const t = useI18n();
     return (
         <>
-            <div className="page-title">{t("page_vp")}</div>
-            <div className="settings-group-title">{t("vp_priority")}</div>
+            <div className="settings-group-title" style={{ marginTop: 0 }}>
+                {t("vp_priority")}
+            </div>
             <div className="settings-group">
                 <TagListRow
                     label={t("vp_keywords")}
@@ -1726,7 +1737,9 @@ function NetworkSection({
     const t = useI18n();
     return (
         <>
-            <div className="page-title">{t("page_network")}</div>
+            <div className="settings-group-title" style={{ marginTop: 0 }}>
+                {t("net_proxy_section")}
+            </div>
             <div className="settings-group">
                 <ProxyRow
                     label={t("net_proxy_http")}
@@ -1777,6 +1790,7 @@ function NetworkSection({
                     }
                 />
             </div>
+            <DownloadSettings cfg={cfg} update={update} />
         </>
     );
 }
@@ -1983,8 +1997,6 @@ function ConfigSection({
 
     return (
         <>
-            <div className="page-title">{t("page_config")}</div>
-
             {/* Config file */}
             <div className="settings-group-title" style={{ marginTop: 0 }}>
                 {t("cfg_file_title")}
@@ -2212,7 +2224,8 @@ function ConfigSection({
 
 // ── Download ───────────────────────────────────────────────────────────────────
 
-function DownloadSection({
+/** Download folder + speed limit; rendered inside `网络与路径`. */
+function DownloadSettings({
     cfg,
     update,
 }: {
@@ -2261,7 +2274,7 @@ function DownloadSection({
 
     return (
         <>
-            <div className="page-title">{t("page_download")}</div>
+            <div className="settings-group-title">{t("net_download_section")}</div>
             <div className="settings-group">
                 <div
                     className="row"
@@ -2334,6 +2347,17 @@ function DownloadSection({
     );
 }
 
+/** Standalone download route (kept for the legacy `SectionTab` union). */
+function DownloadSection({
+    cfg,
+    update,
+}: {
+    cfg: ConfigDto;
+    update: (s: string, k: string, v: unknown) => void;
+}) {
+    return <DownloadSettings cfg={cfg} update={update} />;
+}
+
 function SystemSection({
     cfg,
     update,
@@ -2345,6 +2369,7 @@ function SystemSection({
     onCustomIconChange,
     addToast,
     onAbout,
+    onOpenOnboarding,
     updateInstall,
 }: {
     cfg: ConfigDto;
@@ -2357,6 +2382,7 @@ function SystemSection({
     onCustomIconChange: (url: string | null) => void;
     addToast: (msg: string, err?: boolean) => void;
     onAbout: () => void;
+    onOpenOnboarding: () => void;
     updateInstall: UpdateInstallState;
 }) {
     const t = useI18n();
@@ -2482,11 +2508,89 @@ function SystemSection({
 
     return (
         <>
-            <div className="page-title">{t("page_system")}</div>
-
             {/* Appearance */}
-            <div className="settings-group-title">{t("sys_appearance")}</div>
+            <div className="settings-group-title" style={{ marginTop: 0 }}>
+                {t("sys_appearance")}
+            </div>
             <div className="settings-group">
+                <SelectRow
+                    label={t("sys_theme")}
+                    desc={t("sys_theme_desc")}
+                    value={display.theme}
+                    options={[
+                        { value: "system", label: t("sys_theme_system") },
+                        { value: "dark", label: t("sys_theme_dark") },
+                        { value: "light", label: t("sys_theme_light") },
+                    ]}
+                    onChange={(v) => onDisplayChange({ theme: v as ThemeMode })}
+                />
+                <SelectRow
+                    label={t("sys_ui_style")}
+                    desc={t("sys_ui_style_desc")}
+                    value={display.uiStyle ?? "kiseki"}
+                    options={[
+                        { value: "kiseki", label: t("sys_ui_style_kiseki") },
+                        { value: "classic", label: t("sys_ui_style_classic") },
+                        { value: "charcoal", label: t("sys_ui_style_charcoal") },
+                        { value: "slate", label: t("sys_ui_style_slate") },
+                        { value: "vesper", label: "Vesper" },
+                        { value: "github-dark", label: "GitHub Dark" },
+                        { value: "vscode", label: "VS Code Dark+" },
+                        { value: "one-dark", label: "One Dark Pro" },
+                        { value: "tokyo-night", label: "Tokyo Night" },
+                        { value: "catppuccin", label: "Catppuccin Mocha" },
+                        { value: "dracula", label: "Dracula" },
+                        { value: "everforest", label: "Everforest" },
+                        { value: "nord", label: "Nord" },
+                    ]}
+                    onChange={(v) => onDisplayChange({ uiStyle: v as UiStyle })}
+                />
+                <SelectRow
+                    label={t("sys_nav_style")}
+                    desc={t("sys_nav_style_desc")}
+                    value={display.navStyle ?? "boxed"}
+                    options={[
+                        { value: "boxed", label: t("sys_nav_style_boxed") },
+                        { value: "flat", label: t("sys_nav_style_flat") },
+                    ]}
+                    onChange={(v) =>
+                        onDisplayChange({ navStyle: v as DisplaySettings["navStyle"] })
+                    }
+                />
+                <SelectRow
+                    label={t("sys_bg_atmos")}
+                    desc={t("sys_bg_atmos_desc")}
+                    value={display.bgAtmos ?? "none"}
+                    options={[
+                        { value: "none", label: t("sys_bg_atmos_none") },
+                        { value: "corners", label: t("sys_bg_atmos_corners") },
+                        { value: "mist", label: t("sys_bg_atmos_mist") },
+                    ]}
+                    onChange={(v) =>
+                        onDisplayChange({ bgAtmos: v as DisplaySettings["bgAtmos"] })
+                    }
+                />
+                <SelectRow
+                    label={t("sys_motion_level")}
+                    desc={t("sys_motion_level_desc")}
+                    value={display.motionLevel ?? "flow10"}
+                    options={[
+                        { value: "flow10", label: t("sys_motion_level_flow10") },
+                        { value: "instant", label: t("sys_motion_level_instant") },
+                        { value: "static", label: t("sys_motion_level_static") },
+                    ]}
+                    onChange={(v) =>
+                        onDisplayChange({
+                            motionLevel: v as DisplaySettings["motionLevel"],
+                        })
+                    }
+                />
+                <ToggleRow
+                    label={t("sys_topbar_status")}
+                    desc={t("sys_topbar_status_desc")}
+                    checked={display.showTopbarStatus ?? false}
+                    onChange={(v) => onDisplayChange({ showTopbarStatus: v })}
+                />
                 <SelectRow
                     label={t("sys_lang")}
                     desc={t("sys_lang_desc")}
@@ -2495,7 +2599,7 @@ function SystemSection({
                     onChange={(v) => onDisplayChange({ lang: v as LangMode })}
                 />
                 <AccentColorRow
-                    uiStyle={display.uiStyle ?? "classic"}
+                    uiStyle={display.uiStyle ?? "kiseki"}
                     value={display.accentColor ?? "auto"}
                     onChange={(v) => onDisplayChange({ accentColor: v })}
                 />
@@ -2523,26 +2627,6 @@ function SystemSection({
                     placeholder={t("app_name")}
                     onCommit={(v) => onDisplayChange({ customBrandName: v.trim() })}
                 />
-                <SelectRow
-                    label={t("sys_ui_style")}
-                    desc={t("sys_ui_style_desc")}
-                    value={display.uiStyle ?? "classic"}
-                    options={[
-                        { value: "classic", label: t("sys_ui_style_classic") },
-                        { value: "charcoal", label: t("sys_ui_style_charcoal") },
-                        { value: "slate", label: t("sys_ui_style_slate") },
-                        { value: "vesper", label: "Vesper" },
-                        { value: "github-dark", label: "GitHub Dark" },
-                        { value: "vscode", label: "VS Code Dark+" },
-                        { value: "one-dark", label: "One Dark Pro" },
-                        { value: "tokyo-night", label: "Tokyo Night" },
-                        { value: "catppuccin", label: "Catppuccin Mocha" },
-                        { value: "dracula", label: "Dracula" },
-                        { value: "everforest", label: "Everforest" },
-                        { value: "nord", label: "Nord" },
-                    ]}
-                    onChange={(v) => onDisplayChange({ uiStyle: v as UiStyle })}
-                />
                 <SliderRow
                     label={t("sys_material_opacity")}
                     desc={t("sys_material_opacity_desc")}
@@ -2551,6 +2635,25 @@ function SystemSection({
                     max={100}
                     valueLabel={(v) => `${v}%`}
                     onChange={(v) => onDisplayChange({ materialOpacity: v })}
+                />
+            </div>
+
+            {/* Recent sync history */}
+            <div className="settings-group-title">{t("sys_recent_history")}</div>
+            <div className="settings-group">
+                <ToggleRow
+                    label={t("sys_persist_recent_syncs")}
+                    desc={t("sys_persist_recent_syncs_desc")}
+                    checked={cfg.persist_recent_syncs ?? true}
+                    onChange={(v) => update("gui", "persist_recent_syncs", v)}
+                />
+                <NumberRow
+                    label={t("sys_recent_sync_limit")}
+                    desc={t("sys_recent_sync_limit_desc")}
+                    value={cfg.recent_sync_limit ?? 100}
+                    min={0}
+                    disabled={!(cfg.persist_recent_syncs ?? true)}
+                    onCommit={(v) => update("gui", "recent_sync_limit", v)}
                 />
             </div>
 
@@ -2824,6 +2927,12 @@ function SystemSection({
             <div className="settings-group-title">{t("sys_general")}</div>
             <div className="settings-group">
                 <ButtonRow
+                    label={t("sys_reopen_onboarding")}
+                    desc={t("sys_reopen_onboarding_desc")}
+                    button={t("sys_reopen_onboarding_action")}
+                    onClick={onOpenOnboarding}
+                />
+                <ButtonRow
                     label={t("sys_about")}
                     desc={t("sys_about_desc")}
                     button={t("ov_view")}
@@ -2948,19 +3057,10 @@ function useSyncAuth(
     };
 }
 
-function SyncTabHeader({
-    title,
-    busy,
-    onRefresh,
-}: {
-    title: string;
-    busy: boolean;
-    onRefresh: () => void;
-}) {
+function SyncTabHeader({ busy, onRefresh }: { busy: boolean; onRefresh: () => void }) {
     const t = useI18n();
     return (
-        <div className="page-title-row">
-            <div className="page-title">{title}</div>
+        <div className="sec-actions">
             <button
                 className="btn btn-with-icon"
                 title={t("sync_refresh")}
@@ -3818,13 +3918,14 @@ function BangumiSection({
     return (
         <>
             <SyncTabHeader
-                title={t("sys_bangumi")}
                 busy={auth.busy}
                 onRefresh={() => void auth.onRefreshClick()}
             />
 
             <div className="settings-group">
-                <div className="settings-note">{t("sys_bangumi_sync_note")}</div>
+                <div className="settings-note" style={{ paddingTop: 0 }}>
+                    {t("sys_bangumi_sync_note")}
+                </div>
             </div>
 
             <div className="settings-group">
@@ -4012,63 +4113,54 @@ const TMDB_EXAMPLE_KEY = "C2ZNPRRG8GPQXMKB9MUOHO2NWIPPLJSJ";
 
 // ── Trakt ──────────────────────────────────────────────────────────────────────
 
-const TRAKT_APPS_URL = "https://trakt.tv/oauth/applications";
-const TRAKT_DASHBOARD_URL = "https://trakt.tv/dashboard";
+// ── Trakt ──────────────────────────────────────────────────────────────────────
 
-function traktRedirectUri(port: number): string {
-    const safePort =
-        Number.isInteger(port) && port >= LISTEN_PORT_MIN && port <= LISTEN_PORT_MAX
-            ? port
-            : 58000;
-    return `http://localhost:${safePort}/trakt_auth`;
+/** Account/credential status reported by `get_trakt_account_status`. */
+interface TraktAccountStatus {
+    has_builtin_client_id: boolean;
+    using_custom_client_id: boolean;
+    has_effective_client_id: boolean;
+    authorized: boolean;
+    username: string | null;
 }
 
-/** Inline setup instructions for creating a Trakt application: a link to the
- *  Trakt apps page and the redirect URI to register, with a copy button. */
-function TraktSetupGuide({
-    port,
-    addToast,
-}: {
-    port: number;
-    addToast: (msg: string, err?: boolean) => void;
-}) {
-    const t = useI18n();
-    const redirectUri = traktRedirectUri(port);
-    const copyRedirect = async () => {
-        try {
-            await navigator.clipboard.writeText(redirectUri);
-            addToast(t("sys_trakt_setup_copied"));
-        } catch {
-            addToast(t("sys_trakt_setup_copy_failed"), true);
-        }
-    };
+/** Payload returned by `start_trakt_device_auth`. */
+interface TraktDeviceAuthStart {
+    user_code: string;
+    verification_url: string;
+    activation_url: string;
+    expires_in: number;
+    interval: number;
+}
+
+/** Payload of the `trakt-device-auth-status` Tauri event. */
+interface TraktDeviceAuthStatus {
+    status: "authorized" | "expired" | "denied" | "cancelled" | "error";
+    username?: string | null;
+    error?: string | null;
+    invalid_client?: boolean;
+}
+
+function ChevronIcon({ open }: { open: boolean }) {
     return (
-        <div className="settings-note">
-            <ol>
-                <li>
-                    {t("sys_trakt_setup_step1")}
-                    <a
-                        href={TRAKT_APPS_URL}
-                        onClick={(e) => {
-                            e.preventDefault();
-                            void openUrl(TRAKT_APPS_URL);
-                        }}
-                    >
-                        {t("sys_trakt_setup_link")}
-                    </a>
-                </li>
-                <li>
-                    {t("sys_trakt_setup_step2")}
-                    <div className="settings-note-copy">
-                        <code>{redirectUri}</code>
-                        <button className="btn" onClick={() => void copyRedirect()}>
-                            {t("sys_trakt_setup_copy")}
-                        </button>
-                    </div>
-                </li>
-                <li>{t("sys_trakt_setup_step3")}</li>
-            </ol>
-        </div>
+        <svg
+            viewBox="0 0 16 16"
+            width="12"
+            height="12"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            style={{
+                transform: open ? "rotate(180deg)" : "none",
+                transition: "transform 0.18s ease",
+            }}
+            aria-hidden="true"
+            focusable="false"
+        >
+            <path d="M4 6l4 4 4-4" />
+        </svg>
     );
 }
 
@@ -4082,46 +4174,168 @@ function TraktSection({
     addToast: (msg: string, err?: boolean) => void;
 }) {
     const t = useI18n();
-    const complete =
-        cfg.trakt_client_id.trim() !== "" &&
-        cfg.trakt_user_name.trim() !== "" &&
-        cfg.trakt_enable_host.trim() !== "";
-    const auth = useSyncAuth(
-        "refresh_trakt_auth",
-        "test_trakt_auth",
-        addToast,
-        t,
-        complete,
-    );
+    const [acct, setAcct] = useState<TraktAccountStatus | null>(null);
+    const [starting, setStarting] = useState(false);
+    const [awaiting, setAwaiting] = useState(false);
+    const [deviceCode, setDeviceCode] = useState<string | null>(null);
+    const [advancedOpen, setAdvancedOpen] = useState(false);
+    const [testing, setTesting] = useState(false);
+    const [switching, setSwitching] = useState(false);
+    const [invalidClient, setInvalidClient] = useState(false);
+    const authGenRef = useRef(0);
+
+    const refreshAccount = useCallback(async () => {
+        try {
+            const status = await invoke<TraktAccountStatus>("get_trakt_account_status");
+            setAcct(status);
+            // No compile-time built-in Client ID: surface the manual fields.
+            if (!status.has_builtin_client_id) setAdvancedOpen(true);
+        } catch {
+            /* ignore: older backend without the command */
+        }
+    }, []);
+
+    useEffect(() => {
+        const init = setTimeout(() => void refreshAccount(), 0);
+        return () => clearTimeout(init);
+    }, [refreshAccount]);
+
+    // Device-code flow result arrives on a Tauri event from the backend poll.
+    useEffect(() => {
+        let cancelled = false;
+        let unlisten: (() => void) | undefined;
+        listen<TraktDeviceAuthStatus>("trakt-device-auth-status", (event) => {
+            const payload = event.payload;
+            setAwaiting(false);
+            setDeviceCode(null);
+            if (payload.status === "authorized") {
+                setInvalidClient(false);
+                addToast(
+                    payload.username
+                        ? t("trakt_connected_user", { username: payload.username })
+                        : t("trakt_connected"),
+                );
+                void refreshAccount();
+            } else if (payload.status === "expired") {
+                addToast(t("trakt_status_expired"), true);
+            } else if (payload.status === "denied") {
+                addToast(t("trakt_status_denied"), true);
+            } else if (payload.status === "error") {
+                if (payload.invalid_client) {
+                    setInvalidClient(true);
+                    setAdvancedOpen(true);
+                    addToast(t("trakt_invalid_client"), true);
+                } else {
+                    addToast(payload.error || t("trakt_status_error"), true);
+                }
+            }
+        })
+            .then((fn) => {
+                if (cancelled) fn();
+                else unlisten = fn;
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+            unlisten?.();
+        };
+    }, [addToast, t, refreshAccount]);
+
+    const startLogin = useCallback(async () => {
+        if (awaiting || starting) return;
+        const gen = ++authGenRef.current;
+        setStarting(true);
+        setInvalidClient(false);
+        try {
+            const start = await invoke<TraktDeviceAuthStart>("start_trakt_device_auth");
+            if (gen !== authGenRef.current) return;
+            setDeviceCode(start.user_code);
+            setAwaiting(true);
+            addToast(t("trakt_login_opened"));
+        } catch (e) {
+            if (gen !== authGenRef.current) return;
+            const msg = String(e);
+            if (msg.includes("invalid_client")) {
+                setInvalidClient(true);
+                setAdvancedOpen(true);
+                addToast(t("trakt_invalid_client"), true);
+            } else {
+                addToast(`${t("trakt_login_failed")}: ${msg}`, true);
+            }
+        } finally {
+            if (gen === authGenRef.current) setStarting(false);
+        }
+    }, [awaiting, starting, addToast, t]);
+
+    const cancelLogin = useCallback(async () => {
+        authGenRef.current += 1;
+        setStarting(false);
+        setAwaiting(false);
+        setDeviceCode(null);
+        try {
+            await invoke("cancel_trakt_device_auth");
+        } catch {
+            /* ignore */
+        }
+    }, []);
+
+    const copyCode = useCallback(async () => {
+        if (!deviceCode) return;
+        try {
+            await navigator.clipboard.writeText(deviceCode);
+            addToast(t("trakt_code_copied"));
+        } catch {
+            addToast(t("sys_trakt_setup_copy_failed"), true);
+        }
+    }, [deviceCode, addToast, t]);
+
+    const switchToBuiltin = useCallback(async () => {
+        if (switching) return;
+        setSwitching(true);
+        try {
+            await invoke("switch_trakt_to_builtin");
+            // Keep the optimistic config view in sync with the cleared fields.
+            update("trakt", "client_id", "");
+            update("trakt", "client_secret", "");
+            setInvalidClient(false);
+            addToast(t("trakt_switched_builtin"));
+            await refreshAccount();
+        } catch (e) {
+            addToast(mapBackendError(e, t), true);
+        } finally {
+            setSwitching(false);
+        }
+    }, [switching, update, addToast, t, refreshAccount]);
+
+    const testAuth = useCallback(async () => {
+        if (testing) return;
+        setTesting(true);
+        try {
+            const ok = await invoke<boolean>("test_trakt_auth");
+            addToast(ok ? t("sync_test_ok") : t("sync_test_fail"), !ok);
+        } catch (e) {
+            const msg = String(e);
+            if (msg.includes("NOT_CONFIGURED")) {
+                addToast(t("sync_incomplete"), true);
+            } else {
+                addToast(mapBackendError(e, t), true);
+            }
+        } finally {
+            setTesting(false);
+        }
+    }, [testing, addToast, t]);
+
+    const authorized = acct?.authorized === true;
+    const connectedLabel = acct?.username
+        ? t("trakt_connected_user", { username: acct.username })
+        : t("trakt_connected");
 
     return (
         <>
-            <SyncTabHeader
-                title={t("sys_trakt")}
-                busy={auth.busy}
-                onRefresh={() => void auth.onRefreshClick()}
-            />
-
             <div className="settings-group">
-                <div className="settings-note">
-                    {t("sys_trakt_sync_note")}{" "}
-                    <a
-                        href={TRAKT_DASHBOARD_URL}
-                        onClick={(e) => {
-                            e.preventDefault();
-                            void openUrl(TRAKT_DASHBOARD_URL);
-                        }}
-                    >
-                        {t("sys_trakt_dashboard")}
-                    </a>
+                <div className="settings-note" style={{ paddingTop: 0 }}>
+                    {t("sys_trakt_sync_note")}
                 </div>
-            </div>
-
-            <div className="settings-group-title" style={{ marginTop: 0 }}>
-                {t("sys_trakt_setup_title")}
-            </div>
-            <div className="settings-group">
-                <TraktSetupGuide port={cfg.listen_port} addToast={addToast} />
             </div>
 
             <div className="settings-group">
@@ -4153,30 +4367,104 @@ function TraktSection({
                         )
                     }
                 />
-                <InputRow
-                    label={t("sys_trakt_id")}
-                    desc={t("sys_trakt_id_desc")}
-                    value={cfg.trakt_client_id}
-                    placeholder={t("sys_trakt_id_placeholder")}
-                    mono
-                    onCommit={(v) => update("trakt", "client_id", v)}
-                />
-                <InputRow
-                    label={t("sys_trakt_secret")}
-                    desc={t("sys_trakt_secret_desc")}
-                    value={cfg.trakt_client_secret}
-                    placeholder={t("sys_trakt_secret_placeholder")}
-                    mono
-                    onCommit={(v) => update("trakt", "client_secret", v)}
-                />
-                <InputRow
-                    label={t("sys_trakt_user")}
-                    desc={t("sys_trakt_user_desc")}
-                    value={cfg.trakt_user_name}
-                    placeholder={t("sys_trakt_user_placeholder")}
-                    mono
-                    onCommit={(v) => update("trakt", "user_name", v)}
-                />
+
+                {/* One-click Trakt connection */}
+                <div className="row">
+                    <div className="row-label">
+                        <div>{t("sys_trakt_connection")}</div>
+                        <div className="row-desc">{t("sys_trakt_connection_desc")}</div>
+                    </div>
+                    <div className="row-control">
+                        {awaiting ? (
+                            <>
+                                <button type="button" className="btn" disabled>
+                                    {t("trakt_login_waiting")}
+                                </button>
+                                <button
+                                    type="button"
+                                    className="btn-text"
+                                    onClick={() => void cancelLogin()}
+                                >
+                                    {t("trakt_login_cancel")}
+                                </button>
+                            </>
+                        ) : authorized ? (
+                            <>
+                                <span className="trakt-state">{connectedLabel}</span>
+                                <button
+                                    type="button"
+                                    className="btn-text"
+                                    disabled={starting}
+                                    onClick={() => void startLogin()}
+                                >
+                                    {t("trakt_reauth")}
+                                </button>
+                                <button
+                                    type="button"
+                                    className="btn-text"
+                                    disabled={testing}
+                                    onClick={() => void testAuth()}
+                                >
+                                    {testing ? t("sync_testing") : t("test_connection")}
+                                </button>
+                            </>
+                        ) : (
+                            <button
+                                type="button"
+                                className="btn btn-ink"
+                                disabled={starting}
+                                onClick={() => void startLogin()}
+                            >
+                                {t("trakt_login")}
+                            </button>
+                        )}
+                    </div>
+                </div>
+
+                {awaiting && deviceCode && (
+                    <button
+                        type="button"
+                        className="btn-text dim trakt-code-hint"
+                        onClick={() => void copyCode()}
+                    >
+                        {t("trakt_login_code_hint", { code: deviceCode })}
+                    </button>
+                )}
+
+                {acct?.using_custom_client_id && (
+                    <div className="row">
+                        <div className="row-label">
+                            <div>
+                                {t("sys_trakt_credentials")}
+                                <span className="inline-tag">
+                                    {t("trakt_custom_client_tag")}
+                                </span>
+                            </div>
+                            <div className="row-desc">
+                                {t("sys_trakt_custom_client_desc")}
+                            </div>
+                        </div>
+                        {acct.has_builtin_client_id && (
+                            <div className="row-control">
+                                <button
+                                    type="button"
+                                    className="btn-text"
+                                    disabled={switching}
+                                    onClick={() => void switchToBuiltin()}
+                                >
+                                    {t("trakt_switch_builtin")}
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {(invalidClient || acct?.has_effective_client_id === false) && (
+                    <div className="settings-note trakt-hint">
+                        {invalidClient ? t("trakt_invalid_client") : t("trakt_no_client")}
+                    </div>
+                )}
+
                 <ToggleRow
                     label={t("sys_trakt_dup")}
                     desc={t("sys_trakt_dup_desc")}
@@ -4193,24 +4481,59 @@ function TraktSection({
                     onCommit={(v) => update("trakt", "duplicate_throttle_secs", v)}
                     onClamp={() => addToast(t("sys_trakt_dup_throttle_invalid"), true)}
                 />
-                <ButtonRow
-                    label={t("sync_test")}
-                    desc={t("sync_test_desc")}
-                    button={auth.testing ? t("sync_testing") : t("sync_test")}
-                    onClick={() => void auth.doTest()}
-                />
             </div>
 
-            {auth.confirmRefresh && (
-                <ConfirmModal
-                    title={t("sync_refresh_confirm_title")}
-                    message={t("sync_refresh_confirm_message")}
-                    confirmLabel={t("sync_refresh_confirm_ok")}
-                    cancelLabel={t("cache_confirm_cancel")}
-                    onConfirm={() => void auth.doRefresh()}
-                    onCancel={() => auth.setConfirmRefresh(false)}
-                />
-            )}
+            {/* Advanced: custom Trakt API application */}
+            <div className="settings-group">
+                <div
+                    className="row"
+                    style={{ cursor: "pointer" }}
+                    onClick={() => setAdvancedOpen((v) => !v)}
+                >
+                    <div className="row-label">
+                        <div>{t("trakt_advanced_title")}</div>
+                        <div className="row-desc">{t("trakt_advanced_desc")}</div>
+                    </div>
+                    <div className="row-control">
+                        <ChevronIcon open={advancedOpen} />
+                    </div>
+                </div>
+                {advancedOpen && (
+                    <>
+                        <InputRow
+                            label={t("sys_trakt_id")}
+                            desc={t("sys_trakt_id_desc")}
+                            value={cfg.trakt_client_id}
+                            placeholder={t("sys_trakt_id_placeholder")}
+                            mono
+                            onCommit={(v) => {
+                                authGenRef.current += 1;
+                                setStarting(false);
+                                setAwaiting(false);
+                                setDeviceCode(null);
+                                setInvalidClient(false);
+                                Promise.resolve(update("trakt", "client_id", v)).finally(
+                                    () => {
+                                        void refreshAccount();
+                                    },
+                                );
+                            }}
+                        />
+                        <InputRow
+                            label={t("sys_trakt_secret")}
+                            desc={t("sys_trakt_secret_desc")}
+                            value={cfg.trakt_client_secret}
+                            placeholder={t("sys_trakt_secret_placeholder")}
+                            mono
+                            onCommit={(v) => update("trakt", "client_secret", v)}
+                        />
+                    </>
+                )}
+            </div>
+
+            <div className="settings-note trakt-attribution">
+                {t("trakt_attribution")}
+            </div>
         </>
     );
 }

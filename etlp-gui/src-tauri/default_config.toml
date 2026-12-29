@@ -128,6 +128,9 @@ DSNP|HiveWeb|B站仮面ライダーX酱|Suzuya-Raws|前伪汉化组|RLWeb|SourGr
 [gui]
 speed_limit_mb = 0
 
+# Marked true after the user completes or skips the first-run setup guide.
+onboarding_completed = false
+
 # Launch hidden to the tray instead of showing the main window (pairs with
 # OS autostart for a quiet login).
 silent_start = false
