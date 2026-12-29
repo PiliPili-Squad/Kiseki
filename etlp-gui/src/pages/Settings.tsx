@@ -4164,6 +4164,29 @@ interface TraktDeviceAuthStatus {
     invalid_client?: boolean;
 }
 
+const TRAKT_USERNAME_CACHE_KEY = "kiseki-trakt-username";
+
+/// Read the last known Trakt username so revisiting the Trakt settings tab can
+/// render the connected account immediately instead of flashing the login
+/// button while `/users/settings` is still in flight.
+function readCachedTraktUsername(): string | null {
+    try {
+        const value = localStorage.getItem(TRAKT_USERNAME_CACHE_KEY)?.trim();
+        return value ? value : null;
+    } catch {
+        return null;
+    }
+}
+
+function writeCachedTraktUsername(username: string | null): void {
+    try {
+        if (username) localStorage.setItem(TRAKT_USERNAME_CACHE_KEY, username);
+        else localStorage.removeItem(TRAKT_USERNAME_CACHE_KEY);
+    } catch {
+        /* ignore storage failures */
+    }
+}
+
 function ChevronIcon({ open }: { open: boolean }) {
     return (
         <svg
@@ -4198,6 +4221,9 @@ function TraktSection({
 }) {
     const t = useI18n();
     const [acct, setAcct] = useState<TraktAccountStatus | null>(null);
+    const [cachedUsername, setCachedUsername] = useState<string | null>(() =>
+        readCachedTraktUsername(),
+    );
     const [starting, setStarting] = useState(false);
     const [awaiting, setAwaiting] = useState(false);
     const [deviceCode, setDeviceCode] = useState<string | null>(null);
@@ -4231,6 +4257,15 @@ function TraktSection({
         try {
             const status = await invoke<TraktAccountStatus>("get_trakt_account_status");
             setAcct(status);
+            if (status.authorized) {
+                if (status.username) {
+                    writeCachedTraktUsername(status.username);
+                    setCachedUsername(status.username);
+                }
+            } else {
+                writeCachedTraktUsername(null);
+                setCachedUsername(null);
+            }
             // No compile-time built-in Client ID: surface the manual fields.
             if (!status.has_builtin_client_id) setAdvancedOpen(true);
         } catch {
@@ -4261,6 +4296,10 @@ function TraktSection({
             }
             if (payload.status === "authorized") {
                 setInvalidClient(false);
+                if (payload.username) {
+                    writeCachedTraktUsername(payload.username);
+                    setCachedUsername(payload.username);
+                }
                 addToast(
                     payload.username
                         ? t("trakt_connected_user", { username: payload.username })
@@ -4386,9 +4425,19 @@ function TraktSection({
         }
     }, [testing, addToast, t]);
 
-    const authorized = acct?.authorized === true;
-    const connectedLabel = acct?.username
-        ? t("trakt_connected_user", { username: acct.username })
+    // While the account status probe is in flight, trust the local token file
+    // reported by `get_config` so an already-connected user never sees the
+    // "登录 Trakt" button flash before the username resolves.
+    const authorized =
+        acct === null
+            ? cfg.trakt_token_present === true || cachedUsername !== null
+            : acct.authorized === true;
+    const displayUsername =
+        authorized && acct?.authorized !== false
+            ? (acct?.username ?? cachedUsername)
+            : null;
+    const connectedLabel = displayUsername
+        ? t("trakt_connected_user", { username: displayUsername })
         : t("trakt_connected");
 
     return (
