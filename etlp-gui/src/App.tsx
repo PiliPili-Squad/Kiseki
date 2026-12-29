@@ -124,11 +124,7 @@ function WindowControls() {
         };
 
     return (
-        <div
-            className="right-area"
-            aria-label="Window controls"
-            onDoubleClick={(event) => event.stopPropagation()}
-        >
+        <div className="right-area" data-tauri-drag-region aria-label="Window controls">
             <button
                 type="button"
                 className="win-btn"
@@ -1220,17 +1216,31 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             <header
                 className="topbar"
                 data-tauri-drag-region
+                onMouseDown={(event) => {
+                    // Explicit Tauri v2 drag start on primary single-click over
+                    // any non-interactive topbar chrome (e.g. empty brand/right
+                    // space or readout text) without blocking double-click
+                    // maximize or interactive controls.
+                    if (event.button !== 0 || event.detail > 1) return;
+                    const target = event.target as HTMLElement | null;
+                    if (target?.closest("button, a, input, select, nav, .coachmark")) {
+                        return;
+                    }
+                    void getCurrentWindow().startDragging();
+                }}
                 onDoubleClick={(event) => {
                     if (!isWindows) return;
                     // Only empty chrome should maximize: a double-click that
                     // lands on a control (nav tab, brand toggle, input…) must
                     // not also toggle the window.
                     const target = event.target as HTMLElement | null;
-                    if (target?.closest("button, a, input, select, nav")) return;
+                    if (target?.closest("button, a, input, select, nav, .coachmark")) {
+                        return;
+                    }
                     void getCurrentWindow().toggleMaximize();
                 }}
             >
-                <div className="brand-area">
+                <div className="brand-area" data-tauri-drag-region>
                     <button
                         type="button"
                         className="brand-btn"
@@ -1280,7 +1290,13 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                 </nav>
 
                 {isWindows && <WindowControls />}
-                {!isWindows && <div className="right-area" aria-hidden="true" />}
+                {!isWindows && (
+                    <div
+                        className="right-area"
+                        data-tauri-drag-region
+                        aria-hidden="true"
+                    />
+                )}
             </header>
 
             <main className="viewport">

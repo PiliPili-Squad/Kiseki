@@ -604,4 +604,15 @@ export const he: typeof zhCN = {
     onboarding_sync_trakt_code: "If the code is not filled in: {code} (click to copy)",
     onboarding_sync_cancel: "Cancel",
     onboarding_sync_skip_note: "You can skip for now and enable it later under Sync.",
+
+    // Settings polish
+    field_reveal: "Show / hide",
+    tag_expand_more: "+{count} ▾",
+    tag_collapse: "Collapse ▴",
+    bgm_test_short: "Test",
+    bgm_group_sync: "Matching & Sync",
+    bgm_group_mapping: "Custom Subject Mapping",
+    bgm_group_advanced: "Advanced",
+    trakt_not_connected_title: "Trakt account not connected",
+    trakt_not_connected_desc: "Sign in to sync your viewing history automatically",
 };

@@ -579,7 +579,7 @@ export const zhCN = {
 
     // Trakt one-click device auth
     test_connection: "测试连接",
-    sys_trakt_connection: "Trakt 连接",
+    sys_trakt_connection: "Trakt 账号连接",
     sys_trakt_connection_desc: "使用 Kiseki 内置应用一键登录，无需填写任何密钥",
     sys_trakt_credentials: "Trakt 凭据",
     sys_trakt_custom_client_desc: "正在使用你在 Trakt 自行注册的应用凭据",
@@ -645,4 +645,15 @@ export const zhCN = {
     onboarding_sync_trakt_code: "若页面未自动填入代码：{code}（点击复制）",
     onboarding_sync_cancel: "取消",
     onboarding_sync_skip_note: "也可以先跳过，之后在「同步」里随时开启。",
+
+    // Settings polish
+    field_reveal: "显示 / 隐藏",
+    tag_expand_more: "+{count} ▾",
+    tag_collapse: "收起 ▴",
+    bgm_test_short: "测试",
+    bgm_group_sync: "匹配与同步",
+    bgm_group_mapping: "自定义条目映射",
+    bgm_group_advanced: "高级",
+    trakt_not_connected_title: "尚未连接 Trakt 账号",
+    trakt_not_connected_desc: "登录后将自动同步观看记录",
 };

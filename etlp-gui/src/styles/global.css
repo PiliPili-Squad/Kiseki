@@ -51,6 +51,8 @@
     --node-err: #b86557;
     --accent: #181715;
     --accent-soft: rgba(24, 23, 21, 0.08);
+    --chip-bg: rgba(22, 21, 18, 0.05);
+    --chip-bg-hover: rgba(22, 21, 18, 0.085);
 
     /* Legacy token aliases kept so inline styles / older components resolve. */
     --text: var(--text-1);
@@ -106,6 +108,8 @@
     --node-err: #c98b7b;
     --accent: #f2f1ec;
     --accent-soft: rgba(242, 241, 236, 0.12);
+    --chip-bg: rgba(255, 254, 250, 0.055);
+    --chip-bg-hover: rgba(255, 254, 250, 0.1);
     --shadow-md: 0 16px 40px rgba(0, 0, 0, 0.5);
 }
 
@@ -241,8 +245,8 @@
     --err-text: #d18a7e;
     --node-ok: #eedce0;
     --node-err: #c98b7b;
-    --accent: var(--ink);
-    --accent-soft: rgba(242, 241, 236, 0.12);
+    --chip-bg: rgba(255, 254, 250, 0.055);
+    --chip-bg-hover: rgba(255, 254, 250, 0.1);
     --shadow-md: 0 16px 40px rgba(0, 0, 0, 0.5);
 }
 
@@ -1264,9 +1268,9 @@ body.platform-unknown .right-area {
     align-items: center;
     justify-content: space-between;
     gap: 18px;
-    padding: 12px 0;
+    padding: 16px 0;
     border-bottom: 1px solid var(--line-soft);
-    min-height: 46px;
+    min-height: 54px;
 }
 
 .s-row:last-child,
@@ -1282,16 +1286,17 @@ body.platform-unknown .right-area {
 
 .s-title,
 .row-label > div:first-child {
-    font-size: 13px;
+    font-size: 13.5px;
     font-weight: 500;
     color: var(--text-1);
+    letter-spacing: -0.005em;
 }
 
 .s-desc,
 .row-desc {
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-3);
-    margin-top: 2px;
+    margin-top: 3px;
     line-height: 1.45;
 }
 
@@ -1482,10 +1487,12 @@ body.platform-unknown .right-area {
 }
 
 .input {
-    height: 30px;
-    padding: 0 10px;
+    height: 32px;
+    padding: 0 11px;
     min-width: 0;
     width: 190px;
+    border-radius: 6px;
+    background: transparent;
 }
 
 .textarea {
@@ -1575,6 +1582,9 @@ body.platform-unknown .right-area {
     background: var(--ink);
     color: var(--ink-inv);
     border-color: transparent;
+    padding: 7px 14px;
+    border-radius: 6px;
+    font-size: 12.5px;
     font-weight: 600;
 }
 
@@ -1683,7 +1693,17 @@ body.platform-unknown .right-area {
     font-weight: 600;
 }
 
-/* Tag list */
+/* Tag list — horizontal single-row chips, collapsing to a drawer when long */
+.tag-row-control {
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+.tag-row-open {
+    border-bottom: none;
+}
+
 .tag-list {
     display: flex;
     flex-wrap: wrap;
@@ -1694,13 +1714,25 @@ body.platform-unknown .right-area {
 .tag {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    font-family: var(--font-mono);
     font-size: 11.5px;
-    color: var(--text-1);
-    background: var(--bg-active);
+    line-height: 1.35;
+    color: var(--text-2);
+    background: var(--chip-bg);
+    border: 1px solid var(--line-soft);
     border-radius: 5px;
-    padding: 2px 4px 2px 8px;
+    padding: 3px 9px;
     user-select: none;
+    white-space: nowrap;
+    transition:
+        background 0.14s ease,
+        border-color 0.14s ease;
+}
+
+.tag:hover,
+.tag:focus-within {
+    background: var(--chip-bg-hover);
+    border-color: var(--line);
 }
 
 .tag-draggable {
@@ -1719,19 +1751,132 @@ body.platform-unknown .right-area {
     box-shadow: inset 0 0 0 1px var(--line-strong);
 }
 
+/* The remove affordance stays hidden while resting so chips read as pure
+   labels, but remains in the tab order and appears on hover / focus-within. */
 .tag-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     border: none;
     background: transparent;
     color: var(--text-3);
     cursor: pointer;
     font-size: 13px;
     line-height: 1;
-    padding: 0 3px;
+    width: 0;
+    padding: 0;
+    opacity: 0;
+    overflow: hidden;
     border-radius: 3px;
+    transition:
+        opacity 0.14s ease,
+        width 0.14s ease,
+        margin-left 0.14s ease;
+}
+
+.tag:hover .tag-remove,
+.tag:focus-within .tag-remove {
+    width: 13px;
+    margin-left: 4px;
+    opacity: 1;
 }
 
 .tag-remove:hover {
     color: var(--err-text);
+}
+
+/* Overflow toggle / collapse chip ("+56 ▾" · "收起 ▴") */
+.tag-toggle {
+    border: 1px solid var(--line-soft);
+    background: transparent;
+    color: var(--text-3);
+    border-radius: 5px;
+    padding: 3px 9px;
+    font: 500 11.5px / 1.35 var(--font-mono);
+    cursor: pointer;
+    white-space: nowrap;
+    transition:
+        color 0.14s ease,
+        background 0.14s ease,
+        border-color 0.14s ease;
+}
+
+.tag-toggle:hover {
+    color: var(--text-1);
+    border-color: var(--line-strong);
+    background: var(--bg-hover);
+}
+
+/* Compact "+" trigger for short lists */
+.tag-add-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    border: 1px solid var(--line-soft);
+    background: transparent;
+    color: var(--text-3);
+    font: 500 14px / 1 var(--font-sans);
+    cursor: pointer;
+    transition:
+        color 0.14s ease,
+        background 0.14s ease,
+        border-color 0.14s ease;
+}
+
+.tag-add-btn:hover {
+    color: var(--text-1);
+    border-color: var(--line-strong);
+    background: var(--bg-hover);
+}
+
+/* Slim inline add field swapped in place of the "+" trigger */
+.tag-inline-input {
+    width: 148px;
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 5px;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--text-1);
+    font: 500 11.5px / 1 var(--font-mono);
+    outline: none;
+    transition: border-color 0.14s ease;
+}
+
+.tag-inline-input:focus {
+    border-color: var(--line-strong);
+}
+
+.tag-inline-input::placeholder {
+    color: var(--text-3);
+}
+
+/* Borderless drawer revealed under a collapsed row */
+.tag-drawer {
+    padding: 2px 0 16px;
+    border-bottom: 1px solid var(--line-soft);
+}
+
+.tag-drawer:last-child {
+    border-bottom: none;
+}
+
+.tag-drawer .tag-list {
+    margin-bottom: 10px;
+}
+
+.tag-drawer-footer {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.tag-drawer-footer .tag-add-row {
+    flex: 1;
+    min-width: 0;
 }
 
 .tag-add-row {
@@ -1755,6 +1900,56 @@ body.platform-unknown .right-area {
 
 .tag-input:focus {
     border-color: var(--line-strong);
+}
+
+/* Password-masked token field with inline reveal + actions */
+.token-control {
+    flex-wrap: nowrap;
+}
+
+.token-field {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.token-input {
+    width: 220px;
+    padding-right: 30px;
+}
+
+.token-control .btn {
+    height: 32px;
+}
+
+.token-control .btn-icon {
+    width: 32px;
+    padding: 0;
+}
+
+.token-reveal {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-3);
+    cursor: pointer;
+    transition:
+        color 0.14s ease,
+        background 0.14s ease;
+}
+
+.token-reveal:hover {
+    color: var(--text-1);
+    background: var(--bg-hover);
 }
 
 /* Proxy row */

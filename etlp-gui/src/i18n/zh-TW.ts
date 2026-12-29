@@ -552,7 +552,7 @@ export const zhTW: typeof zhCN = {
     logs_diag_copied: "已複製診斷資訊",
     logs_diag_none: "暫無近期異常診斷可複製",
     test_connection: "測試連線",
-    sys_trakt_connection: "Trakt 連線",
+    sys_trakt_connection: "Trakt 帳號連接",
     sys_trakt_connection_desc: "使用 Kiseki 內建應用一鍵登入，無需填寫任何金鑰",
     sys_trakt_credentials: "Trakt 憑據",
     sys_trakt_custom_client_desc: "正在使用你在 Trakt 自行註冊的應用憑據",
@@ -616,4 +616,15 @@ export const zhTW: typeof zhCN = {
     onboarding_sync_trakt_code: "若頁面未自動填入代碼：{code}（點擊複製）",
     onboarding_sync_cancel: "取消",
     onboarding_sync_skip_note: "也可以先略過，之後在「同步」裡隨時開啟。",
+
+    // Settings polish
+    field_reveal: "顯示 / 隱藏",
+    tag_expand_more: "+{count} ▾",
+    tag_collapse: "收合 ▴",
+    bgm_test_short: "測試",
+    bgm_group_sync: "匹配與同步",
+    bgm_group_mapping: "自訂條目映射",
+    bgm_group_advanced: "進階",
+    trakt_not_connected_title: "尚未連接 Trakt 帳號",
+    trakt_not_connected_desc: "登入後將自動同步觀看記錄",
 };

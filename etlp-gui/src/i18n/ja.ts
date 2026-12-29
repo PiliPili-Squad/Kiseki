@@ -616,4 +616,15 @@ export const ja: typeof zhCN = {
     onboarding_sync_cancel: "キャンセル",
     onboarding_sync_skip_note:
         "スキップして、あとから「同期」で有効にすることもできます。",
+
+    // Settings polish
+    field_reveal: "表示 / 非表示",
+    tag_expand_more: "+{count} ▾",
+    tag_collapse: "閉じる ▴",
+    bgm_test_short: "テスト",
+    bgm_group_sync: "マッチングと同期",
+    bgm_group_mapping: "カスタム件名マッピング",
+    bgm_group_advanced: "詳細設定",
+    trakt_not_connected_title: "Trakt アカウント未接続",
+    trakt_not_connected_desc: "ログインすると視聴履歴が自動で同期されます",
 };

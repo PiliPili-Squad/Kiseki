@@ -683,6 +683,9 @@ function tagIndexAtPoint(x: number, y: number): number | null {
     return Number.isInteger(idx) ? idx : null;
 }
 
+/** Chips rendered inline on the row before a long list collapses to a drawer. */
+const TAG_ROW_PREVIEW = 4;
+
 function TagListRow({
     label,
     desc,
@@ -702,6 +705,10 @@ function TagListRow({
 }) {
     const t = useI18n();
     const [input, setInput] = useState("");
+    // Long lists show a handful of preview chips on the row and unfold the full
+    // drag-to-reorder list in a drawer; short lists just swap "+" for an input.
+    const [expanded, setExpanded] = useState(false);
+    const [adding, setAdding] = useState(false);
     // Pointer-driven reordering instead of HTML5 drag-and-drop: Tauri's WebView
     // intercepts native drag-and-drop at the OS level, so `dragstart`/`drop`
     // never reach the document. The dragged tag follows the cursor live and
@@ -711,6 +718,11 @@ function TagListRow({
     const [dragDelta, setDragDelta] = useState({ x: 0, y: 0 });
     // Drag-to-reorder is opt-in: only ordered priority lists pass onReorder.
     const reorderable = Boolean(onReorder);
+    const collapsible = tags.length > TAG_ROW_PREVIEW;
+    const drawerOpen = collapsible && expanded;
+    // A list that grew past the preview threshold while the inline field was
+    // open switches to the drawer mode, so drop the stale inline-add state.
+    if (collapsible && adding) setAdding(false);
     const handleAdd = () => {
         const tag = input.trim();
         if (tag && !tags.includes(tag)) {
@@ -807,76 +819,156 @@ function TagListRow({
         }
     }, [tags]);
 
+    // One chip renderer for both the inline preview and the drawer list; only
+    // drawer chips carry the drag hit-testing data attributes.
+    const renderChip = (tag: string, i: number, draggable: boolean) => {
+        const dragging = draggable && dragIndex === i;
+        const over =
+            draggable && dragIndex !== null && dragIndex !== i && overIndex === i;
+        return (
+            <span
+                key={tag}
+                data-tag-index={draggable ? i : undefined}
+                data-tag-key={draggable ? tag : undefined}
+                className={`tag${draggable && reorderable ? " tag-draggable" : ""}${
+                    dragging ? " tag-dragging" : ""
+                }${over ? " tag-over" : ""}`}
+                style={
+                    dragging
+                        ? {
+                              transform: `translate(${dragDelta.x}px, ${dragDelta.y}px)`,
+                              pointerEvents: "none",
+                              position: "relative",
+                              zIndex: 20,
+                          }
+                        : undefined
+                }
+                onPointerDown={
+                    draggable && reorderable ? (e) => startDrag(e, i) : undefined
+                }
+            >
+                {tag}
+                <button
+                    type="button"
+                    className="tag-remove"
+                    title={t("map_remove")}
+                    aria-label={`${t("map_remove")} ${tag}`}
+                    onClick={() => onRemove(i)}
+                >
+                    ×
+                </button>
+            </span>
+        );
+    };
+
+    const collapse = () => {
+        setExpanded(false);
+        setInput("");
+    };
+
     return (
-        <div
-            className="row"
-            style={{ flexDirection: "column", alignItems: "flex-start", gap: 10 }}
-        >
-            <div className="row-label">
-                <div>{label}</div>
-                {desc && <div className="row-desc">{desc}</div>}
+        <>
+            <div className={`row tag-row${drawerOpen ? " tag-row-open" : ""}`}>
+                <div className="row-label">
+                    <div>{label}</div>
+                    {desc && <div className="row-desc">{desc}</div>}
+                </div>
+                <div
+                    className={`row-control tag-row-control${
+                        !collapsible && dragIndex !== null ? " dragging" : ""
+                    }`}
+                    ref={!collapsible ? listRef : undefined}
+                >
+                    {collapsible ? (
+                        <>
+                            {tags
+                                .slice(0, TAG_ROW_PREVIEW)
+                                .map((tag, i) => renderChip(tag, i, false))}
+                            <button
+                                type="button"
+                                className="tag-toggle"
+                                aria-expanded={drawerOpen}
+                                onClick={() =>
+                                    drawerOpen ? collapse() : setExpanded(true)
+                                }
+                            >
+                                {drawerOpen
+                                    ? t("tag_collapse")
+                                    : t("tag_expand_more", {
+                                          count: tags.length - TAG_ROW_PREVIEW,
+                                      })}
+                            </button>
+                        </>
+                    ) : (
+                        <>
+                            {tags.map((tag, i) => renderChip(tag, i, reorderable))}
+                            {adding ? (
+                                <input
+                                    className="tag-inline-input"
+                                    value={input}
+                                    placeholder={placeholder ?? t("add_placeholder")}
+                                    autoFocus
+                                    onChange={(e) => setInput(e.target.value)}
+                                    onBlur={() => {
+                                        if (!input.trim()) {
+                                            setInput("");
+                                            setAdding(false);
+                                        }
+                                    }}
+                                    onKeyDown={(e) => {
+                                        if (e.key === "Enter") handleAdd();
+                                        else if (e.key === "Escape") {
+                                            setInput("");
+                                            setAdding(false);
+                                        }
+                                    }}
+                                />
+                            ) : (
+                                <button
+                                    type="button"
+                                    className="tag-add-btn"
+                                    title={t("add")}
+                                    aria-label={t("add")}
+                                    onClick={() => setAdding(true)}
+                                >
+                                    +
+                                </button>
+                            )}
+                        </>
+                    )}
+                </div>
             </div>
-            <div style={{ width: "100%" }}>
-                {tags.length > 0 && (
+            {drawerOpen && (
+                <div className="tag-drawer">
                     <div
                         className={`tag-list${dragIndex !== null ? " dragging" : ""}`}
                         ref={listRef}
                     >
-                        {tags.map((tag, i) => (
-                            <span
-                                key={tag}
-                                data-tag-index={i}
-                                data-tag-key={tag}
-                                className={`tag${reorderable ? " tag-draggable" : ""}${
-                                    dragIndex === i ? " tag-dragging" : ""
-                                }${
-                                    overIndex === i &&
-                                    dragIndex !== null &&
-                                    dragIndex !== i
-                                        ? " tag-over"
-                                        : ""
-                                }`}
-                                style={
-                                    dragIndex === i
-                                        ? {
-                                              transform: `translate(${dragDelta.x}px, ${dragDelta.y}px)`,
-                                              pointerEvents: "none",
-                                              position: "relative",
-                                              zIndex: 20,
-                                          }
-                                        : undefined
-                                }
-                                onPointerDown={
-                                    reorderable ? (e) => startDrag(e, i) : undefined
-                                }
-                            >
-                                {tag}
-                                <button
-                                    className="tag-remove"
-                                    onClick={() => onRemove(i)}
-                                >
-                                    ×
-                                </button>
-                            </span>
-                        ))}
+                        {tags.map((tag, i) => renderChip(tag, i, true))}
                     </div>
-                )}
-                <div className="tag-add-row">
-                    <input
-                        className="tag-input"
-                        value={input}
-                        placeholder={placeholder ?? t("add_placeholder")}
-                        onChange={(e) => setInput(e.target.value)}
-                        onKeyDown={(e) => {
-                            if (e.key === "Enter") handleAdd();
-                        }}
-                    />
-                    <button className="btn" onClick={handleAdd}>
-                        {t("add")}
-                    </button>
+                    <div className="tag-drawer-footer">
+                        <div className="tag-add-row">
+                            <input
+                                className="tag-input"
+                                value={input}
+                                placeholder={placeholder ?? t("add_placeholder")}
+                                onChange={(e) => setInput(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === "Enter") handleAdd();
+                                    else if (e.key === "Escape") collapse();
+                                }}
+                            />
+                            <button type="button" className="btn" onClick={handleAdd}>
+                                {t("add")}
+                            </button>
+                        </div>
+                        <button type="button" className="btn-text" onClick={collapse}>
+                            {t("tag_collapse")}
+                        </button>
+                    </div>
                 </div>
-            </div>
-        </div>
+            )}
+        </>
     );
 }
 
@@ -2900,19 +2992,110 @@ function useSyncAuth(
     };
 }
 
-function SyncTabHeader({ busy, onRefresh }: { busy: boolean; onRefresh: () => void }) {
-    const t = useI18n();
+/** Eye / eye-with-slash glyph for the masked token field. */
+function EyeIcon({ open }: { open: boolean }) {
     return (
-        <div className="sec-actions">
-            <button
-                className="btn btn-with-icon"
-                title={t("sync_refresh")}
-                onClick={onRefresh}
-                disabled={busy}
-            >
-                <IconRefresh spinning={busy} />
-                <span>{busy ? t("sync_refreshing") : t("sync_refresh")}</span>
-            </button>
+        <svg
+            viewBox="0 0 16 16"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            focusable="false"
+        >
+            <path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4S1.5 8 1.5 8z" />
+            <circle cx="8" cy="8" r="1.8" />
+            {open && <path d="M2.5 13.5l11-11" />}
+        </svg>
+    );
+}
+
+/**
+ * Access Token row: password-masked mono input with an inline reveal toggle,
+ * the compact `测试` authorization probe right beside it, and the refresh-auth
+ * icon button that keeps the browser authorization flow one click away.
+ */
+function BangumiTokenRow({
+    label,
+    desc,
+    value,
+    placeholder,
+    testing,
+    busy,
+    onCommit,
+    onTest,
+    onRefresh,
+}: {
+    label: string;
+    desc?: ReactNode;
+    value: string;
+    placeholder?: string;
+    testing: boolean;
+    busy: boolean;
+    onCommit: (v: string) => void;
+    onTest: () => void;
+    onRefresh: () => void;
+}) {
+    const t = useI18n();
+    const [local, setLocal] = useState(value);
+    const [prevValue, setPrevValue] = useState(value);
+    const [reveal, setReveal] = useState(false);
+    if (prevValue !== value) {
+        setPrevValue(value);
+        setLocal(value);
+    }
+    return (
+        <div className="row">
+            <div className="row-label">
+                <div>{label}</div>
+                {desc && <div className="row-desc">{desc}</div>}
+            </div>
+            <div className="row-control token-control">
+                <div className="token-field">
+                    <input
+                        className="input code token-input"
+                        type={reveal ? "text" : "password"}
+                        value={local}
+                        placeholder={placeholder ?? ""}
+                        autoComplete="off"
+                        spellCheck={false}
+                        onChange={(e) => setLocal(e.target.value)}
+                        onBlur={() => {
+                            if (local !== value) onCommit(local);
+                        }}
+                        onKeyDown={(e) => {
+                            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                        }}
+                    />
+                    <button
+                        type="button"
+                        className="token-reveal"
+                        title={t("field_reveal")}
+                        aria-label={t("field_reveal")}
+                        aria-pressed={reveal}
+                        onClick={() => setReveal((v) => !v)}
+                    >
+                        <EyeIcon open={reveal} />
+                    </button>
+                </div>
+                <button type="button" className="btn" disabled={testing} onClick={onTest}>
+                    {testing ? t("sync_testing") : t("bgm_test_short")}
+                </button>
+                <button
+                    type="button"
+                    className="btn btn-icon"
+                    title={t("sync_refresh")}
+                    aria-label={t("sync_refresh")}
+                    disabled={busy}
+                    onClick={onRefresh}
+                >
+                    <IconRefresh spinning={busy} />
+                </button>
+            </div>
         </div>
     );
 }
@@ -3757,26 +3940,48 @@ function BangumiSection({
         t,
         complete,
     );
+    // The token description carries the bgm.tv generator link; render it as a
+    // real anchor so it opens in the system browser instead of the WebView.
+    const tokenDesc = (() => {
+        const raw = t("sys_bangumi_token_desc");
+        const idx = raw.indexOf(BGM_TOKEN_URL_DISPLAY);
+        if (idx === -1) return raw;
+        return (
+            <>
+                {raw.slice(0, idx)}
+                <a
+                    href={BGM_TOKEN_URL}
+                    onClick={(e) => {
+                        e.preventDefault();
+                        void openUrl(BGM_TOKEN_URL);
+                    }}
+                >
+                    {BGM_TOKEN_URL_DISPLAY}
+                </a>
+                {raw.slice(idx + BGM_TOKEN_URL_DISPLAY.length)}
+            </>
+        );
+    })();
 
     return (
         <>
-            <SyncTabHeader
-                busy={auth.busy}
-                onRefresh={() => void auth.onRefreshClick()}
-            />
-
-            <div className="settings-group">
-                <div className="settings-note" style={{ paddingTop: 0 }}>
-                    {t("sys_bangumi_sync_note")}
-                </div>
-            </div>
-
             <div className="settings-group">
                 <ToggleRow
                     label={t("sys_bangumi_enabled")}
                     desc={t("sys_bangumi_enabled_desc")}
                     checked={cfg.bangumi_enabled}
                     onChange={(v) => update("bangumi", "enabled", v)}
+                />
+                <BangumiTokenRow
+                    label={t("sys_bangumi_token")}
+                    desc={tokenDesc}
+                    value={cfg.bangumi_access_token}
+                    placeholder={t("sys_bangumi_token_placeholder")}
+                    testing={auth.testing}
+                    busy={auth.busy}
+                    onCommit={(v) => update("bangumi", "access_token", v)}
+                    onTest={() => void auth.doTest()}
+                    onRefresh={() => void auth.onRefreshClick()}
                 />
                 <TagListRow
                     label={t("sys_bangumi_host")}
@@ -3800,6 +4005,10 @@ function BangumiSection({
                         )
                     }
                 />
+            </div>
+
+            <div className="sec-k">{t("bgm_group_sync")}</div>
+            <div className="settings-group">
                 <InputRow
                     label={t("sys_bangumi_user")}
                     desc={t("sys_bangumi_user_desc")}
@@ -3807,33 +4016,6 @@ function BangumiSection({
                     placeholder={t("sys_bangumi_user_placeholder")}
                     mono
                     onCommit={(v) => update("bangumi", "username", v)}
-                />
-                <InputRow
-                    label={t("sys_bangumi_token")}
-                    desc={(() => {
-                        const raw = t("sys_bangumi_token_desc");
-                        const idx = raw.indexOf(BGM_TOKEN_URL_DISPLAY);
-                        if (idx === -1) return raw;
-                        return (
-                            <>
-                                {raw.slice(0, idx)}
-                                <a
-                                    href={BGM_TOKEN_URL}
-                                    onClick={(e) => {
-                                        e.preventDefault();
-                                        void openUrl(BGM_TOKEN_URL);
-                                    }}
-                                >
-                                    {BGM_TOKEN_URL_DISPLAY}
-                                </a>
-                                {raw.slice(idx + BGM_TOKEN_URL_DISPLAY.length)}
-                            </>
-                        );
-                    })()}
-                    value={cfg.bangumi_access_token}
-                    placeholder={t("sys_bangumi_token_placeholder")}
-                    mono
-                    onCommit={(v) => update("bangumi", "access_token", v)}
                 />
                 <ToggleRow
                     label={t("sys_bangumi_private")}
@@ -3877,15 +4059,6 @@ function BangumiSection({
                     mono
                     onCommit={(v) => update("bangumi", "genres", v)}
                 />
-                <GroupedSubjectMap
-                    label={t("sys_bangumi_map")}
-                    desc={t("sys_bangumi_map_desc")}
-                    items={cfg.bangumi_subject_map}
-                    onUpdate={(newItems) => update("bangumi", "subject_map", newItems)}
-                    addToast={addToast}
-                    pendingMappingJump={pendingMappingJump}
-                    onConsumeMappingJump={onConsumeMappingJump}
-                />
                 <ToggleRow
                     label={t("sys_bangumi_dup")}
                     desc={t("sys_bangumi_dup_desc")}
@@ -3902,16 +4075,23 @@ function BangumiSection({
                     onCommit={(v) => update("bangumi", "duplicate_throttle_secs", v)}
                     onClamp={() => addToast(t("sys_bangumi_dup_throttle_invalid"), true)}
                 />
-                <ButtonRow
-                    label={t("sync_test")}
-                    desc={t("sync_test_desc")}
-                    button={auth.testing ? t("sync_testing") : t("sync_test")}
-                    onClick={() => void auth.doTest()}
+            </div>
+
+            <div className="sec-k">{t("bgm_group_mapping")}</div>
+            <div className="settings-group">
+                <GroupedSubjectMap
+                    label={t("sys_bangumi_map")}
+                    desc={t("sys_bangumi_map_desc")}
+                    items={cfg.bangumi_subject_map}
+                    onUpdate={(newItems) => update("bangumi", "subject_map", newItems)}
+                    addToast={addToast}
+                    pendingMappingJump={pendingMappingJump}
+                    onConsumeMappingJump={onConsumeMappingJump}
                 />
             </div>
 
-            <div className="settings-group" style={{ paddingTop: 14 }}>
-                <div className="settings-group-title">{t("sys_tmdb")}</div>
+            <div className="sec-k">{t("sys_tmdb")}</div>
+            <div className="settings-group">
                 <InputRow
                     label={t("sys_tmdb_key")}
                     desc={
@@ -4214,12 +4394,61 @@ function TraktSection({
     return (
         <>
             <div className="settings-group">
-                <div className="settings-note" style={{ paddingTop: 0 }}>
-                    {t("sys_trakt_sync_note")}
+                {/* One-click Trakt connection */}
+                <div className="row">
+                    <div className="row-label">
+                        <div>{t("sys_trakt_connection")}</div>
+                        <div className="row-desc">
+                            {authorized ? connectedLabel : t("trakt_not_connected_title")}
+                        </div>
+                    </div>
+                    <div className="row-control">
+                        {awaiting ? (
+                            <>
+                                <button type="button" className="btn" disabled>
+                                    {t("trakt_login_waiting")}
+                                </button>
+                                <button
+                                    type="button"
+                                    className="btn-text"
+                                    onClick={() => void cancelLogin()}
+                                >
+                                    {t("trakt_login_cancel")}
+                                </button>
+                            </>
+                        ) : authorized ? (
+                            <>
+                                <button
+                                    type="button"
+                                    className="btn-text"
+                                    disabled={starting}
+                                    onClick={() => void startLogin()}
+                                >
+                                    {t("trakt_reauth")}
+                                </button>
+                                <button
+                                    type="button"
+                                    className="btn-text"
+                                    disabled={testing}
+                                    onClick={() => void testAuth()}
+                                >
+                                    {testing ? t("sync_testing") : t("test_connection")}
+                                </button>
+                            </>
+                        ) : (
+                            <button
+                                type="button"
+                                className="btn btn-ink"
+                                title={t("trakt_not_connected_desc")}
+                                disabled={starting}
+                                onClick={() => void startLogin()}
+                            >
+                                {t("trakt_login")}
+                            </button>
+                        )}
+                    </div>
                 </div>
-            </div>
 
-            <div className="settings-group">
                 <ToggleRow
                     label={t("sys_trakt_enabled")}
                     desc={t("sys_trakt_enabled_desc")}
@@ -4248,59 +4477,6 @@ function TraktSection({
                         )
                     }
                 />
-
-                {/* One-click Trakt connection */}
-                <div className="row">
-                    <div className="row-label">
-                        <div>{t("sys_trakt_connection")}</div>
-                        <div className="row-desc">{t("sys_trakt_connection_desc")}</div>
-                    </div>
-                    <div className="row-control">
-                        {awaiting ? (
-                            <>
-                                <button type="button" className="btn" disabled>
-                                    {t("trakt_login_waiting")}
-                                </button>
-                                <button
-                                    type="button"
-                                    className="btn-text"
-                                    onClick={() => void cancelLogin()}
-                                >
-                                    {t("trakt_login_cancel")}
-                                </button>
-                            </>
-                        ) : authorized ? (
-                            <>
-                                <span className="trakt-state">{connectedLabel}</span>
-                                <button
-                                    type="button"
-                                    className="btn-text"
-                                    disabled={starting}
-                                    onClick={() => void startLogin()}
-                                >
-                                    {t("trakt_reauth")}
-                                </button>
-                                <button
-                                    type="button"
-                                    className="btn-text"
-                                    disabled={testing}
-                                    onClick={() => void testAuth()}
-                                >
-                                    {testing ? t("sync_testing") : t("test_connection")}
-                                </button>
-                            </>
-                        ) : (
-                            <button
-                                type="button"
-                                className="btn btn-ink"
-                                disabled={starting}
-                                onClick={() => void startLogin()}
-                            >
-                                {t("trakt_login")}
-                            </button>
-                        )}
-                    </div>
-                </div>
 
                 {awaiting && deviceCode && (
                     <button
