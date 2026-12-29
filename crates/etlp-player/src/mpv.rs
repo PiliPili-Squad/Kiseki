@@ -4,7 +4,7 @@
 //! connection. Typed command methods (`time_pos`, `set_chapter_list`, …)
 //! build on the raw JSON IPC implemented in [`crate::transport`].
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use etlp_core::{IntroMarkers, MediaChapter, Subtitle};
 use serde::{Deserialize, Serialize};
@@ -30,20 +30,30 @@ pub enum PlayerError {
     /// Could not connect to mpv IPC after all retry attempts.
     #[error("failed to connect to mpv IPC after retries")]
     ConnectTimeout,
+    /// The mpv process exited before the IPC handshake completed.
+    #[error("mpv process exited before IPC handshake completed")]
+    ChildExited,
+    /// The connected mpv reported a different PID than the spawned child.
+    #[error("mpv IPC PID mismatch: expected {expected}, got {actual:?}")]
+    PidMismatch { expected: u32, actual: Option<u64> },
+    /// A configured static IPC endpoint is already accepting connections.
+    #[error("mpv IPC endpoint is already in use: {0}")]
+    IpcEndpointInUse(String),
 }
 
 // ── IPC socket path ───────────────────────────────────────────────────────────
 
-/// Cycling slot counter (0..25, wraps).
-static NEXT_SLOT: AtomicUsize = AtomicUsize::new(0);
-const SLOT_COUNT: usize = 25;
+/// Process-local monotonic instance counter for globally unique IPC paths.
+static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(0);
 
 /// Platform-specific mpv IPC socket / named-pipe path.
 ///
-/// Unix:    `/tmp/pipe_name<X>.pipe`
-/// Windows: `\\.\pipe\pipe_name<X>`
+/// Unix:    `/tmp/pipe_name_<pid>_<seq>_<nanos>.pipe`
+/// Windows: `\\.\pipe\pipe_name_<pid>_<seq>_<nanos>`
 ///
-/// where `<X>` is a letter A–Y rotated across up to 25 concurrent instances.
+/// The PID, per-process monotonic sequence and timestamp make every generated
+/// path globally unique across restarts and concurrent instances, so a new
+/// mpv can never collide with a socket still owned by an old or recovered one.
 #[derive(Debug, Clone)]
 pub struct IpcPath {
     /// Full path passed to `--input-ipc-server` and to `MpvClient::connect`.
@@ -51,16 +61,19 @@ pub struct IpcPath {
 }
 
 impl IpcPath {
-    /// Generate a new, unused socket path.
+    /// Generate a new, globally unique socket path.
     pub fn generate() -> Self {
-        let slot = NEXT_SLOT.fetch_add(1, Ordering::Relaxed) % SLOT_COUNT;
-        let suffix = char::from(b'A' + slot as u8);
+        let seq = NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
 
         #[cfg(unix)]
         {
             Self {
                 path: std::path::PathBuf::from(format!(
-                    "/tmp/pipe_name{suffix}.pipe"
+                    "/tmp/pipe_name_{pid}_{seq}_{nanos}.pipe"
                 )),
             }
         }
@@ -68,7 +81,7 @@ impl IpcPath {
         {
             Self {
                 path: std::path::PathBuf::from(format!(
-                    r"\\.\pipe\pipe_name{suffix}"
+                    r"\\.\pipe\pipe_name_{pid}_{seq}_{nanos}"
                 )),
             }
         }
@@ -316,13 +329,21 @@ pub struct LaunchArgs {
 
 // ── Command-line builder ──────────────────────────────────────────────────────
 
+/// Lowercased executable file name (parent directories ignored).
+fn exe_file_name_lower(path: &str) -> String {
+    path.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+        .to_lowercase()
+}
+
 /// Build the mpv argument list (without the executable path itself).
 ///
 /// Pure function — easy to unit-test without spawning a process.
 pub fn build_args(args: &LaunchArgs, ipc: &IpcPath) -> Vec<String> {
-    let exe_lower = args.exe.to_lowercase();
-    let is_iina = exe_lower.contains("iina");
-    let is_mpvnet = exe_lower.contains("mpvnet");
+    let exe_name = exe_file_name_lower(&args.exe);
+    let is_iina = exe_name.contains("iina");
+    let is_mpvnet = exe_name.contains("mpvnet");
     let is_darwin = cfg!(target_os = "macos");
 
     // In playlist mode use --playlist=<file> so that --playlist-start=N
@@ -498,6 +519,42 @@ pub async fn connect_with_retry(
 
 // ── MpvHandle ─────────────────────────────────────────────────────────────────
 
+/// Return `true` when `exe_path` is a wrapper/launcher whose spawned child PID
+/// may differ from the process owning mpv's IPC endpoint.
+fn is_launcher_exe(exe_path: &str) -> bool {
+    let exe_name = exe_file_name_lower(exe_path);
+    exe_name.contains("iina")
+        || exe_name.contains("mpvnet")
+        || exe_name == "mpv.com"
+}
+
+/// Kill and reap a spawned child after a failed handshake.
+fn kill_and_reap(child: &mut std::process::Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Verify that the connected mpv instance is the process with `expected_pid`.
+async fn verify_mpv_pid(
+    client: &MpvClient,
+    expected_pid: u32,
+) -> Result<(), PlayerError> {
+    let actual = client
+        .command("get_property", &[json!("pid")])
+        .await
+        .ok()
+        .flatten()
+        .and_then(|v| v.as_u64());
+    if actual == Some(u64::from(expected_pid)) {
+        Ok(())
+    } else {
+        Err(PlayerError::PidMismatch {
+            expected: expected_pid,
+            actual,
+        })
+    }
+}
+
 /// A running mpv instance: spawned OS process + live IPC connection.
 pub struct MpvHandle {
     /// The IPC client — use directly for raw commands not covered by the typed API.
@@ -525,8 +582,20 @@ impl MpvHandle {
             Some(p) => IpcPath::from_static(p),
             None => IpcPath::generate(),
         };
+        // A static IPC path may still be owned by an mpv from a previous
+        // Kiseki process (mpv intentionally survives restarts). Reject an
+        // already-live endpoint before spawning so launcher exes (IINA,
+        // mpv.net, mpv.com), whose child PID cannot be compared with the
+        // endpoint owner's PID, can never hijack an older player.
+        if args.static_ipc.is_some()
+            && MpvClient::connect(&ipc.path, None).await.is_ok()
+        {
+            return Err(PlayerError::IpcEndpointInUse(
+                ipc.path.display().to_string(),
+            ));
+        }
         let cmd_args = build_args(&args, &ipc);
-        let child = std::process::Command::new(&args.exe)
+        let mut child = std::process::Command::new(&args.exe)
             .args(&cmd_args)
             // Detach stdin too: an inherited stdin makes iina-cli believe a file
             // is being piped in and open `stdin` instead of our media file.
@@ -535,11 +604,51 @@ impl MpvHandle {
             .stderr(std::process::Stdio::null())
             .spawn()?;
 
-        let is_iina = args.exe.to_lowercase().contains("iina");
-        let is_mpvnet = args.exe.to_lowercase().contains("mpvnet");
+        let exe_name = exe_file_name_lower(&args.exe);
+        let is_iina = exe_name.contains("iina");
+        let is_mpvnet = exe_name.contains("mpvnet");
+        // iina-cli / mpv.net / mpv.com are launchers: they may hand off to
+        // another process (IINA app / mpv.exe) whose PID owns the IPC endpoint
+        // and may exit themselves, so their child PID cannot be compared with
+        // mpv's reported pid. Generated IPC paths are globally unique, so
+        // skipping the PID handshake for these launchers cannot reconnect an
+        // old player.
+        let is_launcher = is_launcher_exe(&args.exe);
 
         let client =
-            connect_with_retry(&ipc.path, args.event_handler.clone()).await?;
+            match connect_with_retry(&ipc.path, args.event_handler.clone())
+                .await
+            {
+                Ok(client) => client,
+                Err(err) => {
+                    kill_and_reap(&mut child);
+                    return Err(err);
+                }
+            };
+
+        // For generated IPC paths uniqueness already guarantees we cannot
+        // attach to an older player, and wrappers/shims may spawn the real mpv
+        // as a child with a different PID. Static endpoints were pre-checked
+        // for an existing owner above; non-launcher processes still verify the
+        // connected PID against the spawned child.
+        let needs_pid_check = args.static_ipc.is_some() && !is_launcher;
+        if needs_pid_check {
+            match child.try_wait() {
+                Ok(Some(_)) => {
+                    kill_and_reap(&mut child);
+                    return Err(PlayerError::ChildExited);
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    kill_and_reap(&mut child);
+                    return Err(err.into());
+                }
+            }
+            if let Err(err) = verify_mpv_pid(&client, child.id()).await {
+                kill_and_reap(&mut child);
+                return Err(err);
+            }
+        }
 
         let handle = Self {
             client,
@@ -596,6 +705,17 @@ impl MpvHandle {
     #[must_use]
     pub fn pid(&self) -> Option<u32> {
         self.child.as_ref().map(std::process::Child::id)
+    }
+}
+
+impl Drop for MpvHandle {
+    fn drop(&mut self) {
+        // Reap only an already-exited child. A still-running mpv is left
+        // orphaned on purpose: it must survive etlp restarts so
+        // `recover_active_sessions` can reconnect to it.
+        if let Some(child) = self.child.as_mut() {
+            let _ = child.try_wait();
+        }
     }
 }
 
@@ -950,13 +1070,84 @@ mod tests {
         assert_ne!(a.path, b.path);
     }
 
+    #[test]
+    fn ipc_path_many_generates_are_unique() {
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..256 {
+            let path = IpcPath::generate().path;
+            assert!(seen.insert(path.clone()), "duplicate IPC path: {path:?}");
+        }
+    }
+
+    #[test]
+    fn ipc_path_includes_pid() {
+        let p = IpcPath::generate();
+        let s = p.path.to_string_lossy();
+        let pid = std::process::id().to_string();
+        assert!(s.contains(&format!("_{pid}_")), "path {s} lacks pid {pid}");
+    }
+
     #[cfg(unix)]
     #[test]
     fn ipc_path_unix_format() {
         let p = IpcPath::generate();
         let s = p.path.to_string_lossy();
-        assert!(s.starts_with("/tmp/pipe_name"));
+        assert!(s.starts_with("/tmp/pipe_name_"));
         assert!(s.ends_with(".pipe"));
+        // Must fit in sockaddr_un's short path limit with room to spare.
+        assert!(s.len() < 100, "unix IPC path too long: {s}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ipc_path_windows_format() {
+        let p = IpcPath::generate();
+        let s = p.path.to_string_lossy();
+        assert!(s.starts_with(r"\\.\pipe\pipe_name_"));
+        assert!(!s.contains('/'));
+    }
+
+    // ── PID verification ──────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn verify_mpv_pid_accepts_matching_pid() {
+        let (handle, server) = make_handle();
+        serve_n(server, 1, |_| json!(4242)).await;
+        verify_mpv_pid(&handle.client, 4242)
+            .await
+            .expect("matching pid must pass");
+    }
+
+    #[tokio::test]
+    async fn verify_mpv_pid_rejects_mismatched_pid() {
+        let (handle, server) = make_handle();
+        serve_n(server, 1, |_| json!(1111)).await;
+        let err = verify_mpv_pid(&handle.client, 4242)
+            .await
+            .expect_err("mismatched pid must be rejected");
+        assert!(matches!(
+            err,
+            PlayerError::PidMismatch {
+                expected: 4242,
+                actual: Some(1111)
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn verify_mpv_pid_rejects_unavailable_pid() {
+        let (handle, server) = make_handle();
+        serve_n(server, 1, |_| json!(null)).await;
+        let err = verify_mpv_pid(&handle.client, 4242)
+            .await
+            .expect_err("missing pid must be rejected");
+        assert!(matches!(
+            err,
+            PlayerError::PidMismatch {
+                expected: 4242,
+                actual: None
+            }
+        ));
     }
 
     // ── Chapter ───────────────────────────────────────────────────────────────
@@ -1204,6 +1395,15 @@ mod tests {
         let cmd = build_args(&args, &ipc);
         assert!(cmd.iter().any(|s| s == "--no-stdin"));
         assert!(!cmd.join(" ").contains("--mpv-no-stdin"));
+    }
+
+    #[test]
+    fn build_args_iina_lookalike_parent_dir_is_plain_mpv() {
+        let mut args = default_launch();
+        args.exe = r"/home/iina/bin/mpv".into();
+        let out = build_args(&args, &IpcPath::generate());
+        assert!(!out.iter().any(|a| a.starts_with("--mpv-")));
+        assert!(!out.iter().any(|a| a == "--no-stdin"));
     }
 
     #[test]
@@ -1581,5 +1781,18 @@ mod tests {
         assert_eq!(cmd1.first().and_then(Value::as_str), Some("set_property"));
         assert_eq!(cmd1.get(1).and_then(Value::as_str), Some("start"));
         assert_eq!(cmd1.get(2).and_then(Value::as_str), Some("none"));
+    }
+
+    #[test]
+    fn launcher_exe_exempts_wrappers_only() {
+        assert!(is_launcher_exe("iina-cli"));
+        assert!(is_launcher_exe(
+            "/Applications/IINA.app/Contents/MacOS/iina-cli"
+        ));
+        assert!(is_launcher_exe(r"C:\Program Files\mpv.net\mpvnet.exe"));
+        assert!(is_launcher_exe("mpvnet"));
+        assert!(is_launcher_exe(r"D:\mpv\mpv.com"));
+        assert!(!is_launcher_exe(r"D:\mpv\mpv.exe"));
+        assert!(!is_launcher_exe("/usr/bin/mpv"));
     }
 }

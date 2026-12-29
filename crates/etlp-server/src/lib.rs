@@ -15,7 +15,7 @@ pub mod state;
 pub mod sync_notify;
 
 pub use error::{Result, ServerError};
-pub use router::build_router;
+pub use router::{build_router, build_router_for_bind};
 pub use state::{AppState, SharedState};
 pub use sync_notify::{
     BangumiSyncDiagnostic, FormattedNotification, SyncBatchSummary,

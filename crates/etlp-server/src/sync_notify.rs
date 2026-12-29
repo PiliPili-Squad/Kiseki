@@ -496,6 +496,56 @@ pub const REASON_TRAKT_UNMATCHED: &str = "未匹配到条目";
 /// Bangumi ID mapping cannot fix a missing media-server item).
 pub const REASON_MEDIA_SERVER_NOT_FOUND: &str = "媒体服务器条目不存在";
 
+/// English display forms for the stored Chinese reason vocabulary produced by
+/// [`classify_sync_error`], [`classify_media_server_error`], and the
+/// `REASON_*` constants.
+const REASON_TRANSLATIONS: &[(&str, &str)] = &[
+    ("认证已过期", "Authentication expired"),
+    ("请求超时", "Request timed out"),
+    ("网络错误", "Network error"),
+    (
+        "未匹配到条目（可加 ID 映射）",
+        "No matching item (add an ID mapping)",
+    ),
+    ("未匹配到条目", "No matching item"),
+    ("媒体服务器条目不存在", "Media server item not found"),
+    ("服务端错误", "Server error"),
+    ("请求失败", "Request failed"),
+    ("响应解析失败", "Failed to parse response"),
+    ("本地读写失败", "Local read/write failed"),
+];
+
+fn translate_reason_segment(segment: &str) -> Option<&'static str> {
+    let trimmed = segment.trim();
+    REASON_TRANSLATIONS
+        .iter()
+        .find(|(zh, _)| *zh == trimmed)
+        .map(|(_, en)| *en)
+}
+
+/// Render a stored failure/partial reason for display without mutating the
+/// persisted record. Chinese notifications keep the original wording; English
+/// notifications translate the known Chinese reason vocabulary, including
+/// `" / "`-joined multi-reason strings.
+fn display_reason(reason: &str, chinese: bool) -> String {
+    if chinese {
+        return reason.to_owned();
+    }
+    if let Some(en) = translate_reason_segment(reason) {
+        return en.to_owned();
+    }
+    if reason.contains(" / ") {
+        return reason
+            .split(" / ")
+            .map(|part| {
+                translate_reason_segment(part).unwrap_or_else(|| part.trim())
+            })
+            .collect::<Vec<_>>()
+            .join(" / ");
+    }
+    reason.to_owned()
+}
+
 /// Compress positive episode indices into sorted, deduplicated range segments
 /// (e.g. `[1, 2, 3, 5, 6]` → `["E1–E3", "E5–E6"]`).
 fn episode_range_segments(indices: &[i64]) -> (Vec<String>, usize) {
@@ -1183,7 +1233,7 @@ fn format_bgm_toast_line(
                 }
             }
             text.push_str(" · ");
-            text.push_str(reason);
+            text.push_str(&display_reason(reason, chinese));
             Some(text)
         }
         SyncOutcome::Failed {
@@ -1191,6 +1241,7 @@ fn format_bgm_toast_line(
             reason,
             ..
         } => {
+            let reason = display_reason(reason, chinese);
             let show_target = !single_show
                 || same_show_multi_season
                 || (!target_title.is_empty()
@@ -1327,6 +1378,7 @@ fn format_trakt_toast_line(
             reason,
             ..
         } => {
+            let reason = display_reason(reason, chinese);
             let mut parts = Vec::new();
             let prefix = scope_prefix(target_title);
             if !prefix.is_empty() {
@@ -1357,6 +1409,7 @@ fn format_trakt_toast_line(
             reason,
             ..
         } => {
+            let reason = display_reason(reason, chinese);
             if !single_show && !target_title.is_empty() {
                 Some(format!("Trakt ✗ {target_title} · {reason}"))
             } else if let Some(season) =
@@ -2657,5 +2710,107 @@ mod tests {
         assert!(!diag.title_search_fallback);
         assert_eq!(diag.timestamp_ms, 0);
         Ok(())
+    }
+
+    #[test]
+    fn known_chinese_reasons_translate_only_when_english_requested() {
+        for (zh, en) in super::REASON_TRANSLATIONS {
+            let english = super::display_reason(zh, false);
+            assert_eq!(english, *en);
+            assert!(!english.contains(*zh));
+            assert_eq!(super::display_reason(zh, true), *zh);
+        }
+        assert_eq!(
+            super::display_reason("请求超时 / 认证已过期", false),
+            "Request timed out / Authentication expired"
+        );
+        assert_eq!(
+            super::display_reason("unknown reason", false),
+            "unknown reason"
+        );
+        assert_eq!(
+            super::display_reason("请求超时 / 认证已过期", true),
+            "请求超时 / 认证已过期"
+        );
+    }
+
+    #[test]
+    fn english_notification_translates_failed_reasons_without_changing_record()
+    {
+        let record = super::SyncRecord {
+            id: 1,
+            bangumi_diagnostic: None,
+            timestamp_ms: 0,
+            title: "Show S1".to_owned(),
+            series_title: "Show".to_owned(),
+            season_label: Some("S1".to_owned()),
+            watched_summary: "E1".to_owned(),
+            backfill_count: 0,
+            is_movie: false,
+            results: vec![
+                super::SyncPlatformResult {
+                    platform: super::SyncPlatform::Bangumi,
+                    outcome: super::SyncOutcome::Failed {
+                        target_title: "Show".to_owned(),
+                        reason: "未匹配到条目（可加 ID 映射）".to_owned(),
+                        url: None,
+                        open_mapping: true,
+                        mapping_hint: None,
+                        search_url: None,
+                    },
+                },
+                super::SyncPlatformResult {
+                    platform: super::SyncPlatform::Trakt,
+                    outcome: super::SyncOutcome::Failed {
+                        target_title: "Show".to_owned(),
+                        reason: "请求超时 / 认证已过期".to_owned(),
+                        url: None,
+                        open_mapping: false,
+                        mapping_hint: None,
+                        search_url: None,
+                    },
+                },
+            ],
+        };
+        let batch = super::SyncBatchSummary {
+            timestamp_ms: 0,
+            items: vec![record],
+        };
+
+        let en =
+            format_notification(&batch, SyncNotifyMode::FailureOnly, false)
+                .unwrap();
+        assert!(
+            en.body.contains("No matching item (add an ID mapping)"),
+            "body was: {}",
+            en.body
+        );
+        assert!(
+            en.body
+                .contains("Request timed out / Authentication expired"),
+            "body was: {}",
+            en.body
+        );
+        for zh in ["未匹配到条目", "请求超时", "认证已过期"] {
+            assert!(!en.body.contains(zh), "body was: {}", en.body);
+        }
+
+        // The stored record keeps its original Chinese reason, and the Chinese
+        // notification wording is unchanged.
+        let stored_reason = batch
+            .items
+            .first()
+            .and_then(|r| r.results.first())
+            .and_then(|r| match &r.outcome {
+                super::SyncOutcome::Failed { reason, .. } => {
+                    Some(reason.as_str())
+                }
+                _ => None,
+            });
+        assert_eq!(stored_reason, Some("未匹配到条目（可加 ID 映射）"));
+        let zh = format_notification(&batch, SyncNotifyMode::FailureOnly, true)
+            .unwrap();
+        assert!(zh.body.contains("未匹配到条目（可加 ID 映射）"));
+        assert!(zh.body.contains("请求超时 / 认证已过期"));
     }
 }

@@ -23,9 +23,9 @@ pub struct Cli {
     #[arg(long, default_value = "127.0.0.1")]
     pub host: String,
 
-    /// HTTP listen port.
-    #[arg(long, short = 'p', default_value_t = 58000)]
-    pub port: u16,
+    /// HTTP listen port (overrides `[server].listen_port`; defaults to 58000).
+    #[arg(long, short = 'p', value_name = "PORT")]
+    pub port: Option<u16>,
 
     #[command(subcommand)]
     pub command: Option<Commands>,
@@ -48,4 +48,28 @@ pub enum Commands {
         #[arg(long)]
         token: Option<String>,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser as _;
+
+    use super::Cli;
+
+    #[test]
+    fn port_defaults_to_none_for_config_fallback() {
+        let cli = Cli::try_parse_from(["kiseki"]).expect("parse cli");
+        assert_eq!(cli.port, None);
+    }
+
+    #[test]
+    fn explicit_port_overrides_config() {
+        let cli = Cli::try_parse_from(["kiseki", "--port", "58123"])
+            .expect("parse cli");
+        assert_eq!(cli.port, Some(58_123));
+
+        let cli = Cli::try_parse_from(["kiseki", "-p", "1234"])
+            .expect("parse cli short");
+        assert_eq!(cli.port, Some(1234));
+    }
 }

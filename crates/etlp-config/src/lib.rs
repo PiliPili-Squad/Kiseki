@@ -6,6 +6,7 @@
 
 pub mod matching;
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -164,16 +165,20 @@ pub struct DevSection {
     pub subtitle_priority: Vec<String>,
     /// Prepend the server title to the player window title.
     pub pretty_title: bool,
-    /// Disable the playlist when the current episode is the last one.
-    pub last_ep_disable_playlist: bool,
     /// Fill remaining playlist slots using `version_prefer` order.
     pub version_prefer_for_playlist: bool,
-    /// Bearer token required by `GET /send_media_file`; absent disables auth.
+    /// Bearer token required by `GET /send_media_file`; absent or empty makes
+    /// the endpoint reject requests.
     pub http_server_token: Option<String>,
     /// Optional base URL of a remote `etlp` server (e.g. `http://192.168.1.2:58000`)
     /// used by `POST /playMediaFile` to fall back to `/send_media_file` when the
     /// translated local file does not exist on disk.
     pub server_side_href: Option<String>,
+    /// Extra hostnames accepted in the local HTTP server's `Host` header
+    /// (loopback names and IP literals are always accepted). Useful when the
+    /// server is accessed through a LAN / mDNS / Tailscale hostname.
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
     /// Ordered keywords for cross-version subtitle fallback extraction.
     ///
     /// When the selected media version has no subtitle, etlp scans other
@@ -228,10 +233,10 @@ impl Default for DevSection {
             version_prefer: Vec::new(),
             subtitle_priority: Vec::new(),
             pretty_title: true,
-            last_ep_disable_playlist: false,
             version_prefer_for_playlist: true,
             http_server_token: None,
             server_side_href: None,
+            allowed_hosts: Vec::new(),
             sub_extract_priority: Vec::new(),
             media_title_translate: String::new(),
             user_agent: None,
@@ -605,7 +610,8 @@ pub struct BangumiSection {
     /// Master switch for Bangumi synchronization. Defaults to enabled.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Comma-separated host keywords that enable the sync; empty disables it.
+    /// Comma-separated host keywords that enable the sync. Defaults to `.`
+    /// (all hosts); an explicit empty string disables the sync.
     pub enable_host: String,
     /// bgm.tv username or UID used to read the user's own collection.
     pub username: String,
@@ -684,7 +690,7 @@ impl Default for BangumiSection {
     fn default() -> Self {
         Self {
             enabled: true,
-            enable_host: String::new(),
+            enable_host: ".".to_owned(),
             username: String::new(),
             access_token: String::new(),
             private: true,
@@ -774,21 +780,25 @@ pub fn existing_config_path(dir: &Path) -> Option<PathBuf> {
 /// [`Config::load_file`] tolerates a BOM, the round-trip is lossless on every
 /// OS — a config saved on Windows still parses on macOS/Linux and vice versa.
 pub fn write_config_str(path: &Path, content: &str) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(dir)?;
+
     let body = content.strip_prefix('\u{feff}').unwrap_or(content);
+    let mut bytes = Vec::with_capacity(body.len() + 3);
     #[cfg(target_os = "windows")]
-    {
-        let mut bytes = Vec::with_capacity(body.len() + 3);
-        bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
-        bytes.extend_from_slice(body.as_bytes());
-        std::fs::write(path, bytes)
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        std::fs::write(path, body)
-    }
+    bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    bytes.extend_from_slice(body.as_bytes());
+
+    // Write to a sibling temp file and atomically replace the target so a
+    // crash or failed write never leaves a truncated/corrupt config behind.
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(&bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|e| e.error)?;
+    Ok(())
 }
 
 impl Config {
@@ -867,6 +877,13 @@ impl Config {
             server.listen_port.clamp(LISTEN_PORT_MIN, LISTEN_PORT_MAX);
 
         let mut dev = raw.dev;
+        if dev
+            .player_path
+            .as_deref()
+            .is_some_and(|p| p.trim().is_empty())
+        {
+            dev.player_path = None;
+        }
         dev.log_max_size_mb = dev
             .log_max_size_mb
             .clamp(LOG_MAX_SIZE_MB_MIN, LOG_MAX_SIZE_MB_MAX);
@@ -1002,7 +1019,7 @@ speed_dummy = 1.5
         );
         // bangumi defaults
         assert!(cfg.bangumi.enabled);
-        assert!(cfg.bangumi.enable_host.is_empty());
+        assert_eq!(cfg.bangumi.enable_host, ".");
         assert!(cfg.bangumi.access_token.is_empty());
         assert!(cfg.bangumi.private);
         assert_eq!(cfg.bangumi.genres, "动画|anime");
@@ -1161,6 +1178,38 @@ speed_dummy = 1.5
     }
 
     #[test]
+    fn bangumi_enable_host_empty_disables() {
+        let dir = tempdir().expect("tempdir");
+        write_config(
+            dir.path(),
+            "config.toml",
+            "[bangumi]\nenable_host = \"\"\n",
+        );
+        let cfg = Config::load_from_dir(dir.path()).expect("load");
+        assert!(cfg.bangumi.enable_host.is_empty());
+    }
+
+    #[test]
+    fn blank_player_path_is_normalized_to_none() {
+        let dir = tempdir().expect("tempdir");
+        write_config(
+            dir.path(),
+            "config.toml",
+            "[dev]\nplayer_path = \"  \\t \"\n",
+        );
+        let cfg = Config::load_from_dir(dir.path()).expect("load blank");
+        assert_eq!(cfg.dev.player_path, None);
+
+        write_config(
+            dir.path(),
+            "config.toml",
+            "[dev]\nplayer_path = \"/opt/mpv\"\n",
+        );
+        let cfg = Config::load_from_dir(dir.path()).expect("load path");
+        assert_eq!(cfg.dev.player_path.as_deref(), Some("/opt/mpv"));
+    }
+
+    #[test]
     fn bangumi_section_parses_custom_values() {
         let dir = tempdir().expect("tempdir");
         write_config(
@@ -1190,6 +1239,23 @@ speed_dummy = 1.5
         write_config(dir.path(), "config.toml", &body);
         let cfg = Config::load_from_dir(dir.path()).expect("load bom");
         assert_eq!(cfg.emby.player, "mpv");
+    }
+
+    #[test]
+    fn write_config_str_replaces_existing_file() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        write_config_str(&path, "[emby]\nplayer = \"mpv\"\n")
+            .expect("write initial config");
+        write_config_str(&path, "[emby]\nplayer = \"vlc\"\n")
+            .expect("replace config");
+
+        let cfg = Config::load_file(&path).expect("load replaced config");
+        assert_eq!(cfg.emby.player, "vlc");
+        let raw = std::fs::read(&path).expect("read raw");
+        assert!(!raw.starts_with(&[0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF]));
+        let entries = std::fs::read_dir(dir.path()).expect("read dir").count();
+        assert_eq!(entries, 1, "temp file must not remain after persist");
     }
 
     #[test]

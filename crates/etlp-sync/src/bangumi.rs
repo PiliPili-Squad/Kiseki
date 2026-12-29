@@ -3187,8 +3187,12 @@ pub async fn resolve_by_web_scrape_with_context(
 
 // ── Subject ID cache ────────────────────────────────────────────────────────────
 
-/// On-disk cache mapping `series_id:season:episode` to a resolved Bangumi
-/// subject ID.
+/// On-disk cache mapping `server:series_id:season:episode` to a resolved
+/// Bangumi subject ID.
+///
+/// `server` is the media server's normalized `netloc` so identical series IDs
+/// on different servers never collide. Legacy entries written without a server
+/// prefix (`series_id:season:episode`) still deserialize but simply miss.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct SubjectCache {
     #[serde(flatten)]
@@ -3196,8 +3200,15 @@ pub struct SubjectCache {
 }
 
 impl SubjectCache {
-    fn key(series_id: &str, season: i64, episode: i64) -> String {
-        format!("{series_id}:{season}:{episode}")
+    fn normalize_server(server: &str) -> String {
+        server.trim().trim_end_matches('/').to_ascii_lowercase()
+    }
+
+    fn key(server: &str, series_id: &str, season: i64, episode: i64) -> String {
+        format!(
+            "{}:{series_id}:{season}:{episode}",
+            Self::normalize_server(server)
+        )
     }
 
     /// Load the cache from `path`, returning an empty cache on any error.
@@ -3209,22 +3220,24 @@ impl SubjectCache {
             .unwrap_or_default()
     }
 
-    /// Look up a cached subject ID.
+    /// Look up a cached subject ID for `server` (normalized `netloc`).
     #[must_use]
     pub fn get(
         &self,
+        server: &str,
         series_id: &str,
         season: i64,
         episode: i64,
     ) -> Option<u64> {
         self.map
-            .get(&Self::key(series_id, season, episode))
+            .get(&Self::key(server, series_id, season, episode))
             .copied()
     }
 
     /// Insert a mapping and persist the cache to `path`.
     pub fn insert(
         &mut self,
+        server: &str,
         series_id: &str,
         season: i64,
         episode: i64,
@@ -3233,7 +3246,7 @@ impl SubjectCache {
     ) -> Result<()> {
         let _ = self
             .map
-            .insert(Self::key(series_id, season, episode), subject_id);
+            .insert(Self::key(server, series_id, season, episode), subject_id);
         let json = serde_json::to_string_pretty(self)?;
         std::fs::write(path, json)?;
         Ok(())
@@ -5510,23 +5523,64 @@ mod tests {
         let path = tmp.path();
 
         let mut cache = SubjectCache::load(path);
-        assert_eq!(cache.get("series-1", 4, 1), None);
+        assert_eq!(cache.get("emby.test", "series-1", 4, 1), None);
 
-        cache.insert("series-1", 4, 1, 12345, path).unwrap();
-        cache.insert("series-1", 1, 5, 678, path).unwrap();
+        cache
+            .insert("emby.test", "series-1", 4, 1, 12345, path)
+            .unwrap();
+        cache
+            .insert("emby.test", "series-1", 1, 5, 678, path)
+            .unwrap();
 
         let reloaded = SubjectCache::load(path);
-        assert_eq!(reloaded.get("series-1", 4, 1), Some(12345));
-        assert_eq!(reloaded.get("series-1", 1, 5), Some(678));
-        assert_eq!(reloaded.get("series-1", 4, 2), None);
-        assert_eq!(reloaded.get("series-1", 2, 1), None);
+        assert_eq!(reloaded.get("emby.test", "series-1", 4, 1), Some(12345));
+        assert_eq!(reloaded.get("emby.test", "series-1", 1, 5), Some(678));
+        assert_eq!(reloaded.get("emby.test", "series-1", 4, 2), None);
+        assert_eq!(reloaded.get("emby.test", "series-1", 2, 1), None);
+    }
+
+    #[test]
+    fn subject_cache_isolates_servers_and_normalizes_netloc() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bgm_subjects.json");
+        let mut cache = SubjectCache::load(&path);
+
+        cache
+            .insert("server-a.test", "series-1", 1, 1, 111, &path)
+            .unwrap();
+        // Same server with case/trailing-slash variation overwrites the entry.
+        cache
+            .insert("SERVER-A.TEST/", "series-1", 1, 1, 112, &path)
+            .unwrap();
+        // Same series_id on another server must not collide.
+        cache
+            .insert("server-b.test", "series-1", 1, 1, 222, &path)
+            .unwrap();
+
+        let reloaded = SubjectCache::load(&path);
+        assert_eq!(reloaded.get("server-a.test", "series-1", 1, 1), Some(112));
+        assert_eq!(reloaded.get("Server-A.TEST", "series-1", 1, 1), Some(112));
+        assert_eq!(reloaded.get("server-b.test", "series-1", 1, 1), Some(222));
+        assert_eq!(reloaded.get("server-c.test", "series-1", 1, 1), None);
+    }
+
+    #[test]
+    fn subject_cache_legacy_serverless_keys_deserialize_but_miss() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bgm_subjects.json");
+        // Legacy cache format: keyed only by `series_id:season:episode`.
+        std::fs::write(&path, r#"{"series-1:1:1": 999}"#).unwrap();
+
+        let cache = SubjectCache::load(&path);
+        assert_eq!(cache.get("server-a.test", "series-1", 1, 1), None);
+        assert_eq!(cache.get("", "series-1", 1, 1), None);
     }
 
     #[test]
     fn subject_cache_load_missing_file_is_empty() {
         let path = std::path::Path::new("/nonexistent/etlp/bgm_cache.json");
         let cache = SubjectCache::load(path);
-        assert_eq!(cache.get("x", 1, 1), None);
+        assert_eq!(cache.get("emby.test", "x", 1, 1), None);
     }
 
     // ── BackfillCache ─────────────────────────────────────────────────────────

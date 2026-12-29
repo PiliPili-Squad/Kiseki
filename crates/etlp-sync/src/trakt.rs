@@ -8,6 +8,7 @@
 //!    runs; [`TraktApi::ensure_auth`] handles load + refresh automatically.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,10 @@ pub struct TraktToken {
     pub refresh_token: String,
     /// Unix timestamp (seconds) when the token was issued.
     pub created_at: u64,
+    /// Effective Trakt `Client ID` that minted this token. Empty for legacy
+    /// token files written before client-id binding was introduced.
+    #[serde(default)]
+    pub client_id: String,
 }
 
 impl TraktToken {
@@ -328,6 +333,140 @@ fn percent_encode(s: &str) -> String {
 
 // ── API client ────────────────────────────────────────────────────────────────
 
+/// In-process serialization for token refresh/ensure_auth. Multiple
+/// `TraktApi` instances (one per sync settlement) may share the same token
+/// file, so the lock must be process-global rather than per instance.
+static TOKEN_LOCK: LazyLock<Arc<tokio::sync::Mutex<()>>> =
+    LazyLock::new(|| Arc::new(tokio::sync::Mutex::new(())));
+
+fn process_token_lock() -> Arc<tokio::sync::Mutex<()>> {
+    Arc::clone(&TOKEN_LOCK)
+}
+
+/// Best-effort cross-process lock backed by a `.lock` file beside the token.
+/// Held for the lifetime of the guard so the OS releases it on drop.
+struct TokenFileLock {
+    _file: std::fs::File,
+}
+
+impl TokenFileLock {
+    fn try_acquire(token_path: &Path) -> Option<Self> {
+        let mut lock_os = token_path.as_os_str().to_os_string();
+        lock_os.push(".lock");
+        let lock_path = PathBuf::from(lock_os);
+        let file = match std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+        {
+            Ok(file) => file,
+            Err(e) => {
+                debug!(
+                    path = %lock_path.display(),
+                    error = %e,
+                    "trakt: token lock file unavailable"
+                );
+                return None;
+            }
+        };
+        if let Err(e) = file.lock() {
+            debug!(
+                path = %lock_path.display(),
+                error = %e,
+                "trakt: token lock unavailable"
+            );
+            return None;
+        }
+        Some(Self { _file: file })
+    }
+}
+
+struct TokenLockGuard {
+    _process: tokio::sync::OwnedMutexGuard<()>,
+    _file: Option<TokenFileLock>,
+}
+
+async fn acquire_token_lock(token_path: &Path) -> TokenLockGuard {
+    let process = process_token_lock().lock_owned().await;
+    let file = TokenFileLock::try_acquire(token_path);
+    TokenLockGuard {
+        _process: process,
+        _file: file,
+    }
+}
+
+/// Read the `client_id` bound to a persisted token file.
+///
+/// Returns `None` when the file is missing, unreadable, malformed, or was
+/// written by an older build without the binding field.
+#[must_use]
+pub fn token_client_id_at(path: &Path) -> Option<String> {
+    let data = std::fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&data).ok()?;
+    value
+        .get("client_id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+}
+
+/// Remove the persisted Trakt token file only if its `access_token` still
+/// matches `access_token`, while holding the shared token lock.
+///
+/// Returns `Ok(true)` when a matching token was removed. Used by the GUI
+/// device-auth cancellation guard so a superseded session cannot delete a
+/// newer session's token.
+///
+/// # Errors
+/// Returns an IO error when the file exists but cannot be removed.
+pub async fn remove_token_if_matches(
+    path: &Path,
+    access_token: &str,
+) -> Result<bool> {
+    let _guard = acquire_token_lock(path).await;
+    let data = match std::fs::read_to_string(path) {
+        Ok(data) => data,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(false);
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let value: serde_json::Value = match serde_json::from_str(&data) {
+        Ok(value) => value,
+        Err(_) => return Ok(false),
+    };
+    if value
+        .get("access_token")
+        .and_then(serde_json::Value::as_str)
+        != Some(access_token)
+    {
+        return Ok(false);
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Remove the persisted Trakt token file while holding the same token lock used
+/// by refresh/ensure_auth, so an in-flight refresh cannot write a stale token
+/// back after credentials were invalidated. Treats an absent file as success.
+///
+/// # Errors
+/// Returns an IO error when the file exists but cannot be removed.
+pub async fn remove_token_file(path: &Path) -> Result<bool> {
+    let _guard = acquire_token_lock(path).await;
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// Trakt.tv REST API client.
 ///
 /// Constructed with a `base_url` so unit tests can point it at a mock server
@@ -477,11 +616,48 @@ impl TraktApi {
 
     // ── Token persistence ─────────────────────────────────────────────────────
 
-    /// Persist `token` to the configured JSON file.
-    pub fn save_token(&self, token: &TraktToken) -> Result<()> {
-        let json = serde_json::to_string_pretty(token)?;
-        std::fs::write(&self.token_path, json)?;
+    /// Persist `token` to the configured JSON file atomically.
+    ///
+    /// Writes go to a temporary file in the same directory first, are flushed
+    /// to disk, and are then renamed over the destination. A concurrent reader
+    /// (another sync process or a crash mid-write) therefore never observes a
+    /// truncated or partially written token JSON.
+    ///
+    /// Callers must hold the token lock, or call [`TraktApi::save_token`] which
+    /// acquires it automatically.
+    fn write_token_locked(&self, token: &TraktToken) -> Result<()> {
+        use std::io::Write as _;
+        let mut bound = token.clone();
+        bound.client_id = self.client_id.clone();
+        let json = serde_json::to_string_pretty(&bound)?;
+        let dir = self
+            .token_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        std::fs::create_dir_all(&dir)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
+        tmp.write_all(json.as_bytes())?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(&self.token_path)
+            .map_err(|e| SyncError::Io(e.error))?;
         Ok(())
+    }
+
+    /// Persist `token` atomically under the shared token lock and bind it to
+    /// this API's effective `Client ID`.
+    ///
+    /// # Errors
+    /// Returns an IO or serialization error when the token cannot be written.
+    pub async fn save_token(&self, token: &TraktToken) -> Result<()> {
+        let _guard = acquire_token_lock(&self.token_path).await;
+        self.write_token_locked(token)
+    }
+
+    /// Whether `token` was minted for this API's effective `Client ID`.
+    fn token_binding_matches(&self, token: &TraktToken) -> bool {
+        token.client_id.is_empty() || token.client_id == self.client_id
     }
 
     /// Load a previously saved token from disk.
@@ -489,13 +665,62 @@ impl TraktApi {
     /// Returns `Ok(true)` when a token was found and loaded, `Ok(false)` when
     /// no file exists yet.
     pub fn load_token(&mut self) -> Result<bool> {
-        if !self.token_path.exists() {
-            return Ok(false);
+        match std::fs::read_to_string(&self.token_path) {
+            Ok(data) => {
+                let tok: TraktToken = serde_json::from_str(&data)?;
+                if !self.token_binding_matches(&tok) {
+                    self.token = None;
+                    return Ok(false);
+                }
+                self.token = Some(tok);
+                Ok(true)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
         }
-        let data = std::fs::read_to_string(&self.token_path)?;
-        let tok: TraktToken = serde_json::from_str(&data)?;
-        self.token = Some(tok);
-        Ok(true)
+    }
+
+    fn read_disk_token(&self) -> Option<TraktToken> {
+        let data = std::fs::read_to_string(&self.token_path).ok()?;
+        let tok: TraktToken = serde_json::from_str(&data).ok()?;
+        self.token_binding_matches(&tok).then_some(tok)
+    }
+
+    /// Adopt a refreshed token another caller already persisted while this
+    /// caller was waiting for the refresh lock.
+    ///
+    /// Returns `true` when the in-memory token was replaced by a valid token
+    /// from disk. When `require_different` is set, a disk token identical to
+    /// the in-memory one is ignored so an explicit `refresh_token` call still
+    /// performs a real refresh.
+    fn adopt_valid_disk_token(&mut self, require_different: bool) -> bool {
+        let Some(disk) = self.read_disk_token() else {
+            return false;
+        };
+        if !disk.is_valid() {
+            return false;
+        }
+        let memory = self.token.as_ref();
+        let differs = match memory {
+            Some(m) => {
+                m.access_token != disk.access_token
+                    || m.refresh_token != disk.refresh_token
+            }
+            None => true,
+        };
+        if !differs && require_different {
+            return false;
+        }
+        // Never replace a newer still-valid in-memory token with an older
+        // on-disk one.
+        if let Some(m) = memory
+            && m.is_valid()
+            && m.created_at > disk.created_at
+        {
+            return false;
+        }
+        self.token = Some(disk);
+        true
     }
 
     // ── OAuth Device Flow ─────────────────────────────────────────────────────
@@ -644,7 +869,7 @@ impl TraktApi {
             return Err(SyncError::Api { status, body });
         }
         let token: TraktToken = resp.json().await?;
-        self.save_token(&token)?;
+        self.save_token(&token).await?;
         self.token = Some(token.clone());
         info!("trakt: authorization code exchanged for token");
         Ok(token)
@@ -704,7 +929,21 @@ impl TraktApi {
     }
 
     /// Refresh the access token using the saved refresh token.
+    ///
+    /// Serialized across concurrent in-process tasks and, via a best-effort
+    /// `.lock` file beside the token, across processes. Trakt rotates the
+    /// refresh token on every exchange, so after acquiring the lock the
+    /// on-disk token is re-read and a rotation performed by another caller is
+    /// reused instead of replaying the stale refresh token.
     pub async fn refresh_token(&mut self) -> Result<()> {
+        let _guard = acquire_token_lock(&self.token_path).await;
+        if self.adopt_valid_disk_token(true) {
+            return Ok(());
+        }
+        self.refresh_token_locked().await
+    }
+
+    async fn refresh_token_locked(&mut self) -> Result<()> {
         let refresh = self
             .token
             .as_ref()
@@ -749,7 +988,7 @@ impl TraktApi {
         }
 
         let tok: TraktToken = resp.json().await?;
-        self.save_token(&tok)?;
+        self.write_token_locked(&tok)?;
         self.token = Some(tok);
         Ok(())
     }
@@ -759,6 +998,7 @@ impl TraktApi {
     /// Returns `Ok(true)` if auth is ready.  Returns `Ok(false)` if the user
     /// must complete the Device Flow interactively.
     pub async fn ensure_auth(&mut self) -> Result<bool> {
+        let _guard = acquire_token_lock(&self.token_path).await;
         if self.token.is_none() {
             let loaded = self.load_token()?;
             debug!(
@@ -767,6 +1007,9 @@ impl TraktApi {
                 "trakt: load token from disk"
             );
         }
+        // Another caller may have refreshed while this one waited for the
+        // lock; prefer its still-valid on-disk token over a stale in-memory one.
+        self.adopt_valid_disk_token(false);
         match &self.token {
             Some(tok) if tok.is_valid() => {
                 debug!("trakt: token valid");
@@ -775,7 +1018,7 @@ impl TraktApi {
             Some(_) => {
                 // Expired; try to refresh.
                 debug!("trakt: token expired, attempting refresh");
-                match self.refresh_token().await {
+                match self.refresh_token_locked().await {
                     Ok(()) => {
                         debug!("trakt: token refreshed");
                         Ok(true)
@@ -1367,6 +1610,7 @@ mod tests {
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_secs(),
+            client_id: String::new(),
         }
     }
 
@@ -1399,6 +1643,7 @@ mod tests {
             expires_in: 0,
             refresh_token: "y".into(),
             created_at: 0,
+            client_id: String::new(),
         };
         assert!(!tok.is_valid());
     }
@@ -1418,6 +1663,7 @@ mod tests {
             expires_in: 86_400,
             refresh_token: "y".into(),
             created_at: now,
+            client_id: String::new(),
         };
         assert!(tok.is_valid());
     }
@@ -1426,18 +1672,19 @@ mod tests {
 
     #[test]
     fn save_and_load_token_roundtrip() {
-        let tmp = NamedTempFile::new().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let token_path = dir.path().join("trakt_token.json");
         let mut api = TraktApi::new(
             "c",
             "s",
             "u",
-            tmp.path(),
+            &token_path,
             "http://x",
             crate::SyncProxy::default(),
         )
         .unwrap();
         let tok = test_token();
-        api.save_token(&tok).unwrap();
+        api.write_token_locked(&tok).unwrap();
         assert!(api.load_token().unwrap());
         let loaded = api.token.as_ref().unwrap();
         assert_eq!(loaded.access_token, "acc123");
@@ -1458,6 +1705,194 @@ mod tests {
         )
         .unwrap();
         assert!(!api.load_token().unwrap());
+    }
+
+    #[test]
+    fn save_token_is_atomic_and_replaces_existing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(TraktApi::TOKEN_FILE_NAME);
+        let api = TraktApi::new(
+            "c",
+            "s",
+            "u",
+            &path,
+            "http://x",
+            crate::SyncProxy::default(),
+        )
+        .unwrap();
+
+        api.write_token_locked(&test_token()).unwrap();
+        let mut second = test_token();
+        second.access_token = "acc-new".into();
+        second.refresh_token = "ref-new".into();
+        api.write_token_locked(&second).unwrap();
+
+        // Destination holds exactly the latest token JSON (atomically
+        // replaced), with no leftover temporary files in the directory.
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let parsed: TraktToken = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed.access_token, "acc-new");
+        assert_eq!(parsed.refresh_token, "ref-new");
+        let entries: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(
+            entries,
+            vec![std::ffi::OsString::from(TraktApi::TOKEN_FILE_NAME)]
+        );
+    }
+
+    #[tokio::test]
+    async fn token_binding_rejects_other_client_id_and_supports_guarded_remove()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(TraktApi::TOKEN_FILE_NAME);
+        let api_a = TraktApi::new(
+            "client-a",
+            "",
+            "u",
+            &path,
+            "http://x",
+            crate::SyncProxy::default(),
+        )
+        .unwrap();
+        let api_b = TraktApi::new(
+            "client-b",
+            "",
+            "u",
+            &path,
+            "http://x",
+            crate::SyncProxy::default(),
+        )
+        .unwrap();
+        let mut token = test_token();
+        token.access_token = "access-a".into();
+        api_a.save_token(&token).await.unwrap();
+
+        assert_eq!(token_client_id_at(&path).as_deref(), Some("client-a"));
+        let mut loader_b = api_b;
+        assert!(
+            !loader_b.load_token().unwrap(),
+            "token bound to client-a must not load for client-b"
+        );
+
+        assert!(
+            !remove_token_if_matches(&path, "other-access")
+                .await
+                .unwrap()
+        );
+        assert!(path.exists(), "non-matching token must stay on disk");
+        assert!(remove_token_if_matches(&path, "access-a").await.unwrap());
+        assert!(!path.exists(), "matching token must be removed");
+    }
+
+    #[tokio::test]
+    async fn refresh_token_skips_when_disk_already_refreshed() {
+        let server = MockServer::start().await;
+        // No /oauth/token mock is mounted: any refresh attempt would fail.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(TraktApi::TOKEN_FILE_NAME);
+        let writer = TraktApi::new(
+            "cid",
+            "csec",
+            "user1",
+            &path,
+            server.uri(),
+            crate::SyncProxy::default(),
+        )
+        .unwrap();
+        let mut fresh = test_token();
+        fresh.access_token = "fresh_acc".into();
+        fresh.refresh_token = "fresh_ref".into();
+        writer.write_token_locked(&fresh).unwrap();
+
+        let mut api = TraktApi::new(
+            "cid",
+            "csec",
+            "user1",
+            &path,
+            server.uri(),
+            crate::SyncProxy::default(),
+        )
+        .unwrap();
+        let mut stale = test_token();
+        stale.access_token = "old_acc".into();
+        stale.refresh_token = "old_ref".into();
+        stale.expires_in = 0;
+        stale.created_at = 0;
+        api.token = Some(stale);
+
+        api.refresh_token().await.unwrap();
+        let tok = api.token.as_ref().unwrap();
+        assert_eq!(tok.access_token, "fresh_acc");
+        assert_eq!(tok.refresh_token, "fresh_ref");
+    }
+
+    #[tokio::test]
+    async fn concurrent_ensure_auth_refreshes_once_and_shares_new_token() {
+        let server = MockServer::start().await;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let expired = TraktToken {
+            access_token: "old_acc".into(),
+            token_type: "Bearer".into(),
+            expires_in: 0,
+            refresh_token: "old_ref".into(),
+            created_at: 0,
+            client_id: String::new(),
+        };
+        let fresh = TraktToken {
+            access_token: "fresh_acc".into(),
+            token_type: "Bearer".into(),
+            expires_in: 86_400,
+            refresh_token: "fresh_ref".into(),
+            created_at: now,
+            client_id: String::new(),
+        };
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::to_value(&fresh).unwrap()),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(TraktApi::TOKEN_FILE_NAME);
+        let mut api1 = TraktApi::new(
+            "cid",
+            "csec",
+            "user1",
+            &path,
+            server.uri(),
+            crate::SyncProxy::default(),
+        )
+        .unwrap();
+        api1.write_token_locked(&expired).unwrap();
+        let mut api2 = TraktApi::new(
+            "cid",
+            "csec",
+            "user1",
+            &path,
+            server.uri(),
+            crate::SyncProxy::default(),
+        )
+        .unwrap();
+        // Simulate a stale token already loaded before api1 refreshed.
+        api2.token = Some(expired);
+
+        let (r1, r2) = tokio::join!(api1.ensure_auth(), api2.ensure_auth());
+        assert!(r1.unwrap());
+        assert!(r2.unwrap());
+        assert_eq!(api1.token.as_ref().unwrap().access_token, "fresh_acc");
+        assert_eq!(api2.token.as_ref().unwrap().access_token, "fresh_acc");
+        assert_eq!(api2.token.as_ref().unwrap().refresh_token, "fresh_ref");
     }
 
     // ── authorize_url ─────────────────────────────────────────────────────────
@@ -1523,12 +1958,13 @@ mod tests {
 
     #[tokio::test]
     async fn oauth_and_data_requests_use_separate_hosts() {
-        let tmp = NamedTempFile::new().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let token_path = dir.path().join("trakt_token.json");
         let prod = TraktApi::new(
             "cid",
             "",
             "user1",
-            tmp.path(),
+            &token_path,
             TraktApi::DEFAULT_BASE_URL,
             crate::SyncProxy::default(),
         )
@@ -1577,7 +2013,7 @@ mod tests {
             "cid",
             "",
             "user1",
-            tmp.path(),
+            &token_path,
             api_server.uri(),
             crate::SyncProxy::default(),
         )
@@ -1629,12 +2065,13 @@ mod tests {
             .mount(&server)
             .await;
 
-        let tmp = NamedTempFile::new().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let token_path = dir.path().join("trakt_token.json");
         let mut api = TraktApi::new(
             "cid",
             "   ",
             "user1",
-            tmp.path(),
+            &token_path,
             server.uri(),
             crate::SyncProxy::default(),
         )
@@ -1660,6 +2097,7 @@ mod tests {
             expires_in: 86_400,
             refresh_token: "new_ref".into(),
             created_at: 1_000_000,
+            client_id: String::new(),
         };
 
         // 1. Secret-less (PKCE public client) refresh omits client_secret and redirect_uri.
@@ -1678,12 +2116,13 @@ mod tests {
             .mount(&server)
             .await;
 
-        let tmp1 = NamedTempFile::new().unwrap();
+        let dir1 = tempfile::tempdir().unwrap();
+        let path1 = dir1.path().join("trakt_token.json");
         let mut pkce_api = TraktApi::new(
             "cid",
             "",
             "user1",
-            tmp1.path(),
+            &path1,
             server.uri(),
             crate::SyncProxy::default(),
         )
@@ -1727,6 +2166,7 @@ mod tests {
             expires_in: 86_400,
             refresh_token: "builtin_ref".into(),
             created_at: 1_000_000,
+            client_id: String::new(),
         };
         // The device-code (secret-less, username-less) client must refresh
         // with only `refresh_token` + `client_id` + `grant_type`.
@@ -1745,12 +2185,13 @@ mod tests {
             .mount(&server)
             .await;
 
-        let tmp = NamedTempFile::new()?;
+        let dir = tempfile::tempdir()?;
+        let token_path = dir.path().join("trakt_token.json");
         let mut api = TraktApi::new(
             "cid",
             "",
             "",
-            tmp.path(),
+            &token_path,
             server.uri(),
             crate::SyncProxy::default(),
         )?;
@@ -1781,19 +2222,21 @@ mod tests {
             .mount(&server)
             .await;
 
-        let tmp = NamedTempFile::new().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let token_path = dir.path().join("trakt_token.json");
         let mut api = TraktApi::new(
             "cid",
             "",
             "user1",
-            tmp.path(),
+            &token_path,
             server.uri(),
             crate::SyncProxy::default(),
         )
         .unwrap();
         let got = api.poll_device_token("dcode", 0, 600).await.unwrap();
         assert_eq!(got.access_token, tok.access_token);
-        let persisted = std::fs::read_to_string(tmp.path()).unwrap_or_default();
+        let persisted =
+            std::fs::read_to_string(&token_path).unwrap_or_default();
         assert!(
             persisted.is_empty(),
             "poll_device_token must defer persistence to the caller: {persisted}"
@@ -1959,6 +2402,7 @@ mod tests {
             expires_in: 7_776_000,
             refresh_token: "new_ref".into(),
             created_at: 1_000_000,
+            client_id: String::new(),
         };
         Mock::given(method("POST"))
             .and(path("/oauth/token"))

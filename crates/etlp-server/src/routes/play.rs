@@ -5689,8 +5689,8 @@ async fn resolve_bangumi_subject(
         info!(
             item = %data.media_title,
             series = %data.series_name,
-            "bangumi: S0 specials cannot be auto-resolved — \
-             add an explicit ID mapping in Settings → Bangumi to sync this item"
+            "bangumi: S0 specials are skipped — ID mappings cannot target \
+             season 0 (bangumi_map rejects S0), so S0 needs separate handling"
         );
         return Ok(ResolveBangumiOutcome::Skipped);
     }
@@ -5922,7 +5922,8 @@ async fn resolve_bangumi_subject(
     // ── TV episode resolution ──────────────────────────────────────────────────
 
     if !data.series_id.is_empty()
-        && let Some(id) = cache.get(&data.series_id, season, ep_index)
+        && let Some(id) =
+            cache.get(&data.netloc, &data.series_id, season, ep_index)
     {
         // Log once per subject per pass: a many-episode backfill would
         // otherwise repeat this line for every episode and flood the log.
@@ -6214,8 +6215,14 @@ async fn resolve_bangumi_subject(
         "bangumi: TV subject resolved"
     );
     if !data.series_id.is_empty()
-        && let Err(e) =
-            cache.insert(&data.series_id, season, ep_index, id, cache_path)
+        && let Err(e) = cache.insert(
+            &data.netloc,
+            &data.series_id,
+            season,
+            ep_index,
+            id,
+            cache_path,
+        )
     {
         warn!("bangumi: subject cache write failed: {e}");
     }
@@ -7737,6 +7744,108 @@ mod tests {
         // Stage 1/2/3 all ran and returned empty cleanly (3 calls; alternate
         // date retry hits scrape_cache with the same search floor window).
         assert_eq!(search_calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn resolve_bangumi_subject_subject_cache_is_scoped_by_server() {
+        let Ok((base_url, search_calls)) = spawn_mock_http_server(
+            200,
+            r#"{"total":0,"data":[]}"#,
+            "2024-05-01",
+        )
+        .await
+        else {
+            return;
+        };
+        let proxy = etlp_sync::SyncProxy::new(None, None, false);
+        let Ok(api) = etlp_sync::BangumiApi::new(
+            "u",
+            "t",
+            false,
+            &base_url,
+            etlp_sync::new_bgm_read_cache(),
+            proxy.clone(),
+        ) else {
+            return;
+        };
+        let Ok(tmdb) = etlp_sync::TmdbClient::new("k", &base_url, proxy) else {
+            return;
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache_path = dir.path().join("bgm_subjects.json");
+        let mut cache = etlp_sync::SubjectCache::default();
+        cache
+            .insert("server-a.test", "42", 1, 1, 777, &cache_path)
+            .unwrap();
+
+        let mut data = PlaybackData {
+            item_type: "Episode".into(),
+            netloc: "SERVER-A.TEST".into(),
+            series_name: "TestSeries".into(),
+            series_id: "42".into(),
+            season_number: Some(1),
+            index: Some(1),
+            ..Default::default()
+        };
+        data.genres.push("Animation".into());
+        let mut series_ids = std::collections::BTreeMap::new();
+        series_ids.insert("Tmdb".into(), "12345".into());
+        let mut scrape_cache = etlp_sync::bangumi_web::ScrapeCache::default();
+        let mut diag = crate::sync_notify::BangumiSyncDiagnostic::default();
+
+        let hit = super::resolve_bangumi_subject(
+            &api,
+            &tmdb,
+            &data,
+            1,
+            Some("2024-05-03".into()),
+            Some("2024-05-01".into()),
+            true,
+            etlp_config::DatePreference::Tmdb,
+            "",
+            &[],
+            &series_ids,
+            &mut cache,
+            &cache_path,
+            &mut scrape_cache,
+            &mut diag,
+        )
+        .await;
+        assert!(matches!(
+            hit,
+            Ok(super::ResolveBangumiOutcome::Matched(
+                super::BangumiTarget {
+                    subject_id: 777,
+                    ..
+                }
+            ))
+        ));
+        assert_eq!(search_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // The same series_id on a different server must not reuse server A's
+        // cached subject.
+        data.netloc = "server-b.test".into();
+        let miss = super::resolve_bangumi_subject(
+            &api,
+            &tmdb,
+            &data,
+            1,
+            Some("2024-05-03".into()),
+            Some("2024-05-01".into()),
+            true,
+            etlp_config::DatePreference::Tmdb,
+            "",
+            &[],
+            &series_ids,
+            &mut cache,
+            &cache_path,
+            &mut scrape_cache,
+            &mut diag,
+        )
+        .await;
+        assert!(matches!(miss, Ok(super::ResolveBangumiOutcome::Unmatched)));
+        assert!(search_calls.load(std::sync::atomic::Ordering::SeqCst) > 0);
     }
 
     #[test]

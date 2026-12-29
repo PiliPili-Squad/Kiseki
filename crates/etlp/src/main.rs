@@ -21,13 +21,13 @@ use tower::Layer as _;
 use tower_http::normalize_path::NormalizePathLayer;
 use tracing::info;
 
-use etlp_config::Config;
+use etlp_config::{CONFIG_FILE_NAME, Config, ConfigError};
 use etlp_download::{
     DEFAULT_MAX_CONCURRENT, DEFAULT_MAX_PER_DOMAIN, DownloadManager,
 };
 use etlp_logging::{LogRotation, Masker, init as init_logging};
 use etlp_net::HttpClientBuilder;
-use etlp_server::{AppState, build_router, platform};
+use etlp_server::{AppState, build_router_for_bind, platform};
 
 use cli::{Cli, Commands};
 
@@ -60,9 +60,15 @@ async fn main() {
         return;
     }
 
-    // Resolve the config file, searching XDG dirs and generating a default if
-    // none exists.
-    let config_path = resolve_config(&cli);
+    // Resolve the config file, searching XDG dirs and generating a default only
+    // when no config exists yet.
+    let config_path = match resolve_config(&cli) {
+        Ok(path) => path,
+        Err(e) => {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+    };
     let config = match Config::load_file(&config_path) {
         Ok(c) => c,
         Err(e) => {
@@ -112,11 +118,7 @@ async fn main() {
     );
 
     if config.dev.kill_process_at_start {
-        let _ = etlp_server::platform::kill_matching_processes(
-            r"(embyToLocalPlayer\.py|autohotkey_tool|mpv.*exe|mpc-.*exe|\
-              vlc\.exe|PotPlayer.*exe|/IINA|/VLC|/mpv)",
-            r"(tmux|greasyfork|github)",
-        );
+        platform::kill::kill_player_processes();
     }
 
     let cert_verify = !config.dev.skip_certificate_verify;
@@ -163,12 +165,20 @@ async fn main() {
     );
     dl_manager.start_update_db_loop(30);
 
+    let port = resolve_port(&cli, &config);
     let state =
         Arc::new(AppState::new(config, dl_manager, http_client, data_dir));
 
-    let addr: SocketAddr = format!("{}:{}", cli.host, cli.port)
+    // Recover orphaned player sessions exactly once per process, after the
+    // shared state exists and before serving requests.
+    let recover_state = state.clone();
+    tokio::spawn(async move {
+        etlp_server::routes::play::recover_active_sessions(recover_state).await;
+    });
+
+    let addr: SocketAddr = format!("{}:{}", cli.host, port)
         .parse()
-        .unwrap_or(SocketAddr::from(([127, 0, 0, 1], 58000)));
+        .unwrap_or(SocketAddr::from(([127, 0, 0, 1], port)));
 
     let listener = match TcpListener::bind(addr).await {
         Ok(l) => l,
@@ -180,7 +190,7 @@ async fn main() {
 
     info!("serving at http://{addr}");
 
-    let router = build_router(state);
+    let router = build_router_for_bind(state, addr.ip());
     // NormalizePathLayer must wrap the entire Router as the outermost service
     // so it strips trailing slashes BEFORE axum's routing logic runs.
     // Router::layer() only wraps matched route handlers, so it cannot affect
@@ -192,41 +202,58 @@ async fn main() {
     }
 }
 
-/// Locate the config file, searching XDG dirs and generating a default if absent.
-fn resolve_config(cli: &Cli) -> PathBuf {
+/// Locate the config file, searching XDG dirs and generating a default only
+/// when the selected directory has no config yet. Parse/IO errors surface via
+/// the subsequent load instead of being overwritten or silently ignored.
+fn resolve_config(cli: &Cli) -> Result<PathBuf, String> {
     // Explicit --config-file / --config-dir flags take priority.
     if let Some(file) = &cli.config_file {
-        return file.clone();
+        return Ok(file.clone());
     }
-    if let Some(dir) = &cli.config_dir
-        && let Ok(c) = Config::load_from_dir(dir)
-    {
-        return c.path().to_path_buf();
+    if let Some(dir) = &cli.config_dir {
+        return resolve_config_in_dir(dir);
     }
 
     // Search XDG / platform config dir.
     if let Some(cfg_dir) = platform::config_dir() {
-        if let Ok(c) = Config::load_from_dir(&cfg_dir) {
-            return c.path().to_path_buf();
-        }
-        // Nothing found — generate a default config.
-        let default = cfg_dir.join("config.toml");
-        match Config::write_default(&default) {
-            Ok(()) => {
-                eprintln!(
-                    "no config found; created default at {}",
-                    default.display()
-                );
-                return default;
-            }
-            Err(e) => {
-                eprintln!("could not write default config: {e}");
-            }
-        }
+        return resolve_config_in_dir(&cfg_dir);
     }
 
     // Last resort: current directory.
-    PathBuf::from("config.toml")
+    Ok(PathBuf::from(CONFIG_FILE_NAME))
+}
+
+/// Resolve `config.toml` inside `dir`, creating a default only when absent.
+///
+/// Existing files that fail to read or parse are returned as their path so the
+/// caller's load reports the real error without touching the original file.
+fn resolve_config_in_dir(dir: &std::path::Path) -> Result<PathBuf, String> {
+    match Config::load_from_dir(dir) {
+        Ok(c) => Ok(c.path().to_path_buf()),
+        Err(ConfigError::NotFound(_)) => {
+            let default = dir.join(CONFIG_FILE_NAME);
+            Config::write_default(&default).map_err(|e| {
+                format!(
+                    "could not write default config {}: {e}",
+                    default.display()
+                )
+            })?;
+            eprintln!(
+                "no config found; created default at {}",
+                default.display()
+            );
+            Ok(default)
+        }
+        Err(_) => Ok(dir.join(CONFIG_FILE_NAME)),
+    }
+}
+
+/// Resolve the listen port: explicit `--port` wins, otherwise the configured
+/// `[server].listen_port` (already clamped to a valid `u16` range at load).
+fn resolve_port(cli: &Cli, config: &Config) -> u16 {
+    cli.port.unwrap_or_else(|| {
+        u16::try_from(config.server.listen_port).unwrap_or(58_000)
+    })
 }
 
 async fn run_command(
@@ -370,7 +397,7 @@ async fn run_trakt_auth(
         }
         Err(e) => return Err(e.into()),
     };
-    api.save_token(&token)?;
+    api.save_token(&token).await?;
     println!(
         "Trakt authentication successful. Token saved to {}",
         token_path.display()
@@ -415,4 +442,87 @@ async fn run_bgm_mark_played(
     sync_episode_by_bangumi_id(&api, subject_id, &[ep]).await?;
     println!("bgm.tv: episode {ep} of subject {subject_id} marked as watched.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir()
+            .join(format!("kiseki-{name}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn explicit_config_file_is_returned_without_creating_it() {
+        let dir = temp_dir("config-file");
+        let path = dir.join("custom.toml");
+        let cli = Cli::try_parse_from([
+            "kiseki",
+            "--config-file",
+            path.to_str().expect("utf8 path"),
+        ])
+        .expect("parse cli");
+        assert_eq!(resolve_config(&cli), Ok(path.clone()));
+        assert!(!path.exists());
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn explicit_missing_config_dir_creates_default() {
+        let dir = temp_dir("config-dir-missing");
+        let cli = Cli::try_parse_from([
+            "kiseki",
+            "--config-dir",
+            dir.to_str().expect("utf8 path"),
+        ])
+        .expect("parse cli");
+        let resolved = resolve_config(&cli).expect("resolve");
+        assert_eq!(resolved, dir.join("config.toml"));
+        assert!(Config::load_file(&resolved).is_ok());
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn explicit_invalid_config_dir_surfaces_path_without_overwrite() {
+        let dir = temp_dir("config-dir-invalid");
+        let path = dir.join("config.toml");
+        let original = "[emby]\nplayer = ";
+        std::fs::write(&path, original).expect("write invalid config");
+        let cli = Cli::try_parse_from([
+            "kiseki",
+            "--config-dir",
+            dir.to_str().expect("utf8 path"),
+        ])
+        .expect("parse cli");
+        let resolved = resolve_config(&cli).expect("resolve");
+        assert_eq!(resolved, path);
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read config"),
+            original
+        );
+        assert!(matches!(
+            Config::load_file(&path),
+            Err(ConfigError::Parse { .. })
+        ));
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn port_prefers_explicit_cli_value_over_config() {
+        let mut config = Config::with_defaults(PathBuf::from("config.toml"));
+        config.server.listen_port = 58_123;
+        let cli = Cli::try_parse_from(["kiseki"]).expect("parse cli");
+        assert_eq!(resolve_port(&cli, &config), 58_123);
+
+        let cli = Cli::try_parse_from(["kiseki", "--port", "1234"])
+            .expect("parse cli");
+        assert_eq!(resolve_port(&cli, &config), 1234);
+    }
 }
