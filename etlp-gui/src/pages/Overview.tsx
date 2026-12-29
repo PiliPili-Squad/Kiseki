@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useI18n } from "../i18n";
+import { useI18n, useLocale } from "../i18n";
+import { localizeSyncReason } from "../syncReason";
 import { useDocumentVisible } from "../hooks/useDocumentVisible";
 import { KisekiStaticLogo } from "../components/KisekiLogo";
 import { formatUptimeShort } from "../uptime";
@@ -255,6 +256,7 @@ export default function Overview({
     onOpenSync,
 }: Props) {
     const t = useI18n();
+    const locale = useLocale();
     const documentVisible = useDocumentVisible();
     const [recentSyncs, setRecentSyncs] = useState<SyncRecord[]>([]);
     const [totalSyncs, setTotalSyncs] = useState(0);
@@ -273,10 +275,12 @@ export default function Overview({
     const syncsEpochRef = useRef(0);
     const syncsSigRef = useRef("");
     const visibleCountRef = useRef(PAGE_STEP);
+    const lastConfigErrorRef = useRef<string | null>(null);
 
     const refreshConfig = useCallback(async () => {
         try {
             const cfg = await invoke<SyncConfigFlags>("get_config");
+            lastConfigErrorRef.current = null;
             const bangumiReady =
                 Boolean(cfg.bangumi_enabled) && Boolean(cfg.bangumi_access_token?.trim());
             const traktReady =
@@ -292,10 +296,14 @@ export default function Overview({
                     ? prev
                     : next,
             );
-        } catch {
-            /* ignore */
+        } catch (e) {
+            const msg = String(e);
+            if (lastConfigErrorRef.current !== msg) {
+                lastConfigErrorRef.current = msg;
+                addToast(msg, true);
+            }
         }
-    }, []);
+    }, [addToast]);
 
     const refreshSyncs = useCallback(async () => {
         const epoch = syncsEpochRef.current;
@@ -567,14 +575,16 @@ export default function Overview({
 
                                             if (o.kind === "failed") {
                                                 const canJump = Boolean(o.open_mapping);
+                                                const localizedReason =
+                                                    localizeSyncReason(o.reason, locale);
                                                 const detail = o.open_mapping
-                                                    ? o.reason
+                                                    ? localizedReason
                                                           .replace(
-                                                              /（可加\s*ID\s*映射）/g,
+                                                              /（可加\s*ID\s*映射）|\(ID mapping available\)/g,
                                                               "",
                                                           )
-                                                          .trim() || o.reason
-                                                    : o.reason;
+                                                          .trim() || localizedReason
+                                                    : localizedReason;
                                                 return (
                                                     <span
                                                         key={key}
@@ -642,7 +652,7 @@ export default function Overview({
                                                 o.kind === "already_watched"
                                                     ? t("ov_recent_sync_already")
                                                     : o.kind === "partial"
-                                                      ? `${t("ov_recent_sync_partial")} · ${o.reason}`
+                                                      ? `${t("ov_recent_sync_partial")} · ${localizeSyncReason(o.reason, locale)}`
                                                       : o.current_summary?.trim() || "";
 
                                             if (o.url) {
@@ -745,7 +755,10 @@ export default function Overview({
                                                                     </span>
                                                                     <span className="bf-subrow-tail">
                                                                         <span className="bf-subrow-eps">
-                                                                            {o.reason}
+                                                                            {localizeSyncReason(
+                                                                                o.reason,
+                                                                                locale,
+                                                                            )}
                                                                         </span>
                                                                     </span>
                                                                 </span>

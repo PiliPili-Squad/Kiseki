@@ -106,9 +106,6 @@ export const tr: typeof zhCN = {
     vp_max_eps: "Oturum Başına Maks. Bölüm",
     vp_max_eps_desc:
         "Bu sınıra ulaşıldığında bölümler kesilir; 0 veya boş sınırsız anlamına gelir (önerilen: 10–100)",
-    vp_last_ep: "Son Bölümde Durdur",
-    vp_last_ep_desc:
-        "Açık: sezonun son bölümü oynatılırken liste oluşturulmaz ve yalnızca bu bölüm açılır (sonrası yok); Kapalı: liste her zaman oluşturulur (mevcut + sonraki bölümler)",
     vp_filter: "Sürüm Parmak İzi",
     vp_filter_desc:
         "Geçerli oynatma dosyasının yolundan sürüm özelliklerini «parmak izi» olarak çıkarır. Yalnızca tam olarak aynı özellik kümesiyle eşleşen bölümler oynatma listesine eklenir, böylece tüm sezon aynı sürüme kilitlenir. Örnek: regex mevcut dosyada «TeamX» ve «1080p» ile eşleşirse, yalnızca her iki kelimeyi de içeren bölümler dahil edilir (boş bırakın = devre dışı)",

@@ -109,9 +109,6 @@ export const de: typeof zhCN = {
     vp_max_eps: "Max. Episoden pro Sitzung",
     vp_max_eps_desc:
         "Episoden werden bei Erreichen dieses Limits abgeschnitten; 0 oder leer bedeutet unbegrenzt (empfohlen: 10–100)",
-    vp_last_ep: "Bei letzter Episode deaktivieren",
-    vp_last_ep_desc:
-        "Ein: Bei der letzten Episode der Staffel wird keine Wiedergabeliste erstellt und nur diese Episode geöffnet (nichts folgt). Aus: Immer die Wiedergabeliste erstellen (aktuelle + spätere Episoden)",
     vp_filter: "Versions-Fingerabdruck",
     vp_filter_desc:
         "Extrahiert Versionsmerkmale aus dem Pfad der aktuellen Datei als „Fingerabdruck”. Nur Folgen mit exakt derselben Merkmalsmenge werden zur Wiedergabeliste hinzugefügt – so wird die gesamte Staffel auf dieselbe Version fixiert. Beispiel: matcht der Regex „TeamX|1080p” in der aktuellen Datei, werden nur Folgen mit beiden Begriffen aufgenommen (leer lassen zum Deaktivieren)",

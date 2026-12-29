@@ -36,11 +36,7 @@ import Overview from "./pages/Overview";
 import Settings, { type SectionTab } from "./pages/Settings";
 import Logs from "./pages/Logs";
 import { formatUptimeShort } from "./uptime";
-import {
-    isAutoUpdateCooldownActive,
-    mapUpdateError,
-    recordAutoUpdateCheckNow,
-} from "./updateHelpers";
+import { mapUpdateError } from "./updateHelpers";
 
 export type { ThemeMode, LangMode, DisplaySettings } from "./display";
 
@@ -450,10 +446,6 @@ export interface UpdateInstallState {
     startInstall: (version: string, channel?: string | null) => Promise<void>;
 }
 
-interface ShellConfig {
-    check_update: boolean;
-}
-
 interface CustomIconInfo {
     data_url: string;
 }
@@ -461,7 +453,6 @@ interface CustomIconInfo {
 // Stores the version the user dismissed so the banner stays hidden until a
 // newer release appears.
 const UPDATE_DISMISS_KEY = "etlp-update-dismissed";
-const AUTO_UPDATE_CHECK_DELAY_MS = 120_000;
 
 /** Whole-number percent for a progress frame, or null when indeterminate. */
 function progressPercent(p: UpdateProgressEvent | null): number | null {
@@ -546,12 +537,9 @@ const TopbarStatus = memo(function TopbarStatus({
     );
 });
 
-// Module-level guard so the automatic update check fires at most once per app
-// process, regardless of how many times AppInner mounts. An empty-deps effect
-// already runs once per mount, but StrictMode's double-invoke in dev and any
-// future remount (error-boundary recovery, a parent `key` change) would each
-// re-trigger a network call; this flag makes "once" hold across all of them.
-let autoUpdateChecked = false;
+// Cache the initial startup-update query across StrictMode's double-mount so a
+// WebView remount does not repeat the IPC round-trip.
+let startupUpdatePromise: Promise<UpdateInfo | null> | null = null;
 let postUpdateNotified = false;
 const LAST_RUN_VERSION_KEY = "etlp_last_run_version";
 
@@ -741,38 +729,49 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         }
     }, []);
 
-    // ── Auto update check ──────────────────────────────────────────────────────
+    // ── Startup update result ──────────────────────────────────────────────────
+    // The scheduled startup check runs in the Rust backend (independent of this
+    // WebView, so silent starts and destroyed windows still check). Read the
+    // stored result on mount and listen for the live `update-available` push
+    // when it completes after the window is already open.
     useEffect(() => {
-        if (autoUpdateChecked || isAutoUpdateCooldownActive()) return;
         let cancelled = false;
-        const run = async () => {
-            // Claim the once-guard only when the check actually starts, so a
-            // mount whose timeout is cancelled (StrictMode's first pass) does
-            // not consume the single allowed run.
-            if (autoUpdateChecked || isAutoUpdateCooldownActive()) return;
-            autoUpdateChecked = true;
-            try {
-                const cfg = await invoke<ShellConfig>("get_config");
-                if (!cfg.check_update) return;
-                const info = await invoke<UpdateInfo>("check_update");
-                recordAutoUpdateCheckNow();
-                if (cancelled || !info.has_update) return;
-                // Re-surface whenever the release is strictly newer than the one
-                // the user last dismissed (semver compare, not exact-string
-                // match — an older or differently formatted dismissed tag must
-                // never hide a genuinely newer release).
-                const dismissed = localStorage.getItem(UPDATE_DISMISS_KEY);
-                if (dismissed && !isVersionNewer(info.latest, dismissed)) return;
-                setUpdate(info);
-            } catch {
-                // Background auto-check fails silently when offline or before
-                // a login-time proxy is ready; manual checks still surface errors.
-            }
+        const applyUpdate = (info: UpdateInfo | null | undefined) => {
+            if (cancelled || !info?.has_update) return;
+            // Re-surface whenever the release is strictly newer than the one
+            // the user last dismissed (semver compare, not exact-string match
+            // — an older or differently formatted dismissed tag must never
+            // hide a genuinely newer release).
+            const dismissed = localStorage.getItem(UPDATE_DISMISS_KEY);
+            if (dismissed && !isVersionNewer(info.latest, dismissed)) return;
+            setUpdate(info);
         };
-        const id = setTimeout(run, AUTO_UPDATE_CHECK_DELAY_MS);
+        const fetchStored = () => {
+            if (!startupUpdatePromise) {
+                startupUpdatePromise = invoke<UpdateInfo | null>(
+                    "get_startup_update",
+                ).catch(() => null);
+            }
+            startupUpdatePromise.then((info) => {
+                if (!cancelled) applyUpdate(info);
+            });
+        };
+        let unlisten: (() => void) | undefined;
+        // Register the live listener before reading the stored result so a
+        // check completing between the two can never be missed.
+        listen<UpdateInfo>("update-available", (e) => applyUpdate(e.payload))
+            .then((fn) => {
+                if (cancelled) {
+                    fn();
+                    return;
+                }
+                unlisten = fn;
+                fetchStored();
+            })
+            .catch(fetchStored);
         return () => {
             cancelled = true;
-            clearTimeout(id);
+            unlisten?.();
         };
     }, []);
 

@@ -109,9 +109,6 @@ export const es: typeof zhCN = {
     vp_max_eps: "Episodios máximos por sesión",
     vp_max_eps_desc:
         "Los episodios se truncan al alcanzar este límite; 0 o vacío significa ilimitado (recomendado: 10–100)",
-    vp_last_ep: "Desactivar en el último episodio",
-    vp_last_ep_desc:
-        "Activado: al reproducir el último episodio de la temporada, no crea lista de reproducción y abre solo ese episodio (no le sigue nada); Desactivado: crea siempre la lista de reproducción (episodio actual + posteriores)",
     vp_filter: "Huella de versión",
     vp_filter_desc:
         "Extrae características de versión del archivo en reproducción como «huella». Solo los episodios cuyas rutas coincidan exactamente con el mismo conjunto de características se añaden a la lista de reproducción, fijando toda la temporada a la misma versión. Ejemplo: si el regex coincide con «TeamX» y «1080p» en el archivo actual, solo los episodios que contengan ambas palabras se incluyen (vacío = sin filtro)",

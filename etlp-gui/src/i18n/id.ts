@@ -106,9 +106,6 @@ export const id: typeof zhCN = {
     vp_max_eps: "Maks. Episode Per Sesi",
     vp_max_eps_desc:
         "Episode dipotong ketika batas ini tercapai; 0 atau kosong berarti tidak terbatas (disarankan: 10–100)",
-    vp_last_ep: "Berhenti di Episode Terakhir",
-    vp_last_ep_desc:
-        "Aktif: saat memutar episode terakhir musim, daftar tidak dibuat dan hanya episode itu yang dibuka (tidak ada lagi setelahnya); Nonaktif: daftar selalu dibuat (saat ini + episode berikutnya)",
     vp_filter: "Sidik Jari Versi",
     vp_filter_desc:
         "Mengekstrak fitur versi dari jalur file yang sedang diputar sebagai «sidik jari». Hanya episode yang jalurnya cocok dengan set fitur yang persis sama yang ditambahkan ke daftar putar, mengunci seluruh musim ke versi yang sama. Contoh: jika regex cocok dengan «TeamX» dan «1080p» di file saat ini, hanya episode yang berisi kedua kata tersebut yang disertakan (kosong = nonaktif)",

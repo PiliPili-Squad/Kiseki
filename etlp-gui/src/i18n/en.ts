@@ -114,9 +114,6 @@ export const en: typeof zhCN = {
     vp_max_eps_desc:
         "Episodes are truncated once this limit is reached; 0 or empty means " +
         "unlimited (recommended: 10–100)",
-    vp_last_ep: "Disable at Last Episode",
-    vp_last_ep_desc:
-        "On: when playing the season's last episode, build no playlist and open only that episode (nothing follows it); Off: always build the playlist (current + later episodes)",
     vp_filter: "Version Fingerprint",
     vp_filter_desc:
         'Extracts version tokens from the currently playing file\'s path as a "fingerprint". Only episodes whose paths match the exact same set of tokens are added to the playlist, locking the whole season to the same version. Example: if the regex matches "TeamX" and "1080p" in the current file, only episodes containing both tokens are included (leave empty to disable)',

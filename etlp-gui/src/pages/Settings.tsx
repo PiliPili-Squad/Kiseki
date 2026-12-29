@@ -30,7 +30,6 @@ interface ConfigDto {
     sub_extract_priority: string[];
     pretty_title: boolean;
     kill_process_at_start: boolean;
-    last_ep_disable_playlist: boolean;
     version_prefer_for_playlist: boolean;
     proxy_http: string;
     proxy_https: string;
@@ -1211,6 +1210,7 @@ export default function Settings({
 }: Props) {
     const t = useI18n();
     const [cfg, setCfg] = useState<ConfigDto | null>(null);
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [autostart, setAutostart] = useState(false);
     const loaded = useRef(false);
     const lastConfigRevRef = useRef(configRev);
@@ -1222,17 +1222,22 @@ export default function Settings({
                 invoke<boolean>("get_autostart"),
             ]);
             setCfg(c);
+            setLoadError(null);
             setAutostart(a);
             loaded.current = true;
         } catch (e) {
-            addToast(mapBackendError(e, t), true);
+            const message = mapBackendError(e, t);
+            setCfg(null);
+            loaded.current = false;
+            setLoadError(message);
+            addToast(message, true);
         }
     }, [addToast, t]);
 
     useEffect(() => {
         const init = setTimeout(loadConfig, 0);
         return () => clearTimeout(init);
-    }, [loadConfig]);
+    }, [loadConfig, section]);
 
     // `App` bumps `configRev` when onboarding wrote config directly through
     // IPC, so a Settings panel that stayed mounted must drop its cached copy.
@@ -1286,10 +1291,21 @@ export default function Settings({
         [addToast, t],
     );
 
+    // Keep the Config tab reachable even when the config file failed to parse:
+    // open/edit/reset/restore are the recovery paths for a broken config.
+    if (section === "config")
+        return <ConfigSection addToast={addToast} onConfigRestored={loadConfig} />;
+
     if (!cfg) {
         return (
-            <div style={{ color: "var(--text-3)", padding: 40, textAlign: "center" }}>
-                {t("loading")}
+            <div
+                style={{
+                    color: loadError ? "var(--error)" : "var(--text-3)",
+                    padding: 40,
+                    textAlign: "center",
+                }}
+            >
+                {loadError ?? t("loading")}
             </div>
         );
     }
@@ -1299,8 +1315,6 @@ export default function Settings({
     if (section === "version-prefer")
         return <VersionPreferSection cfg={cfg} update={update} />;
     if (section === "network") return <NetworkSection cfg={cfg} update={update} />;
-    if (section === "config")
-        return <ConfigSection addToast={addToast} onConfigRestored={loadConfig} />;
     if (section === "bangumi")
         return (
             <BangumiSection
@@ -1545,12 +1559,6 @@ function VersionPreferSection({
                     min={0}
                     onCommit={(v) => update("playlist", "item_limit", v)}
                 />
-                <ToggleRow
-                    label={t("vp_last_ep")}
-                    desc={t("vp_last_ep_desc")}
-                    checked={cfg.last_ep_disable_playlist}
-                    onChange={(v) => update("dev", "last_ep_disable_playlist", v)}
-                />
                 <TextareaRow
                     label={t("vp_filter")}
                     desc={t("vp_filter_desc")}
@@ -1737,6 +1745,7 @@ function ConfigSection({
         try {
             const port = await invoke<number>("restart_server");
             addToast(t("toast_restarted", { port }));
+            await onConfigRestored();
         } catch (e) {
             addToast(mapBackendError(e, t), true);
         } finally {
@@ -1840,6 +1849,7 @@ function ConfigSection({
         setBusy(true);
         try {
             await invoke("reset_config");
+            await onConfigRestored();
             addToast(t("cfg_reset_done"));
         } catch (e) {
             addToast(mapBackendError(e, t), true);

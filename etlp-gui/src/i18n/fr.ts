@@ -109,9 +109,6 @@ export const fr: typeof zhCN = {
     vp_max_eps: "Épisodes max par session",
     vp_max_eps_desc:
         "Les épisodes sont tronqués une fois cette limite atteinte ; 0 ou vide signifie illimité (recommandé : 10–100)",
-    vp_last_ep: "Désactiver au dernier épisode",
-    vp_last_ep_desc:
-        "Activé : lors de la lecture du dernier épisode de la saison, ne crée aucune liste de lecture et ouvre uniquement cet épisode (rien ne suit) ; Désactivé : crée toujours la liste de lecture (épisode actuel + suivants)",
     vp_filter: "Empreinte de version",
     vp_filter_desc:
         "Extrait les caractéristiques de version du chemin du fichier en cours de lecture comme « empreinte ». Seuls les épisodes dont le chemin correspond exactement au même ensemble de caractéristiques sont ajoutés à la liste de lecture, fixant ainsi toute la saison à la même version. Exemple : si le regex correspond à « TeamX » et « 1080p » dans le fichier actuel, seuls les épisodes contenant ces deux mots sont inclus (vide = désactivé)",

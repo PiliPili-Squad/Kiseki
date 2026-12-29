@@ -107,9 +107,6 @@ export const sk: typeof zhCN = {
     vp_max_eps: "Max. epizód na reláciu",
     vp_max_eps_desc:
         "Epizódy sa po dosiahnutí tohto limitu odrežú; 0 alebo prázdne znamená neobmedzene (odporúčané: 10 – 100)",
-    vp_last_ep: "Zakázať pri poslednej epizóde",
-    vp_last_ep_desc:
-        "Zapnuté: pri prehrávaní poslednej epizódy série sa nevytvorí žiadny zoznam skladieb a otvorí sa iba tá epizóda (nič za ňou nenasleduje); Vypnuté: zoznam skladieb sa vytvorí vždy (aktuálna + neskoršie epizódy)",
     vp_filter: "Odtlačok verzie",
     vp_filter_desc:
         "Extrahuje vlastnosti verzie z cesty aktuálne prehrávaného súboru ako «odtlačok». Do playlistu sa pridajú len epizódy, ktorých cesty obsahujú presne rovnakú sadu vlastností, čím sa celá séria uzamkne na rovnakú verziu. Príklad: ak regex zodpovedá «TeamX» a «1080p» v aktuálnom súbore, zahrnuté sú len epizódy obsahujúce obe slová (prázdne = vypnuté)",

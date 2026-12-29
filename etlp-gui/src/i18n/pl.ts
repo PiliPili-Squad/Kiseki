@@ -106,9 +106,6 @@ export const pl: typeof zhCN = {
     vp_max_eps: "Maks. odcinków na sesję",
     vp_max_eps_desc:
         "Odcinki są przycinane po osiągnięciu tego limitu; 0 lub puste oznacza brak limitu (zalecane: 10–100)",
-    vp_last_ep: "Zatrzymaj na ostatnim odcinku",
-    vp_last_ep_desc:
-        "Włączone: podczas odtwarzania ostatniego odcinka sezonu lista nie jest tworzona i otwierany jest tylko ten odcinek (nic po nim); Wyłączone: lista jest zawsze tworzona (bieżący + następne odcinki)",
     vp_filter: "Odcisk palca wersji",
     vp_filter_desc:
         "Wyodrębnia cechy wersji ze ścieżki aktualnie odtwarzanego pliku jako «odcisk palca». Do playlisty dodawane są tylko odcinki, których ścieżki zawierają dokładnie ten sam zestaw cech, blokując cały sezon do tej samej wersji. Przykład: jeśli regex pasuje do «TeamX» i «1080p» w bieżącym pliku, uwzględniane są tylko odcinki zawierające oba słowa (puste = wyłączone)",
