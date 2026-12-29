@@ -613,6 +613,10 @@ pub struct GuiState {
     pub trakt_auth_epoch: AtomicU64,
     /// Cancellation handle for the active Trakt device-auth poll.
     pub trakt_auth_cancel: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    /// Effective Trakt `Client ID` of the config currently applied at
+    /// runtime. Used to detect external config edits (reload/restart) and
+    /// invalidate a token minted under the previous application.
+    pub trakt_client_id: Mutex<Option<String>>,
 }
 
 /// RAII guard that resets [`GuiState::update_in_progress`] when dropped.
@@ -641,6 +645,13 @@ impl Default for GuiState {
             .as_ref()
             .map(|c| c.gui.recent_sync_limit)
             .unwrap_or(etlp_config::DEFAULT_RECENT_SYNC_LIMIT);
+        let initial_trakt_client_id = initial_config.as_ref().map(|c| {
+            c.trakt
+                .effective_client_id()
+                .unwrap_or("")
+                .trim()
+                .to_owned()
+        });
         Self {
             running: AtomicBool::new(false),
             app_state: Mutex::new(None),
@@ -667,6 +678,7 @@ impl Default for GuiState {
             sync_history_disk_lock: Mutex::new(()),
             trakt_auth_epoch: AtomicU64::new(0),
             trakt_auth_cancel: Mutex::new(None),
+            trakt_client_id: Mutex::new(initial_trakt_client_id),
         }
     }
 }
@@ -774,46 +786,89 @@ impl GuiState {
     }
 }
 
-/// Return recent actionable sync records (newest first) from in-memory state.
-#[tauri::command]
-pub fn get_recent_syncs(
-    state: State<'_, GuiState>,
-) -> Vec<etlp_server::SyncRecord> {
-    state
-        .sync_history
+/// One page of recent actionable sync records plus the unfiltered total.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RecentSyncsPage {
+    pub total: usize,
+    pub records: Vec<etlp_server::SyncRecord>,
+}
+
+/// Build a page of recent sync records (newest first) from the in-memory
+/// buffer. `limit == 0` yields an empty page.
+fn recent_syncs_page_from(
+    history: &Mutex<VecDeque<etlp_server::SyncRecord>>,
+    offset: usize,
+    limit: usize,
+) -> RecentSyncsPage {
+    history
         .lock()
-        .map(|buf| buf.iter().cloned().collect())
-        .unwrap_or_default()
+        .map(|buf| {
+            let total = buf.len();
+            let records = if limit == 0 {
+                Vec::new()
+            } else {
+                buf.iter().skip(offset).take(limit).cloned().collect()
+            };
+            RecentSyncsPage { total, records }
+        })
+        .unwrap_or(RecentSyncsPage {
+            total: 0,
+            records: Vec::new(),
+        })
+}
+
+/// Return a page of recent actionable sync records (newest first) from
+/// in-memory state without cloning unlimited history on every poll.
+#[tauri::command]
+pub fn get_recent_syncs_page(
+    state: State<'_, GuiState>,
+    offset: usize,
+    limit: usize,
+) -> RecentSyncsPage {
+    recent_syncs_page_from(&state.sync_history, offset, limit)
 }
 
 /// Clear all in-memory recent sync records and remove the persisted file.
 ///
-/// The in-memory list is always cleared; a failure to delete the on-disk file
-/// is surfaced to the frontend so a stale history is never left behind
-/// silently.
+/// The disk file is removed before the in-memory list is cleared: if deletion
+/// fails, the caller gets an error and the still-visible history is not
+/// silently wiped only to reappear after a restart.
+fn clear_recent_syncs_at(
+    state: &GuiState,
+    path: Option<&Path>,
+) -> Result<(), String> {
+    let _disk_guard = state
+        .sync_history_disk_lock
+        .lock()
+        .map_err(|e| format!("lock sync_history_disk_lock: {e}"))?;
+    if let Some(path) = path {
+        match remove_sync_history_file(path) {
+            Ok(removed) => {
+                debug!(removed, path = %path.display(), "recent syncs file cleared");
+            }
+            Err(e) => {
+                warn!(
+                    path = %path.display(),
+                    "cannot remove persisted sync history: {e}"
+                );
+                return Err(e);
+            }
+        }
+    } else {
+        warn!("cannot resolve data dir; persisted sync history not removed");
+    }
+    let mut buf = state
+        .sync_history
+        .lock()
+        .map_err(|e| format!("lock sync_history: {e}"))?;
+    buf.clear();
+    Ok(())
+}
+
 #[tauri::command]
 pub fn clear_recent_syncs(state: State<'_, GuiState>) -> Result<(), String> {
-    let _disk_guard = state.sync_history_disk_lock.lock();
-    if let Ok(mut buf) = state.sync_history.lock() {
-        buf.clear();
-    }
-    let Some(path) = sync_history_path() else {
-        warn!("cannot resolve data dir; persisted sync history not removed");
-        return Ok(());
-    };
-    match remove_sync_history_file(&path) {
-        Ok(removed) => {
-            debug!(removed, path = %path.display(), "recent syncs cleared");
-            Ok(())
-        }
-        Err(e) => {
-            warn!(
-                path = %path.display(),
-                "cannot remove persisted sync history: {e}"
-            );
-            Err(e)
-        }
-    }
+    let path = sync_history_path();
+    clear_recent_syncs_at(&state, path.as_deref())
 }
 
 /// Consume whether the tray "About" action was triggered before the frontend
@@ -1037,6 +1092,10 @@ async fn start_server_locked(state: &GuiState) -> Result<u16, String> {
     std::fs::create_dir_all(platform::log_dir_in(&data_dir)).ok();
 
     let config = load_or_default_config(&cfg_dir)?;
+    // External config edits (hand-edited config.toml followed by start/restart)
+    // may have changed the effective Trakt Client ID while the app was idle:
+    // drop a token minted under the previous application before serving.
+    reconcile_trakt_client_id(state, &config)?;
 
     // Apply the configured log level now that we have a running config.
     {
@@ -1387,21 +1446,43 @@ pub async fn update_config_field(
             }
             // Changing the Trakt Client ID (including clearing it) invalidates
             // the token minted under the previous one so a stale refresh token
-            // cannot loop forever.
-            if let Some(previous) = previous_trakt_client_id {
+            // cannot loop forever. Cleanup failures are surfaced after the
+            // in-memory server config is updated so one failed step never
+            // skips token invalidation.
+            let mut trakt_cleanup_error: Option<String> = None;
+            if previous_trakt_client_id.is_some()
+                && configured_trakt_client_id(&cfg_dir).is_empty()
+                && etlp_config::TraktSection::has_builtin_client_id()
+            {
                 // Clearing a personal Client ID while this build ships the
                 // built-in public one makes any leftover `client_secret`
                 // meaningless (and unsafe to send alongside it): drop it from
                 // disk so the config stays clean.
-                if configured_trakt_client_id(&cfg_dir).is_empty()
-                    && etlp_config::TraktSection::has_builtin_client_id()
+                let empty = serde_json::Value::String(String::new());
+                if let Err(e) =
+                    patch_field(&path, "trakt", "client_secret", &empty)
                 {
-                    let empty = serde_json::Value::String(String::new());
-                    patch_field(&path, "trakt", "client_secret", &empty)?;
+                    trakt_cleanup_error =
+                        Some(format!("clear trakt.client_secret: {e}"));
                 }
-                let next = configured_trakt_client_id(&cfg_dir);
-                if trakt_client_id_changed(&previous, &next) {
-                    invalidate_trakt_credentials(&state);
+            }
+            // Re-read the persisted config on every successful patch so an
+            // external hand edit (e.g. changing `trakt.client_id`) followed by
+            // saving any unrelated UI field still reconciles the cached token.
+            match load_or_default_config(&cfg_dir) {
+                Ok(new_config) => {
+                    if let Err(e) =
+                        reconcile_trakt_client_id(&state, &new_config)
+                        && trakt_cleanup_error.is_none()
+                    {
+                        trakt_cleanup_error = Some(e);
+                    }
+                }
+                Err(e) => {
+                    if trakt_cleanup_error.is_none() {
+                        trakt_cleanup_error =
+                            Some(format!("load config after patch: {e}"));
+                    }
                 }
             }
             let should_reload = if let Some(previous) = previous_listen_port {
@@ -1468,6 +1549,9 @@ pub async fn update_config_field(
                         old.invalidate_all();
                     }
                 }
+            }
+            if let Some(e) = trakt_cleanup_error {
+                return Err(e);
             }
             Ok(())
         }
@@ -1789,6 +1873,10 @@ async fn reload_config_locked(state: &GuiState) -> Result<(), String> {
     };
     let new_port = u16::try_from(new_config.server.listen_port)
         .map_err(|e| format!("invalid listen port: {e}"))?;
+
+    // External config edits can change the effective Trakt Client ID; a token
+    // minted under the old application must not be reused for the new one.
+    reconcile_trakt_client_id(state, &new_config)?;
 
     // Apply log level before writing the new config so the level change is
     // visible in the logs that follow.
@@ -2156,23 +2244,81 @@ pub(crate) fn cancel_trakt_device_auth_task(state: &GuiState) -> u64 {
     epoch
 }
 
-/// Cancel any in-flight Trakt device-auth poll and notify the still-mounted
-/// WebView (e.g. when the window is hidden during the 60 s grace period) so
-/// reopening the window cannot show a stale waiting state.
-pub(crate) fn cancel_trakt_device_auth_and_notify(app: &tauri::AppHandle) {
-    use tauri::{Emitter as _, Manager as _};
+/// Effective trimmed Trakt `Client ID` for the current config (`""` when
+/// neither a custom nor a compile-time built-in ID is available).
+fn effective_trakt_client_id(config: &Config) -> String {
+    config
+        .trakt
+        .effective_client_id()
+        .unwrap_or("")
+        .trim()
+        .to_owned()
+}
 
-    let state = app.state::<GuiState>();
-    let _ = cancel_trakt_device_auth_task(state.inner());
-    let _ = app.emit(
-        TRAKT_DEVICE_AUTH_STATUS_EVENT,
-        TraktDeviceAuthStatusEvent {
-            status: "cancelled".to_owned(),
-            username: None,
-            error: None,
-            invalid_client: false,
-        },
+/// Detect an effective Trakt `Client ID` transition and drop any cached token
+/// minted under the previous application.
+///
+/// Called whenever a fresh config becomes authoritative (server start,
+/// reload, restore/reset, or any successful config patch). Returns an error
+/// when a changed ID (or an unknown initial baseline) could not remove the old
+/// token so callers surface the failure instead of leaving a stale credential.
+fn reconcile_trakt_client_id(
+    state: &GuiState,
+    config: &Config,
+) -> Result<(), String> {
+    let next = effective_trakt_client_id(config);
+    {
+        let slot = state
+            .trakt_client_id
+            .lock()
+            .map_err(|e| format!("lock trakt_client_id: {e}"))?;
+        if let Some(prev) = slot.as_deref()
+            && !trakt_client_id_changed(prev, &next)
+        {
+            return Ok(());
+        }
+    }
+    // Changed effective ID or an unknown baseline (config missing/corrupt at
+    // startup): conservatively drop any cached token before recording the new
+    // baseline. Deleting an absent token is an idempotent no-op.
+    debug!(
+        "trakt client_id changed or initial baseline; invalidating cached credentials"
     );
+    invalidate_trakt_credentials(state)?;
+    let mut slot = state
+        .trakt_client_id
+        .lock()
+        .map_err(|e| format!("lock trakt_client_id: {e}"))?;
+    *slot = Some(next);
+    Ok(())
+}
+
+/// Delete the cached token only if it still belongs to `access_token`.
+///
+/// Used by the cancellation race guard after `save_token`: a newer session
+/// may have already written a different token, which must not be deleted by
+/// the superseded task.
+fn remove_token_if_matches(path: &Path, access_token: &str) {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return;
+    };
+    if value
+        .get("access_token")
+        .and_then(serde_json::Value::as_str)
+        != Some(access_token)
+    {
+        return;
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => {
+            info!("trakt token removed after cancelled save");
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => warn!("cannot remove cancelled trakt token: {e}"),
+    }
 }
 
 /// Whether the effective Trakt `Client ID` changed between two values.
@@ -2215,14 +2361,18 @@ fn delete_trakt_token_file() -> Result<bool, String> {
 
 /// Abort any in-flight device-auth poll and drop the cached token so it can
 /// never be refreshed against a different `Client ID`.
-fn invalidate_trakt_credentials(state: &GuiState) {
+fn invalidate_trakt_credentials(state: &GuiState) -> Result<(), String> {
     let _ = cancel_trakt_device_auth_task(state);
     match delete_trakt_token_file() {
         Ok(true) => {
             info!("trakt token file removed after client_id change");
+            Ok(())
         }
-        Ok(false) => {}
-        Err(e) => warn!("cannot remove trakt token file: {e}"),
+        Ok(false) => Ok(()),
+        Err(e) => {
+            warn!("cannot remove trakt token file: {e}");
+            Err(format!("remove cached trakt token: {e}"))
+        }
     }
 }
 
@@ -2311,8 +2461,15 @@ pub async fn start_trakt_device_auth(
     let interval = code_resp.interval;
     let expires_in = code_resp.expires_in;
     let app_handle = app.clone();
+    let token_path_for_task = token_path.clone();
     tauri::async_runtime::spawn(async move {
         use tauri::Manager as _;
+
+        let epoch_now = |app: &tauri::AppHandle| {
+            app.state::<GuiState>()
+                .trakt_auth_epoch
+                .load(Ordering::Acquire)
+        };
 
         let poll = tokio::select! {
             biased;
@@ -2324,41 +2481,60 @@ pub async fn start_trakt_device_auth(
             ) => Some(outcome),
         };
         // A newer session (or an explicit cancel) bumped the epoch: stay quiet.
-        let current_epoch = app_handle
-            .state::<GuiState>()
-            .trakt_auth_epoch
-            .load(Ordering::Acquire);
-        if current_epoch != epoch {
+        if epoch_now(&app_handle) != epoch {
             info!("start_trakt_device_auth: poll cancelled");
             return;
         }
         let payload = match poll {
             None => return,
-            Some(Ok(_token)) => {
+            Some(Ok(token)) => {
+                // Fetch the display profile before persisting: a cancel or a
+                // newer login during this round-trip must not leave a token
+                // from the abandoned session on disk.
                 let username =
                     api.get_user_settings().await.ok().map(|p| p.username);
-                // The `/users/settings` round-trip can take seconds: re-check
-                // the epoch so a cancelled or superseded session never emits a
-                // late "authorized" event into a newer flow.
-                let epoch_now = app_handle
-                    .state::<GuiState>()
-                    .trakt_auth_epoch
-                    .load(Ordering::Acquire);
-                if epoch_now != epoch {
+                if epoch_now(&app_handle) != epoch {
                     info!(
-                        "start_trakt_device_auth: poll superseded before emit"
+                        "start_trakt_device_auth: poll superseded before save"
                     );
                     return;
                 }
-                info!(
-                    connected = username.is_some(),
-                    "trakt device authorization completed"
-                );
-                TraktDeviceAuthStatusEvent {
-                    status: "authorized".to_owned(),
-                    username,
-                    error: None,
-                    invalid_client: false,
+                match api.save_token(&token) {
+                    Ok(()) => {
+                        // Cancellation can land between the epoch check and
+                        // the write; remove only the token this session wrote
+                        // so a newer session's token is never clobbered.
+                        if epoch_now(&app_handle) != epoch {
+                            remove_token_if_matches(
+                                &token_path_for_task,
+                                &token.access_token,
+                            );
+                            info!(
+                                "start_trakt_device_auth: cancelled during token save"
+                            );
+                            return;
+                        }
+                        info!(
+                            connected = username.is_some(),
+                            "trakt device authorization completed"
+                        );
+                        TraktDeviceAuthStatusEvent {
+                            status: "authorized".to_owned(),
+                            username,
+                            error: None,
+                            invalid_client: false,
+                        }
+                    }
+                    Err(e) => {
+                        let message = format!("save trakt token: {e}");
+                        warn!(%message, "trakt device authorization failed");
+                        TraktDeviceAuthStatusEvent {
+                            status: "error".to_owned(),
+                            username: None,
+                            error: Some(message),
+                            invalid_client: false,
+                        }
+                    }
                 }
             }
             Some(Err(e)) => {
@@ -2457,16 +2633,34 @@ pub async fn switch_trakt_to_builtin(
     }
 
     let _ = cancel_trakt_device_auth_task(&state);
+    let previous_client_id = configured_trakt_client_id(&cfg_dir);
     let empty = serde_json::Value::String(String::new());
-    patch_field(&path, "trakt", "client_id", &empty)
-        .map_err(|e| format!("clear trakt.client_id: {e}"))?;
-    patch_field(&path, "trakt", "client_secret", &empty)
-        .map_err(|e| format!("clear trakt.client_secret: {e}"))?;
-    let removed = delete_trakt_token_file().map_err(|e| {
-        warn!("switch_trakt_to_builtin: cannot remove token: {e}");
-        format!("switch_trakt_to_builtin: clear cached trakt token: {e}")
-    })?;
-    info!(removed, "switch_trakt_to_builtin: cached token cleared");
+    let mut errors: Vec<String> = Vec::new();
+    if let Err(e) = patch_field(&path, "trakt", "client_id", &empty) {
+        errors.push(format!("clear trakt.client_id: {e}"));
+    }
+    if let Err(e) = patch_field(&path, "trakt", "client_secret", &empty) {
+        errors.push(format!("clear trakt.client_secret: {e}"));
+    }
+    // Even if one field patch failed, clear the old token whenever the
+    // effective Client ID actually changed so a stale credential cannot linger.
+    let next_client_id = configured_trakt_client_id(&cfg_dir);
+    if trakt_client_id_changed(&previous_client_id, &next_client_id) {
+        match delete_trakt_token_file() {
+            Ok(removed) => {
+                info!(removed, "switch_trakt_to_builtin: cached token cleared");
+            }
+            Err(e) => {
+                warn!("switch_trakt_to_builtin: cannot remove token: {e}");
+                errors.push(format!(
+                    "switch_trakt_to_builtin: clear cached trakt token: {e}"
+                ));
+            }
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.join("; "));
+    }
     reload_config_locked(&state).await
 }
 
@@ -2640,6 +2834,54 @@ fn proxy_netloc(config: &Config) -> String {
     String::new()
 }
 
+/// Extract a complete host literal from an `enable_host` keyword (stripping a
+/// numeric port or IPv6 brackets). Partial keywords (`emby`, `192.168.1`) and
+/// arbitrary single labels return `None` so they are applied only after the
+/// structured host/IP rules.
+fn complete_host_keyword(token: &str) -> Option<&str> {
+    let trimmed = token.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let (host, tail) = rest.split_once(']')?;
+        if !tail.is_empty() && !tail.starts_with(':') {
+            return None;
+        }
+        return host.parse::<std::net::Ipv6Addr>().ok().map(|_| host);
+    }
+    let host = if trimmed.matches(':').count() == 1 {
+        if let Some((h, p)) = trimmed.split_once(':')
+            && !h.is_empty()
+            && !p.is_empty()
+            && p.chars().all(|c| c.is_ascii_digit())
+        {
+            h
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    if host.parse::<std::net::Ipv4Addr>().is_ok()
+        || host.parse::<std::net::Ipv6Addr>().is_ok()
+    {
+        return Some(host);
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    let hostname_like = labels.len() >= 2
+        && labels.iter().all(|label| {
+            !label.is_empty()
+                && label
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+        && labels
+            .iter()
+            .any(|label| label.chars().any(|c| !c.is_ascii_digit()));
+    if hostname_like { Some(host) } else { None }
+}
+
 /// Build the masking pipeline applied to every diagnostic excerpt.
 ///
 /// Masking is **forced on**: the report is meant to be pasted into a public
@@ -2686,15 +2928,14 @@ fn diagnostic_masker(config: &Config) -> etlp_logging::Masker {
             ) {
                 continue;
             }
-            masker.add_user(token);
-            // A `host:port` keyword also leaks when the port is stripped (or
-            // when the log only prints the bare hostname).
-            if let Some((host, port)) = token.rsplit_once(':')
-                && !host.is_empty()
-                && !port.is_empty()
-                && port.chars().all(|c| c.is_ascii_digit())
-            {
-                masker.add_user(host);
+            if let Some(host) = complete_host_keyword(token) {
+                // Full hosts are replaced before structured rules so the host
+                // is hidden entirely (no half-masked prefix left behind).
+                masker.add_host(host);
+            } else {
+                // Partial keywords and single labels run after structured
+                // rules so they cannot mask a prefix of a longer host/IP.
+                masker.add_user(token);
             }
         }
     }
@@ -2703,12 +2944,14 @@ fn diagnostic_masker(config: &Config) -> etlp_logging::Masker {
 
 /// Select the `bangumi:` log lines around `diag.timestamp_ms`.
 ///
-/// Returns `(lines, used_fallback)`. When the log carries parseable timestamps
-/// but none fall inside the record's time window, the excerpt stays empty
-/// instead of pasting the newest `bangumi:` lines — those would describe an
-/// unrelated anime and mislead the bug report. Only a log with no parseable
-/// timestamps at all (bare lines or a rotated file) falls back to the most
-/// recent `bangumi:` lines, and the caller labels that case explicitly.
+/// Returns `(lines, used_fallback)`. When the record has a timestamp and the
+/// available logs carry parseable timestamps but none fall inside the record's
+/// time window, the excerpt stays empty instead of pasting the newest
+/// `bangumi:` lines — those would describe an unrelated anime and mislead the
+/// bug report. A missing record timestamp (`timestamp_ms == 0`) or logs with
+/// no parseable timestamps at all falls back to the most recent `bangumi:`
+/// lines, and the caller labels that case explicitly.
+#[cfg(test)]
 fn select_diagnostic_log_lines(
     diag: &etlp_server::BangumiSyncDiagnostic,
     lines: &[String],
@@ -2743,12 +2986,12 @@ fn select_diagnostic_log_lines(
         return (selected.iter().map(|line| (*line).clone()).collect(), false);
     }
 
-    // No line matched the window. When the log does carry timestamps the
-    // record simply has no matching excerpt, so return nothing.
+    // No line matched the window. With a real record timestamp and timestamped
+    // logs the record simply has no matching excerpt, so return nothing.
     let has_timestamps = bangumi_lines
         .iter()
         .any(|line| parse_log_timestamp_ms(line).is_some());
-    if has_timestamps {
+    if diag.timestamp_ms != 0 && has_timestamps {
         return (Vec::new(), false);
     }
 
@@ -2759,25 +3002,198 @@ fn select_diagnostic_log_lines(
     (selected.iter().map(|line| (*line).clone()).collect(), true)
 }
 
-/// Read the tail of the app log for diagnostic extraction; any I/O problem
-/// yields an empty excerpt rather than failing the copy action.
-fn diagnostic_log_tail(state: &GuiState) -> Vec<String> {
-    let Ok(path) = resolve_log_path(state, None) else {
-        return Vec::new();
+/// Path of the `index`-th rotated log file (same naming scheme as
+/// `etlp_logging`'s rotating writer: `.1`, `.2`, …; index 0 is the base file).
+fn rotated_log_path(base: &Path, index: usize) -> PathBuf {
+    if index == 0 {
+        return base.to_path_buf();
+    }
+    let mut name = base.as_os_str().to_owned();
+    name.push(format!(".{index}"));
+    PathBuf::from(name)
+}
+
+/// Existing log files newest-first (`kiseki.log`, `kiseki.log.1`, …), capped
+/// by the configured rotation count.
+fn diagnostic_log_files(base: &Path, max_files: usize) -> Vec<PathBuf> {
+    let max_files = etlp_logging::LogRotation::from_mb(
+        etlp_logging::DEFAULT_MAX_SIZE_MB,
+        max_files,
+    )
+    .max_files;
+    (0..max_files)
+        .map(|index| rotated_log_path(base, index))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+/// Best-effort first/last timestamp of a log file for skipping files whose
+/// entire range lies outside the diagnostic window.
+fn log_file_timestamp_bounds(path: &Path) -> (Option<i64>, Option<i64>) {
+    let Ok(file) = std::fs::File::open(path) else {
+        return (None, None);
     };
-    let Ok(len) = std::fs::metadata(&path).map(|m| m.len()) else {
-        return Vec::new();
-    };
-    match read_lines_before(&path, len, DIAGNOSTIC_LOG_TAIL_LINES) {
-        Ok((_, lines)) => lines,
-        Err(e) => {
-            warn!(
-                path = %path.display(),
-                "cannot read log for diagnostics: {e}"
-            );
-            Vec::new()
+    let mut reader = std::io::BufReader::new(file);
+    let mut first_line = String::new();
+    let first =
+        if std::io::BufRead::read_line(&mut reader, &mut first_line).is_ok() {
+            parse_log_timestamp_ms(first_line.trim_end())
+        } else {
+            None
+        };
+    let last = std::fs::metadata(path)
+        .ok()
+        .and_then(|m| read_lines_before(path, m.len(), 1).ok())
+        .and_then(|(_, lines)| lines.last().cloned())
+        .and_then(|line| parse_log_timestamp_ms(&line));
+    (first, last)
+}
+
+/// Collect the newest `max_lines` `bangumi:` lines across rotated files
+/// (newest-first input), returned in chronological order.
+fn collect_recent_bangumi_lines(
+    files_newest_first: &[PathBuf],
+    max_lines: usize,
+) -> Vec<String> {
+    let mut picked_newest_first: Vec<String> = Vec::new();
+    for path in files_newest_first {
+        let Ok(len) = std::fs::metadata(path).map(|m| m.len()) else {
+            continue;
+        };
+        let Ok((_, lines)) =
+            read_lines_before(path, len, DIAGNOSTIC_LOG_TAIL_LINES)
+        else {
+            continue;
+        };
+        for line in lines.iter().rev() {
+            if line.to_ascii_lowercase().contains("bangumi:") {
+                picked_newest_first.push(line.clone());
+                if picked_newest_first.len() >= max_lines {
+                    break;
+                }
+            }
+        }
+        if picked_newest_first.len() >= max_lines {
+            break;
         }
     }
+    picked_newest_first.reverse();
+    picked_newest_first
+}
+
+/// Streaming twin of [`select_diagnostic_log_lines`] over the active log plus
+/// its rotated siblings. Files are scanned oldest→newest so the time window
+/// can span a rotation boundary; timestamp-less logs fall back to the newest
+/// `bangumi:` lines with the fallback flag set.
+fn select_diagnostic_log_files(
+    diag: &etlp_server::BangumiSyncDiagnostic,
+    files_newest_first: &[PathBuf],
+) -> (Vec<String>, bool) {
+    if files_newest_first.is_empty() {
+        return (Vec::new(), false);
+    }
+    if diag.timestamp_ms == 0 {
+        let picked = collect_recent_bangumi_lines(
+            files_newest_first,
+            DIAGNOSTIC_LOG_FALLBACK_LINES,
+        );
+        let used_fallback = !picked.is_empty();
+        return (picked, used_fallback);
+    }
+
+    let anchor = i64::try_from(diag.timestamp_ms).unwrap_or(i64::MAX);
+    let low = anchor.saturating_sub(DIAGNOSTIC_LOG_WINDOW_BEFORE_MS);
+    let high = anchor.saturating_add(DIAGNOSTIC_LOG_WINDOW_AFTER_MS);
+    let mut windowed: VecDeque<String> = VecDeque::new();
+    let mut has_timestamped_log = false;
+
+    // Scan newest→oldest from each file's tail so a recent record only touches
+    // the last few chunks instead of linear-scanning a 50–200 MB active log.
+    for path in files_newest_first {
+        let (first_ts, last_ts) = log_file_timestamp_bounds(path);
+        if first_ts.is_some() || last_ts.is_some() {
+            has_timestamped_log = true;
+        }
+        if first_ts.is_some_and(|ts| ts > high) {
+            continue;
+        }
+        if last_ts.is_some_and(|ts| ts < low) {
+            break;
+        }
+        if scan_log_file_window_backwards(
+            path,
+            low,
+            high,
+            &mut windowed,
+            &mut has_timestamped_log,
+        ) {
+            break;
+        }
+    }
+
+    if !windowed.is_empty() {
+        return (windowed.into_iter().collect(), false);
+    }
+    if has_timestamped_log {
+        return (Vec::new(), false);
+    }
+    let picked = collect_recent_bangumi_lines(
+        files_newest_first,
+        DIAGNOSTIC_LOG_FALLBACK_LINES,
+    );
+    let used_fallback = !picked.is_empty();
+    (picked, used_fallback)
+}
+
+/// Scan one log file backwards in `read_lines_before` chunks, pushing matched
+/// `bangumi:` lines in the window to the front of `windowed` (chronological
+/// order, capped to the newest `DIAGNOSTIC_LOG_MAX_LINES`). Returns `true`
+/// once a timestamp older than `low` is observed so callers can stop scanning
+/// even older files.
+fn scan_log_file_window_backwards(
+    path: &Path,
+    low: i64,
+    high: i64,
+    windowed: &mut VecDeque<String>,
+    has_timestamped_log: &mut bool,
+) -> bool {
+    let Ok(mut end) = std::fs::metadata(path).map(|m| m.len()) else {
+        return false;
+    };
+    let mut reached_before_window = false;
+    while end > 0 {
+        let Ok((start, lines)) =
+            read_lines_before(path, end, DIAGNOSTIC_LOG_TAIL_LINES)
+        else {
+            break;
+        };
+        if lines.is_empty() {
+            break;
+        }
+        for line in lines.iter().rev() {
+            let Some(ts) = parse_log_timestamp_ms(line) else {
+                continue;
+            };
+            *has_timestamped_log = true;
+            if ts > high {
+                continue;
+            }
+            if ts < low {
+                reached_before_window = true;
+                break;
+            }
+            if line.to_ascii_lowercase().contains("bangumi:")
+                && windowed.len() < DIAGNOSTIC_LOG_MAX_LINES
+            {
+                windowed.push_front(line.clone());
+            }
+        }
+        if reached_before_window || start == 0 {
+            break;
+        }
+        end = start;
+    }
+    reached_before_window
 }
 
 /// Normalize an optional diagnostic value to a trimmed, non-empty string.
@@ -2785,16 +3201,97 @@ fn diagnostic_value(value: Option<&str>) -> &str {
     value.map(str::trim).unwrap_or("")
 }
 
+/// Escape Markdown inline punctuation in diagnostic values so user-controlled
+/// media titles cannot inject links, emphasis, or raw HTML into a report
+/// pasted into a public issue. Newlines collapse to spaces for single-line
+/// fields.
+fn escape_markdown_inline(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 8);
+    for ch in value.chars() {
+        match ch {
+            '\r' | '\n' => out.push(' '),
+            '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Escape free-form multi-line diagnostic text while preventing lines from
+/// becoming blockquotes, headings, or list markers.
+fn escape_markdown_block(value: &str) -> String {
+    value
+        .split('\n')
+        .map(|raw_line| {
+            let line = raw_line.trim_end_matches('\r');
+            let leading = line.len() - line.trim_start().len();
+            let trimmed = line.trim_start();
+            let ordered_marker = {
+                let digits =
+                    trimmed.chars().take_while(|c| c.is_ascii_digit()).count();
+                digits > 0
+                    && matches!(
+                        trimmed.chars().nth(digits),
+                        Some('.') | Some(')')
+                    )
+            };
+            // CommonMark setext headings / thematic breaks (`---`, `===`) and
+            // plain rule lines must not inject block structure into the report.
+            let setext_or_rule = !trimmed.is_empty()
+                && (trimmed.chars().all(|c| c == '-')
+                    || trimmed.chars().all(|c| c == '='));
+            let mut escaped = escape_markdown_inline(line);
+            if trimmed.starts_with('#')
+                || trimmed.starts_with("- ")
+                || trimmed.starts_with("+ ")
+                || ordered_marker
+                || setext_or_rule
+            {
+                escaped.insert(leading, '\\');
+            }
+            escaped
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Choose a backtick fence longer than any backtick run in `content`, so a
+/// log line containing triple backticks cannot close the code block early.
+fn markdown_fence(content: &str) -> String {
+    let mut max_run = 0usize;
+    let mut current = 0usize;
+    for ch in content.chars() {
+        if ch == '`' {
+            current += 1;
+            max_run = max_run.max(current);
+        } else {
+            current = 0;
+        }
+    }
+    "`".repeat(max_run.saturating_add(1).max(3))
+}
+
+/// Source of `bangumi:` log lines for
+/// [`build_diagnostic_markdown_with_source`].
+enum DiagnosticLogSource<'a> {
+    #[cfg(test)]
+    Lines(&'a [String]),
+    Files(&'a [PathBuf]),
+}
+
 /// Render the diagnostic Markdown for the record selected by `record_id`, or
 /// the newest record carrying a diagnostic when `None`.
 ///
 /// Every log line and free-form reason passes through the forced masking
 /// pipeline, independent of `dev.mix_log`.
-fn build_diagnostic_markdown(
+fn build_diagnostic_markdown_with_source(
     config: &Config,
     records: &[etlp_server::SyncRecord],
     record_id: Option<u64>,
-    log_lines: &[String],
+    log_source: DiagnosticLogSource<'_>,
 ) -> Result<String, String> {
     let record = match record_id {
         Some(id) => {
@@ -2821,6 +3318,7 @@ fn build_diagnostic_markdown(
     } else {
         diag.media_type.trim()
     };
+    let media_type = escape_markdown_inline(media_type);
     let episodes = if diag.episodes.is_empty() {
         "-".to_owned()
     } else {
@@ -2834,16 +3332,22 @@ fn build_diagnostic_markdown(
         .season_number
         .map(|s| s.to_string())
         .unwrap_or_else(|| "-".to_owned());
-    let tmdb_id = diagnostic_value(diag.tmdb_id.as_deref());
+    let tmdb_id =
+        escape_markdown_inline(diagnostic_value(diag.tmdb_id.as_deref()));
+    let series_name = escape_markdown_inline(diag.series_name.trim());
+    let original_title = diag
+        .original_title
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(escape_markdown_inline);
 
     let mut lines: Vec<String> = Vec::new();
     lines.push("### Kiseki 同步诊断 / Sync Diagnostic".to_owned());
     lines.push(String::new());
-    lines.push(format!("- 媒体名称 / Series: {}", diag.series_name.trim()));
-    if let Some(original) = diag.original_title.as_deref()
-        && !original.trim().is_empty()
-    {
-        lines.push(format!("- 原始标题 / Original title: {}", original.trim()));
+    lines.push(format!("- 媒体名称 / Series: {series_name}"));
+    if let Some(original) = original_title {
+        lines.push(format!("- 原始标题 / Original title: {original}"));
     }
     lines.push(format!("- 媒体类型 / Media type: {media_type}"));
     lines.push(format!("- 季 / Season: {season}"));
@@ -2855,11 +3359,15 @@ fn build_diagnostic_markdown(
     }
     lines.push(format!(
         "- Emby 剧集首播日 / Series premiere: {}",
-        or_placeholder(diagnostic_value(diag.emby_series_premiere.as_deref()))
+        escape_markdown_inline(or_placeholder(diagnostic_value(
+            diag.emby_series_premiere.as_deref()
+        )))
     ));
     lines.push(format!(
         "- Emby 本集播出日 / Episode air date: {}",
-        or_placeholder(diagnostic_value(diag.emby_episode_air_date.as_deref()))
+        escape_markdown_inline(or_placeholder(diagnostic_value(
+            diag.emby_episode_air_date.as_deref()
+        )))
     ));
     if let Some(value) = diag
         .tmdb_series_premiere
@@ -2867,7 +3375,10 @@ fn build_diagnostic_markdown(
         .map(str::trim)
         .filter(|v| !v.is_empty())
     {
-        lines.push(format!("- TMDB 剧集首播日 / Series premiere: {value}"));
+        lines.push(format!(
+            "- TMDB 剧集首播日 / Series premiere: {}",
+            escape_markdown_inline(value)
+        ));
     }
     if let Some(value) = diag
         .tmdb_episode_air_date
@@ -2875,7 +3386,10 @@ fn build_diagnostic_markdown(
         .map(str::trim)
         .filter(|v| !v.is_empty())
     {
-        lines.push(format!("- TMDB 本集播出日 / Episode air date: {value}"));
+        lines.push(format!(
+            "- TMDB 本集播出日 / Episode air date: {}",
+            escape_markdown_inline(value)
+        ));
     }
     if diag.timestamp_ms > 0
         && let Ok(ms) = i64::try_from(diag.timestamp_ms)
@@ -2891,9 +3405,12 @@ fn build_diagnostic_markdown(
     lines.push("#### [bangumi] 配置上下文".to_owned());
     lines.push(format!(
         "- date_preference: {}",
-        or_placeholder(diag.date_preference.trim())
+        escape_markdown_inline(or_placeholder(diag.date_preference.trim()))
     ));
-    lines.push(format!("- genres: {}", or_placeholder(diag.genres.trim())));
+    lines.push(format!(
+        "- genres: {}",
+        escape_markdown_inline(or_placeholder(diag.genres.trim()))
+    ));
     lines.push(format!(
         "- title_search_fallback: {}",
         diag.title_search_fallback
@@ -2910,29 +3427,61 @@ fn build_diagnostic_markdown(
     if reason.is_empty() {
         lines.push("- (未记录原因 / no reason recorded)".to_owned());
     } else {
-        lines.push(reason);
+        lines.push(escape_markdown_block(reason.trim()));
     }
 
     lines.push(String::new());
     lines.push("#### kiseki.log 日志片段 (`bangumi:`)".to_owned());
-    lines.push("```text".to_owned());
-    let (excerpt, used_fallback) = select_diagnostic_log_lines(diag, log_lines);
+    let (excerpt, used_fallback) = match log_source {
+        #[cfg(test)]
+        DiagnosticLogSource::Lines(lines) => {
+            select_diagnostic_log_lines(diag, lines)
+        }
+        DiagnosticLogSource::Files(files) => {
+            select_diagnostic_log_files(diag, files)
+        }
+    };
+    let mut log_body: Vec<String> = Vec::new();
     if excerpt.is_empty() {
-        lines.push("(未找到匹配时间窗的 bangumi: 日志 / no bangumi: log lines in the record window)".to_owned());
+        log_body.push(
+            "(未找到匹配时间窗的 bangumi: 日志 / no bangumi: log lines in the record window)"
+                .to_owned(),
+        );
     } else {
         if used_fallback {
-            lines.push(
-                "(日志缺少时间戳，以下为最近的 bangumi: 日志，可能包含与本次同步无关的内容 / log timestamps unavailable: showing the most recent bangumi: lines, which may be unrelated to this record)"
+            log_body.push(
+                "(记录或日志缺少可用时间戳，以下为最近的 bangumi: 日志，可能包含与本次同步无关的内容 / record or log timestamps unavailable: showing the most recent bangumi: lines, which may be unrelated to this record)"
                     .to_owned(),
             );
         }
         for line in excerpt {
-            lines.push(masker.mask(&line));
+            log_body.push(masker.mask(&line));
         }
     }
-    lines.push("```".to_owned());
+    let log_content = log_body.join("\n");
+    let fence = markdown_fence(&log_content);
+    lines.push(format!("{fence}text"));
+    lines.push(log_content);
+    lines.push(fence);
 
     Ok(lines.join("\n"))
+}
+
+/// Test-facing wrapper that feeds in-memory log lines through the same Markdown
+/// renderer used by the Tauri command's streaming rotated-file source.
+#[cfg(test)]
+fn build_diagnostic_markdown(
+    config: &Config,
+    records: &[etlp_server::SyncRecord],
+    record_id: Option<u64>,
+    log_lines: &[String],
+) -> Result<String, String> {
+    build_diagnostic_markdown_with_source(
+        config,
+        records,
+        record_id,
+        DiagnosticLogSource::Lines(log_lines),
+    )
 }
 
 /// Render `value` or an em dash placeholder when it is empty.
@@ -2956,8 +3505,15 @@ pub async fn build_sync_diagnostic_markdown(
         .lock()
         .map(|buf| buf.iter().cloned().collect())
         .unwrap_or_default();
-    let log_lines = diagnostic_log_tail(&state);
-    build_diagnostic_markdown(&config, &records, record_id, &log_lines)
+    let log_files = resolve_log_path(&state, None)
+        .map(|base| diagnostic_log_files(&base, config.dev.log_max_files))
+        .unwrap_or_default();
+    build_diagnostic_markdown_with_source(
+        &config,
+        &records,
+        record_id,
+        DiagnosticLogSource::Files(&log_files),
+    )
 }
 
 // ── First-run onboarding & player detection ───────────────────────────────────
@@ -3901,10 +4457,6 @@ pub async fn restore_config(
     state: State<'_, GuiState>,
     path: String,
 ) -> Result<(), String> {
-    // Capture the outgoing Trakt Client ID: a restored config may carry a
-    // different one, which makes the cached token unusable.
-    let previous_client_id =
-        platform::config_dir().map(|dir| configured_trakt_client_id(&dir));
     let path_clone = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         crate::backup::restore_backup(&path_clone)
@@ -3912,14 +4464,12 @@ pub async fn restore_config(
     .await
     .map_err(|e| format!("restore task panicked: {e}"))??;
     debug!(path = %path, "config restored from backup");
-    if let Some(previous) = previous_client_id
-        && let Some(dir) = platform::config_dir()
-    {
-        let next = configured_trakt_client_id(&dir);
-        if trakt_client_id_changed(&previous, &next) {
-            invalidate_trakt_credentials(&state);
-        }
-    }
+    // A restored config may carry a different Trakt Client ID, which makes
+    // the cached token unusable. Reconcile before reloading the server, and
+    // surface a cleanup failure instead of leaving a stale token behind.
+    let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
+    let restored = load_or_default_config(&cfg_dir)?;
+    reconcile_trakt_client_id(&state, &restored)?;
     // Push the restored config into a running server, if any.
     reload_config(state)
         .await
@@ -3950,20 +4500,13 @@ pub async fn reveal_config_backup(
 /// Reset the config to the bundled default, then reload the server.
 #[tauri::command]
 pub async fn reset_config(state: State<'_, GuiState>) -> Result<(), String> {
-    // Capture the outgoing Trakt Client ID: resetting drops any personal one,
-    // which makes the cached token unusable.
-    let previous_client_id =
-        platform::config_dir().map(|dir| configured_trakt_client_id(&dir));
     crate::backup::reset_config()?;
     debug!("config reset to default");
-    if let Some(previous) = previous_client_id
-        && let Some(dir) = platform::config_dir()
-    {
-        let next = configured_trakt_client_id(&dir);
-        if trakt_client_id_changed(&previous, &next) {
-            invalidate_trakt_credentials(&state);
-        }
-    }
+    // Resetting drops any personal Trakt Client ID; drop its cached token too
+    // and surface cleanup failures before refreshing the running server.
+    let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
+    let fresh = load_or_default_config(&cfg_dir)?;
+    reconcile_trakt_client_id(&state, &fresh)?;
     let _ = reload_config(state).await;
     Ok(())
 }
@@ -7865,7 +8408,7 @@ mod tests {
         assert!(md.contains("2023-09-29"));
         assert!(md.contains("2024-01-05"));
         assert!(md.contains("date_preference: emby"));
-        assert!(md.contains("genres: 动画|anime"));
+        assert!(md.contains("genres: 动画\\|anime"));
         assert!(md.contains("title_search_fallback: true"));
         assert!(md.contains("history_follow_media_server: false"));
         assert!(md.contains("subject_map_hit: false"));
@@ -7937,6 +8480,10 @@ mod tests {
                 "diagnostic leaked `{leaked}`:\n{md}"
             );
         }
+        assert!(
+            !md.contains("emby.exa") && !md.contains("trakt-host."),
+            "complete registered host must not leave a half-masked prefix:\n{md}"
+        );
         assert!(
             md.contains("enable_host="),
             "the log line must survive with its host masked:\n{md}"
@@ -8323,5 +8870,165 @@ mod tests {
             fresh_state.should_show,
             "fresh install with explicit onboarding_completed = false must show onboarding"
         );
+    }
+
+    #[test]
+    fn diagnostic_markdown_escapes_metadata_reason_and_log_fence() {
+        let cfg = diagnostic_test_config();
+        let ts = sample_log_timestamp_ms();
+        let diag = etlp_server::BangumiSyncDiagnostic {
+            series_name: "Bad *Show* [x](https://evil.example) <b>".to_owned(),
+            original_title: Some("Orig _Title_".to_owned()),
+            media_type: "episode".to_owned(),
+            reason: "- fake list\n1) ordered\n# heading\n---\n===\ntoken=BGMSECRETTOKEN123"
+                .to_owned(),
+            timestamp_ms: u64::try_from(ts).unwrap_or(0),
+            ..Default::default()
+        };
+        let records = vec![record_with_diagnostic(1, Some(diag))];
+        let logs = vec![
+            "2025-01-02 03:04:05.678+08:00 INFO bangumi: ```injected```"
+                .to_owned(),
+        ];
+        let md =
+            super::build_diagnostic_markdown(&cfg, &records, Some(1), &logs)
+                .expect("diagnostic markdown must assemble");
+
+        assert!(md.contains(r"Bad \*Show\* \[x\](https://evil.example) \<b\>"));
+        assert!(md.contains(r"Orig \_Title\_"));
+        assert!(md.contains(r"\- fake list"));
+        assert!(md.contains(r"\1) ordered"));
+        assert!(md.contains(r"\# heading"));
+        assert!(md.contains(r"\---"));
+        assert!(md.contains(r"\==="));
+        assert!(!md.contains("BGMSECRETTOKEN123"));
+        assert!(
+            md.contains("````text"),
+            "fence must be longer than the backtick run:\n{md}"
+        );
+        assert!(md.trim_end().ends_with("````"));
+    }
+
+    #[test]
+    fn diagnostic_log_files_scan_rotated_files_and_timestamp_zero_falls_back() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = dir.path().join("kiseki.log");
+        let rotated_1 = super::rotated_log_path(&base, 1);
+        let rotated_2 = super::rotated_log_path(&base, 2);
+        std::fs::write(
+            &rotated_2,
+            "2025-01-02 03:03:50.000+08:00 INFO bangumi: old rotated line\n",
+        )
+        .expect("write .2");
+        std::fs::write(
+            &rotated_1,
+            "2025-01-02 03:04:10.000+08:00 INFO bangumi: newer rotated line\n",
+        )
+        .expect("write .1");
+        std::fs::write(
+            &base,
+            "2025-01-02 03:50:00.000+08:00 INFO bangumi: far away line\n",
+        )
+        .expect("write base");
+
+        let files = super::diagnostic_log_files(&base, 7);
+        assert_eq!(files.len(), 3);
+        let ts = u64::try_from(sample_log_timestamp_ms()).unwrap_or(0);
+        let diag = etlp_server::BangumiSyncDiagnostic {
+            timestamp_ms: ts,
+            ..Default::default()
+        };
+        let (lines, used_fallback) =
+            super::select_diagnostic_log_files(&diag, &files);
+        assert!(!used_fallback);
+        assert_eq!(lines.len(), 2, "both rotated matches must be kept");
+        assert!(lines[0].contains("old rotated line"));
+        assert!(lines[1].contains("newer rotated line"));
+        assert!(
+            !lines.iter().any(|line| line.contains("far away line")),
+            "active file line outside the window must be skipped"
+        );
+
+        // Missing record timestamp (legacy records) falls back to the newest
+        // bangumi lines across rotated files and is flagged.
+        let legacy = etlp_server::BangumiSyncDiagnostic::default();
+        let (fallback, flag) =
+            super::select_diagnostic_log_files(&legacy, &files);
+        assert!(flag);
+        assert_eq!(fallback.len(), 3);
+        assert!(fallback[0].contains("old rotated line"));
+        assert!(fallback[1].contains("newer rotated line"));
+        assert!(fallback[2].contains("far away line"));
+
+        // A timestamped record whose window falls entirely outside the retained
+        // logs must stay empty (never fall back to unrelated current lines).
+        let future = etlp_server::BangumiSyncDiagnostic {
+            // 3 hours later: all retained log lines fall before the window.
+            timestamp_ms: ts + 10_800_000,
+            ..Default::default()
+        };
+        let (outside, outside_fallback) =
+            super::select_diagnostic_log_files(&future, &files);
+        assert!(
+            outside.is_empty(),
+            "window outside rotated logs must not fall back: {outside:?}"
+        );
+        assert!(!outside_fallback);
+    }
+
+    #[test]
+    fn complete_host_keyword_distinguishes_hosts_from_partial_globs() {
+        assert_eq!(
+            super::complete_host_keyword("emby.example.com:8096"),
+            Some("emby.example.com")
+        );
+        assert_eq!(
+            super::complete_host_keyword("[2001:db8::1]:8096"),
+            Some("2001:db8::1")
+        );
+        assert_eq!(
+            super::complete_host_keyword("192.168.1.50"),
+            Some("192.168.1.50")
+        );
+        assert_eq!(super::complete_host_keyword("192.168.1"), None);
+        assert_eq!(super::complete_host_keyword("emby"), None);
+    }
+
+    #[test]
+    fn recent_syncs_page_slices_without_full_clone_and_clear_keeps_memory_on_failure()
+     {
+        let history = std::sync::Mutex::new(std::collections::VecDeque::new());
+        if let Ok(mut buf) = history.lock() {
+            for id in [3u64, 2, 1] {
+                buf.push_back(simple_record(id));
+            }
+        }
+        let page = super::recent_syncs_page_from(&history, 1, 1);
+        assert_eq!(page.total, 3);
+        assert_eq!(page.records.len(), 1);
+        assert_eq!(page.records.first().map(|r| r.id), Some(2));
+        let empty = super::recent_syncs_page_from(&history, 0, 0);
+        assert_eq!(empty.total, 3);
+        assert!(empty.records.is_empty());
+
+        let state = super::GuiState::default();
+        if let Ok(mut buf) = state.sync_history.lock() {
+            buf.push_back(simple_record(1));
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        // A directory at the target path makes remove_file fail: memory must
+        // stay intact so the UI and disk remain consistent.
+        let bad_path = dir.path().join("sync-history.json");
+        std::fs::create_dir(&bad_path).expect("create blocking dir");
+        assert!(super::clear_recent_syncs_at(&state, Some(&bad_path)).is_err());
+        assert_eq!(state.sync_history.lock().map(|b| b.len()).unwrap_or(0), 1);
+
+        // Normal file removal clears both disk and memory.
+        let good_dir = tempfile::tempdir().expect("tempdir");
+        let good_path = good_dir.path().join("sync-history.json");
+        std::fs::write(&good_path, "{}").expect("write history stub");
+        assert!(super::clear_recent_syncs_at(&state, Some(&good_path)).is_ok());
+        assert!(!good_path.exists());
+        assert_eq!(state.sync_history.lock().map(|b| b.len()).unwrap_or(0), 0);
     }
 }

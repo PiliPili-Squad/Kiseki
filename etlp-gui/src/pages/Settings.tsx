@@ -4016,10 +4016,6 @@ function TraktSection({
     const [switching, setSwitching] = useState(false);
     const [invalidClient, setInvalidClient] = useState(false);
     const authGenRef = useRef(0);
-    // Mirrors `starting || awaiting`, written only from handlers/events so the
-    // unmount cleanup below can tell whether this panel owns a live device-auth
-    // poll without reading refs during render.
-    const activeAuthRef = useRef(false);
 
     // Latest `has_builtin_client_id`, readable from async handlers without
     // re-subscribing the device-auth event listener every time the account
@@ -4057,26 +4053,15 @@ function TraktSection({
         return () => clearTimeout(init);
     }, [refreshAccount]);
 
-    // Leaving Settings (tab switch, closing the app) must not leave a device
-    // auth poll running in the background: abort it and invalidate any pending
-    // handler, exactly like the Onboarding overlay does. The guard keeps a mere
-    // visit to Settings from cancelling an unrelated flow.
-    useEffect(() => {
-        return () => {
-            if (!activeAuthRef.current) return;
-            activeAuthRef.current = false;
-            authGenRef.current += 1;
-            void invoke("cancel_trakt_device_auth").catch(() => {});
-        };
-    }, []);
-
     // Device-code flow result arrives on a Tauri event from the backend poll.
+    // Leaving this page does not cancel the backend poll: the user may finish
+    // browser approval after switching tabs, and returning later reflects the
+    // saved account status via get_trakt_account_status.
     useEffect(() => {
         let cancelled = false;
         let unlisten: (() => void) | undefined;
         listen<TraktDeviceAuthStatus>("trakt-device-auth-status", (event) => {
             const payload = event.payload;
-            activeAuthRef.current = false;
             setStarting(false);
             setAwaiting(false);
             setDeviceCode(null);
@@ -4120,7 +4105,6 @@ function TraktSection({
     const startLogin = useCallback(async () => {
         if (awaiting || starting) return;
         const gen = ++authGenRef.current;
-        activeAuthRef.current = true;
         setStarting(true);
         setInvalidClient(false);
         try {
@@ -4131,7 +4115,6 @@ function TraktSection({
             addToast(t("trakt_login_opened"));
         } catch (e) {
             if (gen !== authGenRef.current) return;
-            activeAuthRef.current = false;
             const msg = String(e);
             if (msg.includes("trakt_auth_cancelled")) return;
             if (msg.includes("invalid_client")) {
@@ -4148,7 +4131,6 @@ function TraktSection({
 
     const cancelLogin = useCallback(async () => {
         authGenRef.current += 1;
-        activeAuthRef.current = false;
         setStarting(false);
         setAwaiting(false);
         setDeviceCode(null);
@@ -4176,7 +4158,6 @@ function TraktSection({
         // result can neither land on the new credentials nor leave the panel
         // stuck in the "waiting for browser" state.
         authGenRef.current += 1;
-        activeAuthRef.current = false;
         setStarting(false);
         setAwaiting(false);
         setDeviceCode(null);
@@ -4404,7 +4385,6 @@ function TraktSection({
                                 // Changing the Client ID invalidates the token
                                 // and aborts any device-auth poll backend-side.
                                 authGenRef.current += 1;
-                                activeAuthRef.current = false;
                                 setStarting(false);
                                 setAwaiting(false);
                                 setDeviceCode(null);

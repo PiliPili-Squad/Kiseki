@@ -1829,7 +1829,7 @@ pub fn run() {
             commands::validate_regex,
             commands::take_pending_about,
             commands::take_pending_overview,
-            commands::get_recent_syncs,
+            commands::get_recent_syncs_page,
             commands::clear_recent_syncs,
             commands::start_trakt_device_auth,
             commands::cancel_trakt_device_auth,
@@ -1856,12 +1856,9 @@ pub fn run() {
                     persist_window_state(window);
                     let _ = window.hide();
                     set_dock_visible(window.app_handle(), false);
-                    // Stop any in-flight Trakt device-code poll right away
-                    // and notify the still-mounted WebView so reopening within
-                    // the 60s grace period never shows a stale waiting state.
-                    commands::cancel_trakt_device_auth_and_notify(
-                        window.app_handle(),
-                    );
+                    // Hiding the window must not abort an in-flight Trakt
+                    // device-code login: the background poll continues until
+                    // authorized, expired, or explicitly cancelled.
                     api.prevent_close();
                     schedule_window_destroy(window.app_handle());
                 }
@@ -1869,9 +1866,9 @@ pub fn run() {
                 WindowEvent::Destroyed => {
                     let state = window.app_handle().state::<GuiState>();
                     state.mark_main_window_not_ready();
-                    // The WebView that could receive the result is gone: abort
-                    // any in-flight Trakt device-auth poll so it cannot linger.
-                    commands::cancel_trakt_device_auth_task(state.inner());
+                    // The WebView is gone, but the Trakt device-auth poll (if
+                    // any) intentionally keeps running in the background until
+                    // it completes, expires, or is explicitly cancelled.
                 }
 
                 _ => {}

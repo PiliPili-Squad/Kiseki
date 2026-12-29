@@ -54,6 +54,11 @@ interface SyncPlatformResult {
     outcome: SyncOutcome;
 }
 
+interface RecentSyncsPage {
+    total: number;
+    records: SyncRecord[];
+}
+
 interface SyncRecord {
     id: number;
     timestamp_ms: number;
@@ -196,10 +201,12 @@ function ServiceMetaLine({
     port,
     uptimeSecs,
     player,
+    visible,
 }: {
     port: number;
     uptimeSecs: number | null;
     player: string;
+    visible: boolean;
 }) {
     const t = useI18n();
     const [uptime, setUptime] = useState(uptimeSecs ?? 0);
@@ -211,6 +218,7 @@ function ServiceMetaLine({
         }
         const anchoredAt = Date.now();
         const sync = setTimeout(() => setUptime(uptimeSecs), 0);
+        if (!visible) return () => clearTimeout(sync);
         const iv = setInterval(() => {
             setUptime(uptimeSecs + Math.floor((Date.now() - anchoredAt) / 1000));
         }, 1000);
@@ -218,7 +226,7 @@ function ServiceMetaLine({
             clearTimeout(sync);
             clearInterval(iv);
         };
-    }, [uptimeSecs]);
+    }, [uptimeSecs, visible]);
 
     return (
         <div className="empty-meta">
@@ -249,6 +257,7 @@ export default function Overview({
     const t = useI18n();
     const documentVisible = useDocumentVisible();
     const [recentSyncs, setRecentSyncs] = useState<SyncRecord[]>([]);
+    const [totalSyncs, setTotalSyncs] = useState(0);
     const [flags, setFlags] = useState<{
         syncConfigured: boolean;
         player: string;
@@ -259,11 +268,11 @@ export default function Overview({
     // False until the first config + recent-sync fetch has settled, so the
     // empty state never flashes "本地桥接已就绪" before the data arrives.
     const [initialLoaded, setInitialLoaded] = useState(false);
-    const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
     const [expanded, setExpanded] = useState<Record<number, boolean>>({});
     const [copyingId, setCopyingId] = useState<number | null>(null);
     const syncsEpochRef = useRef(0);
     const syncsSigRef = useRef("");
+    const visibleCountRef = useRef(PAGE_STEP);
 
     const refreshConfig = useCallback(async () => {
         try {
@@ -291,14 +300,18 @@ export default function Overview({
     const refreshSyncs = useCallback(async () => {
         const epoch = syncsEpochRef.current;
         try {
-            const syncs = await invoke<SyncRecord[]>("get_recent_syncs");
+            const page = await invoke<RecentSyncsPage>("get_recent_syncs_page", {
+                offset: 0,
+                limit: visibleCountRef.current,
+            });
             if (epoch !== syncsEpochRef.current) return;
-            // 5s polling returns the same history most of the time; skip the
+            // 5s polling returns the same page most of the time; skip the
             // state update entirely so `dayGroups` is not recomputed.
-            const sig = syncsSignature(syncs);
+            const sig = `${page.total}|${syncsSignature(page.records)}`;
             if (sig === syncsSigRef.current) return;
             syncsSigRef.current = sig;
-            setRecentSyncs(syncs);
+            setRecentSyncs(page.records);
+            setTotalSyncs(page.total);
         } catch {
             /* ignore */
         }
@@ -325,12 +338,35 @@ export default function Overview({
             await invoke("clear_recent_syncs");
             syncsEpochRef.current += 1;
             syncsSigRef.current = "";
+            visibleCountRef.current = PAGE_STEP;
             setRecentSyncs([]);
-            setVisibleCount(PAGE_STEP);
+            setTotalSyncs(0);
         } catch (e) {
             addToast(`${t("ov_recent_sync_clear_failed")}: ${String(e)}`, true);
         }
     }, [addToast, t]);
+
+    const handleLoadMore = useCallback(async () => {
+        const nextLimit = visibleCountRef.current + PAGE_STEP;
+        syncsEpochRef.current += 1;
+        const epoch = syncsEpochRef.current;
+        try {
+            const page = await invoke<RecentSyncsPage>("get_recent_syncs_page", {
+                offset: 0,
+                limit: nextLimit,
+            });
+            if (epoch !== syncsEpochRef.current) return;
+            // Invalidate any 5s poll that started with the old page size while
+            // this request was in flight.
+            syncsEpochRef.current += 1;
+            visibleCountRef.current = nextLimit;
+            syncsSigRef.current = `${page.total}|${syncsSignature(page.records)}`;
+            setRecentSyncs(page.records);
+            setTotalSyncs(page.total);
+        } catch {
+            /* ignore */
+        }
+    }, []);
 
     const handleOpenUrl = useCallback(
         async (url: string) => {
@@ -369,7 +405,7 @@ export default function Overview({
         const today = new Date();
         const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
         const groups: { key: string; label: string; records: SyncRecord[] }[] = [];
-        for (const rec of recentSyncs.slice(0, visibleCount)) {
+        for (const rec of recentSyncs) {
             const key = dayKey(rec.timestamp_ms);
             const when = new Date(rec.timestamp_ms);
             let last = groups[groups.length - 1];
@@ -385,9 +421,9 @@ export default function Overview({
             last.records.push(rec);
         }
         return groups;
-    }, [recentSyncs, visibleCount, t]);
+    }, [recentSyncs, t]);
 
-    const hasMore = recentSyncs.length > visibleCount;
+    const hasMore = totalSyncs > recentSyncs.length;
 
     // ── Quiet branded empty state (three contexts) ───────────────────────────
     if (recentSyncs.length === 0) {
@@ -418,6 +454,7 @@ export default function Overview({
                             port={status.port}
                             uptimeSecs={status.uptime_secs}
                             player={flags.player}
+                            visible={documentVisible}
                         />
                         {!syncEnabled && (
                             <button
@@ -778,7 +815,7 @@ export default function Overview({
                     <button
                         type="button"
                         className="btn-text dim"
-                        onClick={() => setVisibleCount((n) => n + PAGE_STEP)}
+                        onClick={() => void handleLoadMore()}
                     >
                         {t("ov_load_more")}
                     </button>

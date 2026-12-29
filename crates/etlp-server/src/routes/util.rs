@@ -50,7 +50,7 @@ pub async fn miss_runtime_start_sec(
         match state.miss_runtime.write() {
             Ok(mut map) => {
                 map.insert(key.clone(), parsed);
-                info!("miss_runtime: stored {key}={parsed}");
+                info!("miss_runtime: stored resume position ({parsed}s)");
             }
             Err(e) => {
                 tracing::warn!("miss_runtime write lock poisoned: {e}");
@@ -64,7 +64,7 @@ pub async fn miss_runtime_start_sec(
             .ok()
             .and_then(|m| m.get(&key).copied())
             .unwrap_or(0);
-        info!("miss_runtime: get {key}={start_sec}");
+        info!("miss_runtime: retrieved resume position ({start_sec}s)");
         (StatusCode::OK, Json(json!({"start_sec": start_sec})))
     }
 }

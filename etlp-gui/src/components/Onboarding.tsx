@@ -86,6 +86,9 @@ export default function Onboarding({
     const [startingTrakt, setStartingTrakt] = useState(false);
     const [awaitingTrakt, setAwaitingTrakt] = useState(false);
     const traktGenRef = useRef(0);
+    // Whether this overlay owns the active device-auth flow. Leaving this page
+    // must not cancel a background login started elsewhere (e.g. Settings).
+    const traktOwnedRef = useRef(false);
 
     useEffect(() => {
         let cancelled = false;
@@ -119,9 +122,12 @@ export default function Onboarding({
         return () => clearTimeout(init);
     }, [step, refreshTraktStatus]);
 
-    // Cancel any in-flight device-auth poll when the overlay unmounts.
+    // Cancel an in-flight device-auth poll on unmount only when this overlay
+    // started it; a background login owned by Settings keeps running.
     useEffect(() => {
         return () => {
+            if (!traktOwnedRef.current) return;
+            traktOwnedRef.current = false;
             traktGenRef.current += 1;
             void invoke("cancel_trakt_device_auth").catch(() => {});
         };
@@ -135,6 +141,8 @@ export default function Onboarding({
         let unlisten: (() => void) | undefined;
         listen<TraktDeviceAuthStatus>("trakt-device-auth-status", (event) => {
             const payload = event.payload;
+            if (!traktOwnedRef.current) return;
+            traktOwnedRef.current = false;
             setStartingTrakt(false);
             setAwaitingTrakt(false);
             setDeviceCode(null);
@@ -220,6 +228,7 @@ export default function Onboarding({
     const startTrakt = useCallback(async () => {
         if (awaitingTrakt || startingTrakt) return;
         const gen = ++traktGenRef.current;
+        traktOwnedRef.current = true;
         setStartingTrakt(true);
         try {
             const start = await invoke<TraktDeviceAuthStart>("start_trakt_device_auth");
@@ -228,6 +237,7 @@ export default function Onboarding({
             setAwaitingTrakt(true);
         } catch (e) {
             if (gen !== traktGenRef.current) return;
+            traktOwnedRef.current = false;
             const msg = String(e);
             if (msg.includes("trakt_auth_cancelled")) return;
             addToast(
@@ -243,6 +253,7 @@ export default function Onboarding({
 
     const cancelTrakt = useCallback(async () => {
         traktGenRef.current += 1;
+        traktOwnedRef.current = false;
         setStartingTrakt(false);
         setAwaitingTrakt(false);
         setDeviceCode(null);

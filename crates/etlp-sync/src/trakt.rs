@@ -526,6 +526,11 @@ impl TraktApi {
     ///
     /// `interval_secs` is the minimum polling interval supplied by
     /// [`DeviceCodeResponse::interval`].  Pass `0` in tests to avoid sleeping.
+    ///
+    /// The returned token is **not** written to disk: callers that need the
+    /// token to survive a restart must call [`TraktApi::save_token`] after
+    /// their own cancellation/superseding checks, so a cancelled login can
+    /// never leave a persisted token behind.
     pub async fn poll_device_token(
         &mut self,
         device_code: &str,
@@ -566,7 +571,6 @@ impl TraktApi {
             match resp.status().as_u16() {
                 200 => {
                     let tok: TraktToken = resp.json().await?;
-                    self.save_token(&tok)?;
                     self.token = Some(tok.clone());
                     return Ok(tok);
                 }
@@ -1789,6 +1793,11 @@ mod tests {
         .unwrap();
         let got = api.poll_device_token("dcode", 0, 600).await.unwrap();
         assert_eq!(got.access_token, tok.access_token);
+        let persisted = std::fs::read_to_string(tmp.path()).unwrap_or_default();
+        assert!(
+            persisted.is_empty(),
+            "poll_device_token must defer persistence to the caller: {persisted}"
+        );
     }
 
     #[tokio::test]

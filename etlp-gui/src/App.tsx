@@ -1042,8 +1042,13 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             const active = container.querySelector<HTMLElement>(".is-active-tab");
             if (!active) return;
             const apply = () => {
-                slider.style.width = `${active.offsetWidth}px`;
-                slider.style.transform = `translateX(${active.offsetLeft}px)`;
+                const baseWidth = container.clientWidth;
+                if (!baseWidth) return;
+                // The indicator spans the whole tab strip and is sized with
+                // scaleX (transform only): no width transition triggers layout
+                // on every animation frame.
+                const scale = active.offsetWidth / baseWidth;
+                slider.style.transform = `translateX(${active.offsetLeft}px) scaleX(${scale})`;
             };
             if (slider.dataset.ready !== "1") {
                 // First placement must not animate in from x = 0.
