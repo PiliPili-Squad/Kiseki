@@ -1043,12 +1043,18 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             if (!active) return;
             const apply = () => {
                 const baseWidth = container.clientWidth;
-                if (!baseWidth) return;
+                if (!baseWidth || !active.offsetWidth) return;
                 // The indicator spans the whole tab strip and is sized with
                 // scaleX (transform only): no width transition triggers layout
                 // on every animation frame.
                 const scale = active.offsetWidth / baseWidth;
                 slider.style.transform = `translateX(${active.offsetLeft}px) scaleX(${scale})`;
+                if (slider.classList.contains("nav-slider")) {
+                    // `scaleX` compresses horizontal corner radii too; widen
+                    // the local horizontal radius so the rendered pill keeps
+                    // its CSS 5.5px radius instead of turning pointy.
+                    slider.style.borderRadius = `${(5.5 / scale).toFixed(3)}px / 5.5px`;
+                }
             };
             if (slider.dataset.ready !== "1") {
                 // First placement must not animate in from x = 0.
