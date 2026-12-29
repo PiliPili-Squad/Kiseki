@@ -714,20 +714,27 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         };
     }, []);
 
-    const handleOnboardingDone = useCallback(async (result?: OnboardingResult) => {
-        setShowOnboarding(false);
-        try {
-            await invoke("complete_onboarding");
-        } catch {
-            /* ignore */
-        }
-        // Onboarding writes player / sync settings directly through IPC.
-        setConfigRev((n) => n + 1);
-        if (result?.openBangumi) {
-            setSection("sync");
-            setSubs((prev) => ({ ...prev, sync: "bangumi" }));
-        }
-    }, []);
+    const handleOnboardingDone = useCallback(
+        async (result?: OnboardingResult) => {
+            setShowOnboarding(false);
+            // The onboarding flow already introduces the app; suppress the
+            // separate one-time logo coachmark bubble so upgrades do not stack
+            // two competing prompts.
+            dismissCoachmark();
+            try {
+                await invoke("complete_onboarding");
+            } catch {
+                /* ignore */
+            }
+            // Onboarding writes player / sync settings directly through IPC.
+            setConfigRev((n) => n + 1);
+            if (result?.openBangumi) {
+                setSection("sync");
+                setSubs((prev) => ({ ...prev, sync: "bangumi" }));
+            }
+        },
+        [dismissCoachmark],
+    );
 
     // ── Startup update result ──────────────────────────────────────────────────
     // The scheduled startup check runs in the Rust backend (independent of this

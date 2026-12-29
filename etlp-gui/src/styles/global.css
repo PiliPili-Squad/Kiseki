@@ -2542,83 +2542,75 @@ body.platform-unknown .right-area {
     gap: 6px;
 }
 
-/* ── Onboarding (3-step overlay) ────────────────────────────────────────── */
+/* ── Onboarding (3-step full-page view, mirrors the v7 prototype) ───────── */
 
 .onboarding-overlay {
     position: fixed;
     inset: 0;
     z-index: 70;
-    background: color-mix(in srgb, var(--bg) 88%, transparent);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background: var(--bg);
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: center;
-    padding: 32px;
+    padding: clamp(20px, 6vh, 64px) 24px 32px;
+    overflow-y: auto;
     animation: viewFadeIn 0.2s var(--ease-out);
 }
 
-.onboarding-card {
+.onboarding-box {
     width: 100%;
-    max-width: 560px;
-    background: var(--bg);
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    box-shadow: var(--shadow-md);
-    padding: 24px 26px 20px;
+    max-width: 500px;
+    margin: 16px auto 0;
     display: flex;
     flex-direction: column;
-    gap: 14px;
-    max-height: calc(100vh - 64px);
-    overflow-y: auto;
 }
 
 .onboarding-head {
     display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 14px;
-}
-
-.onboarding-heading {
-    display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 12px;
-    min-width: 0;
+    text-align: center;
+    margin-bottom: 24px;
 }
 
-.onboarding-heading h2 {
-    font-size: 15px;
+.onboarding-head h2 {
+    margin-top: 10px;
+    font-size: 18px;
     font-weight: 600;
     color: var(--text-1);
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
 }
 
-.onboarding-heading p {
-    font-size: 11.5px;
-    color: var(--text-3);
-    margin-top: 2px;
+.onboarding-head p {
+    margin-top: 5px;
+    font-size: 12.5px;
+    color: var(--text-2);
     line-height: 1.5;
 }
 
 .onboarding-steps {
     display: flex;
     align-items: center;
-    gap: 8px;
+    justify-content: center;
+    gap: 24px;
+    margin-bottom: 22px;
+    flex-wrap: wrap;
 }
 
 .onboarding-step {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 6px;
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-3);
     background: transparent;
     border: none;
-    padding: 3px 6px;
-    border-radius: 5px;
+    padding: 0;
     cursor: pointer;
     font-family: inherit;
+}
+
+.onboarding-step:hover {
+    color: var(--text-2);
 }
 
 .onboarding-step.active {
@@ -2626,34 +2618,20 @@ body.platform-unknown .right-area {
     font-weight: 600;
 }
 
-.onboarding-step-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--text-3);
-    opacity: 0.5;
+.onboarding-content {
+    min-height: 196px;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    padding: 6px 0;
+    display: flex;
+    flex-direction: column;
 }
 
-.onboarding-step.active .onboarding-step-dot {
-    background: var(--ink);
-    opacity: 1;
-}
-
-.onboarding-step.done .onboarding-step-dot {
-    background: var(--ink);
-    opacity: 0.6;
-}
-
-.onboarding-divider {
-    height: 1px;
-    background: var(--line-soft);
-}
-
-.onboarding-body {
+.onboarding-pane {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    min-height: 196px;
+    padding: 14px 4px;
 }
 
 .onboarding-title {
@@ -2671,7 +2649,7 @@ body.platform-unknown .right-area {
 .onboarding-list {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 0;
 }
 
 .onboarding-item {
@@ -2679,26 +2657,37 @@ body.platform-unknown .right-area {
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 9px 10px;
-    border-radius: 7px;
-    border: 1px solid transparent;
+    padding: 12px 14px;
+    border: none;
+    border-bottom: 1px solid var(--line-soft);
+    border-radius: 6px;
     background: transparent;
     cursor: pointer;
     font-family: inherit;
     text-align: left;
     color: var(--text-1);
-    transition: all 0.14s ease;
+    transition: background 0.12s ease;
     width: 100%;
 }
 
 .onboarding-item:hover {
     background: var(--bg-hover);
-    border-color: var(--line-soft);
 }
 
 .onboarding-item.selected {
     background: var(--bg-active);
-    border-color: var(--line-strong);
+}
+
+.onboarding-item-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.onboarding-item-side {
+    flex: none;
+    font-size: 12px;
+    color: var(--text-2);
 }
 
 .onboarding-item-name {
@@ -2729,6 +2718,50 @@ body.platform-unknown .right-area {
     padding: 1px 5px;
 }
 
+.onboarding-manual {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 4px 6px;
+}
+
+.onboarding-manual .btn-text {
+    align-self: flex-start;
+}
+
+.onboarding-sync-pane {
+    gap: 0;
+}
+
+.onboarding-sync-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line-soft);
+}
+
+.onboarding-sync-row:last-of-type {
+    border-bottom: none;
+}
+
+.onboarding-sync-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.onboarding-code {
+    align-self: flex-start;
+    margin: 4px 14px 0;
+}
+
+.onboarding-sync-note {
+    padding: 8px 14px 4px;
+}
+
 .onboarding-hint {
     font-size: 11px;
     color: var(--text-3);
@@ -2747,8 +2780,7 @@ body.platform-unknown .right-area {
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding-top: 4px;
-    border-top: 1px solid var(--line-soft);
+    margin-top: 18px;
 }
 
 .onboarding-foot-right {

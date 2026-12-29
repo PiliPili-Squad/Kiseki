@@ -292,22 +292,11 @@ export default function Onboarding({
 
     return (
         <div className="onboarding-overlay">
-            <div className="onboarding-card" role="dialog" aria-modal="true">
+            <div className="onboarding-box" role="dialog" aria-modal="true">
                 <div className="onboarding-head">
-                    <div className="onboarding-heading">
-                        <KisekiStaticLogo size={34} />
-                        <div>
-                            <h2>{t("onboarding_title")}</h2>
-                            <p>{t("onboarding_sub")}</p>
-                        </div>
-                    </div>
-                    <button
-                        type="button"
-                        className="btn-text dim"
-                        onClick={() => finish()}
-                    >
-                        {t("onboarding_skip")}
-                    </button>
+                    <KisekiStaticLogo size={44} />
+                    <h2>{t("onboarding_title")}</h2>
+                    <p>{t("onboarding_sub")}</p>
                 </div>
 
                 <div className="onboarding-steps">
@@ -320,72 +309,76 @@ export default function Onboarding({
                             }`}
                             onClick={() => setStep(idx)}
                         >
-                            <span className="onboarding-step-dot" />
-                            {label}
+                            {idx + 1} · {label}
                         </button>
                     ))}
                 </div>
 
-                <div className="onboarding-divider" />
-
-                <div className="onboarding-body">
+                <div className="onboarding-content">
                     {step === 0 && (
                         <>
-                            <div className="onboarding-title">
-                                {t("onboarding_player_title")}
-                            </div>
-                            <div className="onboarding-desc">
-                                {t("onboarding_player_desc")}
-                            </div>
-                            <div className="onboarding-list">
-                                {detecting && (
+                            {detecting && (
+                                <div className="onboarding-pane">
                                     <div className="onboarding-hint">
                                         {t("onboarding_player_detecting")}
                                     </div>
-                                )}
-                                {!detecting && players.length === 0 && (
+                                </div>
+                            )}
+                            {!detecting && players.length === 0 && (
+                                <div className="onboarding-pane">
                                     <div className="onboarding-hint">
                                         {t("onboarding_player_none")}
                                     </div>
-                                )}
-                                {players.map((p) => (
-                                    <button
-                                        key={p.path}
-                                        type="button"
-                                        className={`onboarding-item${
-                                            selectedPath === p.path ? " selected" : ""
-                                        }`}
-                                        disabled={busy}
-                                        onClick={() =>
-                                            void savePlayer(p.player_type, p.path)
-                                        }
-                                    >
-                                        <span style={{ minWidth: 0 }}>
-                                            <span className="onboarding-item-name">
-                                                {p.name}
-                                                {p.recommended && (
-                                                    <span className="onboarding-item-tag">
-                                                        {t(
-                                                            "onboarding_player_recommended",
-                                                        )}
-                                                    </span>
-                                                )}
+                                </div>
+                            )}
+                            {!detecting && players.length > 0 && (
+                                <div className="onboarding-list">
+                                    {players.map((p) => (
+                                        <button
+                                            key={p.path}
+                                            type="button"
+                                            className={`onboarding-item${
+                                                selectedPath === p.path ? " selected" : ""
+                                            }`}
+                                            disabled={busy}
+                                            aria-pressed={selectedPath === p.path}
+                                            onClick={() =>
+                                                void savePlayer(p.player_type, p.path)
+                                            }
+                                        >
+                                            <span className="onboarding-item-main">
+                                                <span className="onboarding-item-name">
+                                                    {p.name}
+                                                    {p.recommended && (
+                                                        <span className="onboarding-item-tag">
+                                                            {t(
+                                                                "onboarding_player_recommended",
+                                                            )}
+                                                        </span>
+                                                    )}
+                                                </span>
+                                                <span className="onboarding-item-path">
+                                                    {p.path}
+                                                </span>
                                             </span>
-                                            <span className="onboarding-item-path">
-                                                {p.path}
+                                            <span
+                                                className="onboarding-item-side"
+                                                aria-hidden="true"
+                                            >
+                                                {selectedPath === p.path ? "✓" : ""}
                                             </span>
-                                        </span>
-                                    </button>
-                                ))}
-                            </div>
-                            <div className="onboarding-row">
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                            <div className="onboarding-manual">
                                 <button
                                     type="button"
-                                    className="btn"
+                                    className="btn-text"
                                     disabled={busy}
                                     onClick={() => void pickManually()}
                                 >
-                                    {t("onboarding_player_browse")}
+                                    {t("onboarding_player_browse")}…
                                 </button>
                                 {selectedPath && (
                                     <span className="onboarding-hint">
@@ -399,7 +392,7 @@ export default function Onboarding({
                     )}
 
                     {step === 1 && (
-                        <>
+                        <div className="onboarding-pane">
                             <div className="onboarding-title">
                                 {t("onboarding_userscript_title")}
                             </div>
@@ -428,18 +421,20 @@ export default function Onboarding({
                             <div className="onboarding-hint">
                                 {t("onboarding_userscript_migrate")}
                             </div>
-                        </>
+                        </div>
                     )}
 
                     {step === 2 && (
-                        <>
-                            <div className="onboarding-title">
-                                {t("onboarding_sync_title")}
-                            </div>
-                            <div className="onboarding-desc">
-                                {t("onboarding_sync_desc")}
-                            </div>
-                            <div className="onboarding-row">
+                        <div className="onboarding-pane onboarding-sync-pane">
+                            <div className="onboarding-sync-row">
+                                <div className="onboarding-sync-copy">
+                                    <div className="onboarding-title">
+                                        {t("sub_bangumi")}
+                                    </div>
+                                    <div className="onboarding-desc">
+                                        {t("onboarding_sync_desc")}
+                                    </div>
+                                </div>
                                 <button
                                     type="button"
                                     className="btn"
@@ -447,16 +442,28 @@ export default function Onboarding({
                                 >
                                     {t("onboarding_sync_bangumi")}
                                 </button>
+                            </div>
+                            <div className="onboarding-sync-row">
+                                <div className="onboarding-sync-copy">
+                                    <div className="onboarding-title">
+                                        {t("sub_trakt")}
+                                    </div>
+                                    <div className="onboarding-desc">
+                                        {traktAuthorized
+                                            ? traktStatus?.username
+                                                ? t("trakt_connected_user", {
+                                                      username: traktStatus.username,
+                                                  })
+                                                : t("trakt_connected")
+                                            : t("sys_trakt_connection_desc")}
+                                    </div>
+                                </div>
                                 {traktAuthorized ? (
-                                    <span className="onboarding-hint">
-                                        {traktStatus?.username
-                                            ? t("trakt_connected_user", {
-                                                  username: traktStatus.username,
-                                              })
-                                            : t("trakt_connected")}
+                                    <span className="onboarding-item-tag">
+                                        {t("trakt_connected")}
                                     </span>
                                 ) : awaitingTrakt ? (
-                                    <>
+                                    <div className="onboarding-row">
                                         <button type="button" className="btn" disabled>
                                             {t("onboarding_sync_trakt_waiting")}
                                         </button>
@@ -467,11 +474,11 @@ export default function Onboarding({
                                         >
                                             {t("onboarding_sync_cancel")}
                                         </button>
-                                    </>
+                                    </div>
                                 ) : (
                                     <button
                                         type="button"
-                                        className="btn"
+                                        className="btn btn-ink"
                                         disabled={startingTrakt}
                                         onClick={() => void startTrakt()}
                                     >
@@ -482,7 +489,7 @@ export default function Onboarding({
                             {awaitingTrakt && deviceCode && (
                                 <button
                                     type="button"
-                                    className="btn-text dim"
+                                    className="btn-text dim onboarding-code"
                                     onClick={() => void copyCode()}
                                 >
                                     {t("onboarding_sync_trakt_code", {
@@ -490,10 +497,10 @@ export default function Onboarding({
                                     })}
                                 </button>
                             )}
-                            <div className="onboarding-hint">
+                            <div className="onboarding-hint onboarding-sync-note">
                                 {t("onboarding_sync_skip_note")}
                             </div>
-                        </>
+                        </div>
                     )}
                 </div>
 
@@ -501,12 +508,20 @@ export default function Onboarding({
                     <button
                         type="button"
                         className="btn-text dim"
-                        disabled={step === 0}
-                        onClick={() => setStep((s) => Math.max(0, s - 1))}
+                        onClick={() => finish()}
                     >
-                        {t("onboarding_back")}
+                        {t("onboarding_skip")}
                     </button>
                     <div className="onboarding-foot-right">
+                        {step > 0 && (
+                            <button
+                                type="button"
+                                className="btn"
+                                onClick={() => setStep((s) => Math.max(0, s - 1))}
+                            >
+                                {t("onboarding_back")}
+                            </button>
+                        )}
                         {step < STEP_COUNT - 1 ? (
                             <button
                                 type="button"

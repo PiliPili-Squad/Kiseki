@@ -184,6 +184,40 @@ fn build_tray_menu(
         .build()
 }
 
+/// Materialize the embedded Kiseki app icon under a content-hashed filename.
+///
+/// A versioned name is required on Windows: the notification platform caches
+/// the AUMID icon, so overwriting the same `app_icon.png` path left upgrading
+/// users with the old pre-brand light icon in their toasts/notification center.
+/// Changing `IconUri` whenever the embedded bytes change forces a refresh.
+#[cfg(target_os = "windows")]
+fn materialize_portable_notification_icon(
+    dir: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    use sha2::{Digest, Sha256};
+
+    const EMBEDDED_APP_ICON: &[u8] =
+        include_bytes!("../../public/app-icon.png");
+    let digest = Sha256::digest(EMBEDDED_APP_ICON);
+    let mut suffix = String::with_capacity(16);
+    for byte in digest.iter().take(8) {
+        use std::fmt::Write as _;
+        let _ = write!(suffix, "{byte:02x}");
+    }
+    let path = dir.join(format!("app_icon_{suffix}.png"));
+    if !path.exists()
+        && let Err(e) = std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&path, EMBEDDED_APP_ICON))
+    {
+        tracing::warn!(
+            "failed to materialize portable notification icon at {}: {e}",
+            path.display()
+        );
+        return None;
+    }
+    Some(path)
+}
+
 /// On Windows portable builds, lazily ensure `HKCU\Software\Classes\AppUserModelId\{identifier}`
 /// exists with `DisplayName` and optional `IconUri` once per process before the
 /// first desktop notification is sent. `notify()` skips this helper when
@@ -195,25 +229,12 @@ fn ensure_portable_aumid(app: &tauri::AppHandle) {
         return;
     }
     INIT.call_once(|| {
-        const EMBEDDED_APP_ICON: &[u8] =
-            include_bytes!("../../public/app-icon.png");
         let cfg = app.config();
         let identifier = cfg.identifier.as_str();
         let display_name = cfg.product_name.as_deref().unwrap_or("Kiseki");
-        let icon_uri = etlp_server::platform::data_dir().and_then(|dir| {
-            let path = dir.join("app_icon.png");
-            if !path.exists()
-                && let Err(e) = std::fs::create_dir_all(&dir)
-                    .and_then(|()| std::fs::write(&path, EMBEDDED_APP_ICON))
-            {
-                tracing::warn!(
-                    "failed to materialize portable notification icon at {}: {e}",
-                    path.display()
-                );
-                return None;
-            }
-            Some(path.to_string_lossy().into_owned())
-        });
+        let icon_uri = etlp_server::platform::data_dir()
+            .and_then(|dir| materialize_portable_notification_icon(&dir))
+            .map(|path| path.to_string_lossy().into_owned());
         if let Err(e) =
             register_hkcu_aumid(identifier, display_name, icon_uri.as_deref())
         {
@@ -352,6 +373,14 @@ fn register_hkcu_aumid(
         && read_reg_sz(guard.0, "IconUri").as_deref() != Some(icon)
     {
         write_reg_sz(guard.0, "IconUri", icon)?;
+    }
+    // Match the app icon's dark obsidian backdrop so the Windows settings
+    // entry/tile does not fall back to a white icon background.
+    const ICON_BACKGROUND: &str = "FF141415";
+    if read_reg_sz(guard.0, "IconBackgroundColor").as_deref()
+        != Some(ICON_BACKGROUND)
+    {
+        write_reg_sz(guard.0, "IconBackgroundColor", ICON_BACKGROUND)?;
     }
     Ok(())
 }
@@ -2147,6 +2176,36 @@ mod autostart_migration_tests {
         assert!(
             !cfg.join(KISEKI_AUTOSTART_MIGRATED_MARKER).exists(),
             "marker must NOT be written when legacy cleanup fails"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn portable_notification_icon_uses_content_hash_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let first = super::materialize_portable_notification_icon(dir.path())
+            .expect("icon should materialize in tempdir");
+        let name = first
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        assert!(
+            name.starts_with("app_icon_") && name.ends_with(".png"),
+            "unexpected icon file name: {name}"
+        );
+        assert_ne!(
+            name, "app_icon.png",
+            "notification icon must use a versioned path so Windows refreshes cached AUMID icons"
+        );
+        let bytes = std::fs::read(&first).expect("read icon");
+        assert_eq!(
+            bytes,
+            include_bytes!("../../public/app-icon.png").as_slice()
+        );
+        assert_eq!(
+            super::materialize_portable_notification_icon(dir.path()),
+            Some(first),
+            "content-hashed path must stay stable across calls"
         );
     }
 }
