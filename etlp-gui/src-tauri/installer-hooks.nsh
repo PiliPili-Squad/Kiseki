@@ -18,6 +18,8 @@
 ;   2. Relaunch Kiseki after silent migration from legacy Genshin when `/R` was
 ;      not passed (v0.3.1's updater invoked the NSIS setup with `/S` only).
 
+!define MUI_HEADERIMAGE_RIGHT
+
 Var KisekiMigratedFromGenshin
 Var KisekiLegacyInstallDir
 
@@ -155,12 +157,20 @@ Var KisekiLegacyInstallDir
 
   _kiseki_done_preinstall:
   ; 4. Inherit legacy Genshin custom install location during silent migration
-  ;    (e.g., `D:\Desktop\Genshin` -> `D:\Desktop\Kiseki`) when neither `/D=`
-  ;    nor an existing Kiseki installation already chose `$INSTDIR`.
+  ;    (e.g., `D:\Desktop\Genshin` -> `D:\Desktop\Kiseki`) when Kiseki itself is
+  ;    not already installed on this machine. Check standard Uninstall registry
+  ;    keys directly (rather than internal Tauri template vars that vary across
+  ;    tauri-bundler versions) and ignore stale `HKCU\Software\<mfg>\Kiseki`
+  ;    leftovers from earlier uninstalls.
   ${If} ${Silent}
   ${AndIf} $KisekiLegacyInstallDir != ""
-  ${AndIf} $CmdLineInstallDir == ""
-  ${AndIf} $PreviousInstallDir == ""
+    ClearErrors
+    ReadRegStr $R2 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCTNAME}" "UninstallString"
+    StrCmp $R2 "" 0 _kiseki_skip_inherit_instdir
+    ClearErrors
+    ReadRegStr $R2 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCTNAME}" "UninstallString"
+    StrCmp $R2 "" 0 _kiseki_skip_inherit_instdir
+
     StrCpy $R5 $KisekiLegacyInstallDir 8 -8
     StrCmp $R5 "\Genshin" 0 _kiseki_check_already_kiseki_dir
       StrCpy $R4 $KisekiLegacyInstallDir -8
