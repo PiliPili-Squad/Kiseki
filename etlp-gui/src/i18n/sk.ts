@@ -4,6 +4,7 @@ export const sk: typeof zhCN = {
     ...zhCN,
     ov_recent_sync: "Posledná synchronizácia",
     ov_recent_sync_clear: "Vymazať",
+    ov_recent_sync_clear_failed: "Failed to clear recent sync history",
     ov_recent_sync_empty: "Žiadna nedávna aktivita synchronizácie",
     ov_recent_sync_completed: "Synchronizácia pozretia",
     ov_recent_sync_backfill: "Doplnenie histórie",
@@ -23,22 +24,6 @@ export const sk: typeof zhCN = {
 
     // App
     app_name: "Kiseki",
-
-    // Nav
-    nav_overview: "Prehľad",
-    nav_player: "Prehrávač",
-    nav_version_prefer: "Verzia",
-    nav_network: "Sieť",
-    nav_config: "Konfigurácia",
-    nav_system: "Systém",
-    nav_logs: "Záznamy",
-    nav_sec_play: "Prehrávanie",
-    nav_sec_settings: "Nastavenia",
-    nav_sec_sync: "Synchronizácia",
-    nav_bangumi: "Bangumi",
-    nav_trakt: "Trakt",
-    nav_sec_debug: "Ladenie",
-    nav_download: "Sťahovanie",
 
     // Common
     add: "Pridať",
@@ -223,32 +208,18 @@ export const sk: typeof zhCN = {
     sys_trakt: "Scrobbling Trakt.tv",
     sys_trakt_sync_note:
         "Keď sa prehrávanie skončí, vaše sledovanie sa automaticky synchronizuje s Trakt: dosiahnutie približne 80 % alebo viac označí epizódu ako pozretú, pod tým zostáva neoznačená; označia sa aj ostatné epizódy tej istej série, ktoré ste už dokončili na svojom mediálnom serveri, bez duplikovania už existujúcich. Pod 80 % sa vaša pozícia zapamätá, aby ste mohli pokračovať neskôr, a ďalšia epizóda sa zobrazí v sekcii „Pokračovať v sledovaní”; opätovné pozretie tej istej epizódy ju zaznamená znova — či je povolený krátky časový odstup, riadi prepínač „povoliť duplikáty” nižšie.",
-    sys_trakt_dashboard: "Otvoriť panel Trakt",
     sys_trakt_enabled: "Povoliť synchronizáciu Trakt",
     sys_trakt_enabled_desc:
         "Po vypnutí sa žiadne údaje o sledovaní nebudú synchronizovať do Trakt",
-    sys_trakt_setup_title: "Nastavenie",
-    sys_trakt_setup_step1:
-        "1. Zadajte Trakt Client ID (pre nové PKCE aplikácie nechajte Client Secret prázdne; pre staršie aplikácie alebo kompatibilné verejné údaje zadajte oboje) alebo vytvorte aplikáciu na Trakt: ",
-    sys_trakt_setup_link: "trakt.tv/oauth/applications",
-    sys_trakt_setup_step2:
-        "2. Pri vytváraní aplikácie nastavte „Redirect uri“ na adresu nižšie (vyžadované pre PKCE autorizáciu bez tajného kľúča; pri použití Client Secret s kódom zariadenia sa nemusí zhodovať):",
-    sys_trakt_setup_step3:
-        "3. Po vyplnení polí nižšie kliknite vpravo hore na „Obnoviť autorizáciu” a potvrďte na otvorenej stránke.",
-    sys_trakt_setup_copy: "Kopírovať",
-    sys_trakt_setup_copied: "URI presmerovania skopírované",
     sys_trakt_setup_copy_failed: "Kopírovanie zlyhalo — vyberte a skopírujte ručne",
     sys_trakt_id: "Client ID",
     sys_trakt_id_desc:
-        "Získané po vytvorení aplikácie na trakt.tv — nechajte prázdne na zakázanie",
-    sys_trakt_id_placeholder: "Nechajte prázdne na zakázanie Trakt",
+        "Voliteľné: nechajte prázdne pre vstavané prihlásenie Kiseki; vyplňte len pri vlastnej aplikácii Trakt",
+    sys_trakt_id_placeholder: "Voliteľné: Client ID vlastnej aplikácie Trakt",
     sys_trakt_secret: "Client Secret",
     sys_trakt_secret_desc:
-        "Voliteľné: pre nové PKCE aplikácie nechajte prázdne; po vyplnení sa použije staršia autorizácia kódom zariadenia",
-    sys_trakt_secret_placeholder: "Voliteľné (prázdne pre PKCE aplikácie)",
-    sys_trakt_user: "Používateľské meno",
-    sys_trakt_user_desc: "Vaše používateľské meno na Trakt (nie zobrazovaná prezývka)",
-    sys_trakt_user_placeholder: "napr. your_trakt_user",
+        "Voliteľné: len pre vlastnú dôvernú aplikáciu Trakt; nechajte prázdne pre prihlásenie kódom zariadenia bez kľúča",
+    sys_trakt_secret_placeholder: "Voliteľné: Client Secret vlastnej aplikácie",
     sys_trakt_host: "Povoliť hostiteľa",
     sys_trakt_host_desc:
         'Kľúčové slová hostiteľov oddelené čiarkami, nechajte prázdne na zakázanie；napr. emby.local, 192.168.1；zadajte "." pre povolenie všetkých',
@@ -409,13 +380,9 @@ export const sk: typeof zhCN = {
     sys_privacy: "Súkromie",
     sys_no_progress: "Zakázať hlásenie priebehu",
     sys_no_progress_desc: "Nehlásiť priebeh prehrávania serveru Emby/Jellyfin",
-    sys_accent: "Farba zvýraznenia",
-    sys_accent_desc:
-        "Farba zvýraznenia rozhrania — ovplyvňuje tlačidlá, aktívne stavy a odznaky",
-    sys_accent_auto: "Podľa motívu",
     sys_brand_logo: "Zobraziť oblasť značky",
     sys_brand_logo_desc:
-        "Skryje logo a názov nad kartami; ponuka sa automaticky posunie nahor",
+        "Skryje názov značky vedľa ikony Kiseki v hornej lište; samotná ikona zostáva prepínačom lokálnej služby",
     sys_brand_name: "Názov značky",
     sys_brand_name_desc:
         "Nechajte prázdne, ak chcete automaticky použiť vstavaný lokalizovaný názov",
@@ -430,16 +397,11 @@ export const sk: typeof zhCN = {
         "Rozlíšenie obrázka je príliš nízke ({size}); vyžaduje sa aspoň 512x512",
     sys_app_icon_invalid: "Vyberte platný PNG obrázok",
     sys_ui_style: "Vizuálny štýl",
-    sys_ui_style_desc: "Vyberte si zo vstavaných plochých tmavých paliet",
+    sys_ui_style_desc:
+        "Štýl značky Kiseki (všetkých 12 starších paliet je stále dostupných)",
     sys_ui_style_classic: "Obsidian",
     sys_ui_style_charcoal: "Charcoal",
     sys_ui_style_slate: "Slate",
-    sys_accent_nav: "Farba zvýraznenia v bočnom paneli",
-    sys_accent_nav_desc:
-        "Zvýrazní aktívnu položku bočného panela akcentovou farbou namiesto neutrálneho pozadia",
-    sys_material_opacity: "Intenzita materiálu",
-    sys_material_opacity_desc:
-        "0% splýva so základom okna, 100% zobrazí najhutnejší materiál panela",
     sys_live_backdrop: "Živé rozmazanie pozadia",
     sys_live_backdrop_desc:
         "Vypnuté používa statický materiál, aby bolo posúvanie stabilné; zapnuté skutočne rozmazáva obsah za oknom a vyžaduje vyšší výkon",
@@ -619,6 +581,8 @@ export const sk: typeof zhCN = {
         "Only needed if you want to use an app you registered on trakt.tv",
     trakt_invalid_client:
         "This Client ID is no longer valid — switch to the built-in Kiseki login in one click.",
+    trakt_invalid_client_custom:
+        "This Client ID is no longer valid — check the Client ID and Client Secret of your own Trakt app under Advanced.",
     trakt_no_client:
         "This build ships without a Trakt Client ID; enter your own app Client ID here.",
     trakt_attribution: "Kiseki uses Trakt but is not endorsed or certified by Trakt.",
@@ -653,7 +617,7 @@ export const sk: typeof zhCN = {
     onboarding_userscript_ext:
         "Requires a userscript manager such as Tampermonkey or Violentmonkey.",
     onboarding_userscript_migrate:
-        "If you previously installed the legacy embyToLocalPlayer script, switch to kiseki.user.js and disable the old one to avoid duplicate triggers.",
+        "If you previously installed the legacy etlp userscript, switch to kiseki.user.js and disable the old one to avoid duplicate triggers.",
     onboarding_sync_title: "Optional sync services",
     onboarding_sync_desc:
         "Handing browser playback to your local player is already enough; connect sync only when you want progress tracked automatically.",

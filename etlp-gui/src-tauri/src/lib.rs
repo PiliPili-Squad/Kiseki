@@ -1368,6 +1368,7 @@ fn apply_window_material(window: &tauri::WebviewWindow, style: &str) {
     // stays on its opaque compositing fast path; sync the base color to match
     // the active flat theme.
     let color = match style {
+        "kiseki" => tauri::window::Color(16, 16, 15, 255),
         "charcoal" => tauri::window::Color(24, 24, 27, 255),
         "slate" => tauri::window::Color(25, 29, 38, 255),
         "vesper" => tauri::window::Color(16, 16, 16, 255),
@@ -1789,7 +1790,6 @@ pub fn run() {
             commands::reload_config,
             commands::open_config_folder,
             commands::edit_config,
-            commands::refresh_trakt_auth,
             commands::refresh_bangumi_auth,
             commands::test_trakt_auth,
             commands::test_bangumi_auth,
@@ -1856,6 +1856,12 @@ pub fn run() {
                     persist_window_state(window);
                     let _ = window.hide();
                     set_dock_visible(window.app_handle(), false);
+                    // Stop any in-flight Trakt device-code poll right away
+                    // and notify the still-mounted WebView so reopening within
+                    // the 60s grace period never shows a stale waiting state.
+                    commands::cancel_trakt_device_auth_and_notify(
+                        window.app_handle(),
+                    );
                     api.prevent_close();
                     schedule_window_destroy(window.app_handle());
                 }

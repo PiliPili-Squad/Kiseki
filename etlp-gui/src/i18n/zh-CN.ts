@@ -2,22 +2,6 @@ export const zhCN = {
     // App
     app_name: "Kiseki",
 
-    // Nav
-    nav_overview: "概览",
-    nav_player: "播放器",
-    nav_version_prefer: "版本偏好",
-    nav_network: "网络",
-    nav_config: "配置",
-    nav_system: "系统",
-    nav_logs: "日志",
-    nav_sec_play: "播放",
-    nav_sec_settings: "设置",
-    nav_sec_sync: "同步",
-    nav_bangumi: "Bangumi",
-    nav_trakt: "Trakt",
-    nav_sec_debug: "调试",
-    nav_download: "下载",
-
     // Common
     add: "添加",
     add_placeholder: "输入后按 Enter 添加",
@@ -48,6 +32,7 @@ export const zhCN = {
     ov_stop: "停止",
     ov_recent_sync: "最近同步",
     ov_recent_sync_clear: "清空",
+    ov_recent_sync_clear_failed: "清空最近同步记录失败",
     ov_recent_sync_empty: "暂无同步记录",
     ov_recent_sync_completed: "完播同步",
     ov_recent_sync_backfill: "历史回填",
@@ -224,29 +209,17 @@ export const zhCN = {
     sys_trakt: "Trakt.tv 播放记录同步",
     sys_trakt_sync_note:
         "播放结束后自动同步到 Trakt：进度达到已播放判定阈值（默认 90%）才标记为「已看」，不足则不标记；媒体服务器中此前已看完的本季其他剧集会一并补标，已标记过的不会重复。不足完播阈值时会记住播放位置方便下次接着看，并在「继续观看」里显示同剧下一集；重看同一集是否再次记录由下方的「允许重复标记」开关控制",
-    sys_trakt_dashboard: "打开 Trakt 面板",
     sys_trakt_enabled: "启用 Trakt 同步",
     sys_trakt_enabled_desc: "关闭后不再同步任何观看数据到 Trakt",
-    sys_trakt_setup_title: "配置步骤",
-    sys_trakt_setup_step1:
-        "1. 填入 Trakt 应用 ID（新版 PKCE 应用无需密钥；旧版带密钥应用或公共凭据可同时填入密钥），可在 Trakt 创建应用：",
-    sys_trakt_setup_link: "trakt.tv/oauth/applications",
-    sys_trakt_setup_step2:
-        "2. 在 Trakt 创建应用时，将「Redirect uri」设为下方地址（新版无密钥 PKCE 授权依赖此回调地址；填写密钥走设备码授权时无需匹配）：",
-    sys_trakt_setup_step3:
-        "3. 填完下方配置后，点击右上角「刷新授权」，在弹出的网页中确认即可完成登录",
-    sys_trakt_setup_copy: "复制",
-    sys_trakt_setup_copied: "已复制重定向链接",
     sys_trakt_setup_copy_failed: "复制失败，请手动选择复制",
     sys_trakt_id: "应用 ID",
-    sys_trakt_id_desc: "在 trakt.tv 创建应用后获取；留空禁用",
-    sys_trakt_id_placeholder: "留空禁用 Trakt 集成",
+    sys_trakt_id_desc:
+        "可选：留空默认使用 Kiseki 内置登录；仅在使用自建 Trakt 应用时填写",
+    sys_trakt_id_placeholder: "可选：自建 Trakt 应用的 Client ID",
     sys_trakt_secret: "应用密钥",
-    sys_trakt_secret_desc: "可选：新版 PKCE 应用留空即可；填写后将使用旧版设备码授权",
-    sys_trakt_secret_placeholder: "可选（新版 PKCE 应用留空）",
-    sys_trakt_user: "用户名",
-    sys_trakt_user_desc: "你的 Trakt 用户名（不是显示昵称）",
-    sys_trakt_user_placeholder: "例：your_trakt_user",
+    sys_trakt_secret_desc:
+        "可选：使用自定义 Trakt 机密应用时填写；留空走无密钥设备码登录",
+    sys_trakt_secret_placeholder: "可选：自建应用的 Client Secret",
     sys_trakt_host: "启用域名",
     sys_trakt_host_desc:
         '逗号分隔的域名关键词，留空禁用；如 emby.local, 192.168.1；填 "." 启用全部',
@@ -426,11 +399,9 @@ export const zhCN = {
     sys_privacy: "隐私",
     sys_no_progress: "禁止上报播放进度",
     sys_no_progress_desc: "开启后不向 Emby/Jellyfin 服务器发送播放进度",
-    sys_accent: "主题颜色",
-    sys_accent_desc: "界面强调色，影响按钮、激活态及徽章颜色",
-    sys_accent_auto: "跟随主题",
     sys_brand_logo: "显示品牌区域",
-    sys_brand_logo_desc: "关闭后隐藏 Tab 上方的品牌 Logo 和名称，菜单会自动上移",
+    sys_brand_logo_desc:
+        "关闭后隐藏顶栏 Kiseki 图标旁的品牌名称文字；图标本身仍是本地服务开关",
     sys_brand_name: "品牌名称",
     sys_brand_name_desc: "留空时自动使用内置多语言品牌名",
     sys_app_icon: "自定义图标",
@@ -446,10 +417,6 @@ export const zhCN = {
     sys_ui_style_classic: "Obsidian",
     sys_ui_style_charcoal: "Charcoal",
     sys_ui_style_slate: "Slate",
-    sys_accent_nav: "侧栏选中强调色",
-    sys_accent_nav_desc: "开启后左侧当前选中项使用强调色高亮；关闭时使用中性浅底高亮",
-    sys_material_opacity: "材质强度",
-    sys_material_opacity_desc: "0% 融入窗口底色，100% 显示最实的面板材质",
     sys_live_backdrop: "实时背景模糊",
     sys_live_backdrop_desc:
         "关闭时使用静态材质以保持滚动稳定；开启后真实模糊窗口下方内容，但需要更高性能",
@@ -635,6 +602,8 @@ export const zhCN = {
     trakt_advanced_title: "高级：使用自定义 Trakt API 应用",
     trakt_advanced_desc: "仅当你想使用自己在 trakt.tv 注册的应用时才需要填写",
     trakt_invalid_client: "当前 Client ID 无效，可一键改用 Kiseki 内置登录。",
+    trakt_invalid_client_custom:
+        "当前 Client ID 无效，请检查「高级」中填写的自建应用 Client ID 与 Client Secret。",
     trakt_no_client: "当前构建未内置 Trakt Client ID，请在此填写你自己的应用 Client ID。",
     trakt_attribution: "Kiseki uses Trakt but is not endorsed or certified by Trakt.",
     trakt_status_expired: "授权码已过期，请重新登录",
@@ -668,7 +637,7 @@ export const zhCN = {
     onboarding_userscript_ext:
         "需要配合 Tampermonkey 或 Violentmonkey 等用户脚本管理器使用。",
     onboarding_userscript_migrate:
-        "曾安装过旧版 embyToLocalPlayer 脚本的用户，请改用 kiseki.user.js 并停用旧脚本，避免重复唤醒播放器。",
+        "曾安装过旧版 etlp 脚本的用户，请改用 kiseki.user.js 并停用旧脚本，避免重复唤醒播放器。",
     onboarding_sync_title: "可选的同步服务",
     onboarding_sync_desc:
         "只把网页播放交给本机播放器也完全可以；需要自动记录追番进度时再接入。",

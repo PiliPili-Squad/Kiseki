@@ -957,7 +957,10 @@ impl TraktApi {
         )
         .await?;
 
-        let (status, body) = crate::curl::read_logged(DOMAIN, resp).await?;
+        // `users/settings` returns the account's profile (name, slug, e-mail):
+        // keep the body out of debug logs and only log the status line.
+        let (status, body) =
+            crate::curl::read_status_only(DOMAIN, resp).await?;
         if !status.is_success() {
             return Err(SyncError::Api {
                 status: status.as_u16(),

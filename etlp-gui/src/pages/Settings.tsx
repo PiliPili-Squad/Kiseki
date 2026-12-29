@@ -6,20 +6,12 @@ import {
     useRef,
     useMemo,
 } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type {
-    LangMode,
-    ThemeMode,
-    DisplaySettings,
-    AccentColor,
-    FixedAccentColor,
-    UiStyle,
-} from "../display";
-import { ACCENT_PALETTES, THEME_ACCENT_SWATCHES } from "../display";
+import type { LangMode, ThemeMode, DisplaySettings, UiStyle } from "../display";
 import { useI18n } from "../i18n";
 import type { I18nKey } from "../i18n";
 import type { MappingJumpIntent, UpdateInstallState } from "../App";
@@ -65,6 +57,8 @@ interface ConfigDto {
     trakt_client_id: string;
     trakt_client_secret: string;
     trakt_user_name: string;
+    /** Whether a stored Trakt token exists (no network call required). */
+    trakt_token_present?: boolean;
     trakt_enabled: boolean;
     trakt_enable_host: string;
     trakt_allow_duplicate: boolean;
@@ -114,6 +108,11 @@ interface Props {
     updateInstall: UpdateInstallState;
     pendingMappingJump?: MappingJumpIntent | null;
     onConsumeMappingJump?: (seq: number) => void;
+    /**
+     * Bumped by `App` whenever something outside Settings (e.g. onboarding)
+     * wrote config through IPC, so the cached `get_config()` is reloaded.
+     */
+    configRev?: number;
 }
 
 interface CustomIconInfo {
@@ -558,58 +557,6 @@ function SegmentedRow({
                         </button>
                     ))}
                 </div>
-            </div>
-        </div>
-    );
-}
-
-function SliderRow({
-    label,
-    desc,
-    value,
-    min,
-    max,
-    step,
-    disabled,
-    valueLabel,
-    onChange,
-}: {
-    label: string;
-    desc?: string;
-    value: number;
-    min: number;
-    max: number;
-    step?: number;
-    disabled?: boolean;
-    valueLabel: (v: number) => string;
-    onChange: (v: number) => void;
-}) {
-    const range = max - min;
-    const rawFill = range <= 0 ? 0 : ((value - min) / range) * 100;
-    const sliderFill = Math.min(100, Math.max(0, rawFill));
-    const sliderStyle = {
-        "--slider-fill": `${sliderFill}%`,
-    } as CSSProperties;
-
-    return (
-        <div className={`row${disabled ? " row-disabled" : ""}`}>
-            <div className="row-label">
-                <div>{label}</div>
-                {desc && <div className="row-desc">{desc}</div>}
-            </div>
-            <div className="row-control slider-control">
-                <input
-                    className="slider"
-                    type="range"
-                    value={value}
-                    min={min}
-                    max={max}
-                    step={step ?? 1}
-                    disabled={disabled}
-                    style={sliderStyle}
-                    onChange={(e) => onChange(Number(e.target.value))}
-                />
-                <span className="slider-value">{valueLabel(value)}</span>
             </div>
         </div>
     );
@@ -1111,111 +1058,6 @@ function PlayerPathRow({
     );
 }
 
-// ── Accent color picker row ────────────────────────────────────────────────────
-
-const ACCENT_NAMES: Record<FixedAccentColor, string> = {
-    blue: "蓝色",
-    indigo: "靛蓝",
-    purple: "紫色",
-    pink: "粉色",
-    red: "红色",
-    orange: "橙色",
-    teal: "青色",
-    green: "绿色",
-};
-
-function AccentColorRow({
-    uiStyle,
-    value,
-    onChange,
-}: {
-    uiStyle: UiStyle;
-    value: AccentColor;
-    onChange: (v: AccentColor) => void;
-}) {
-    const t = useI18n();
-    const [swatchLight, swatchDark] =
-        THEME_ACCENT_SWATCHES[uiStyle] ?? THEME_ACCENT_SWATCHES.classic;
-    const autoActive = value === "auto";
-    return (
-        <div className="row">
-            <div className="row-label">
-                <div>{t("sys_accent")}</div>
-                <div className="row-desc">{t("sys_accent_desc")}</div>
-            </div>
-            <div className="row-control">
-                <div
-                    style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 7,
-                        flexWrap: "wrap",
-                    }}
-                >
-                    <button
-                        key="auto"
-                        title={t("sys_accent_auto")}
-                        aria-label={t("sys_accent_auto")}
-                        onClick={() => onChange("auto")}
-                        style={{
-                            width: 24,
-                            height: 24,
-                            borderRadius: "50%",
-                            background: `linear-gradient(135deg, ${swatchLight} 0% 50%, ${swatchDark} 50% 100%)`,
-                            border: "none",
-                            boxShadow: autoActive
-                                ? `0 0 0 2px var(--surface), 0 0 0 4px ${swatchDark}`
-                                : "none",
-                            cursor: "pointer",
-                            padding: 0,
-                            flexShrink: 0,
-                            transition: "box-shadow 0.15s",
-                            outline: "none",
-                        }}
-                    />
-                    <span
-                        aria-hidden="true"
-                        style={{
-                            width: 1,
-                            height: 14,
-                            background: "var(--border)",
-                            flexShrink: 0,
-                        }}
-                    />
-                    {(Object.keys(ACCENT_PALETTES) as FixedAccentColor[]).map((key) => {
-                        const [light] = ACCENT_PALETTES[key];
-                        const active = value === key;
-                        return (
-                            <button
-                                key={key}
-                                title={ACCENT_NAMES[key]}
-                                onClick={() => onChange(key)}
-                                style={{
-                                    width: 24,
-                                    height: 24,
-                                    borderRadius: "50%",
-                                    background: light,
-                                    border: active
-                                        ? `3px solid ${light}`
-                                        : "3px solid transparent",
-                                    boxShadow: active
-                                        ? `0 0 0 2px var(--surface), 0 0 0 4px ${light}`
-                                        : "none",
-                                    cursor: "pointer",
-                                    padding: 0,
-                                    flexShrink: 0,
-                                    transition: "box-shadow 0.15s",
-                                    outline: "none",
-                                }}
-                            />
-                        );
-                    })}
-                </div>
-            </div>
-        </div>
-    );
-}
-
 function CustomIconRow({
     iconUrl,
     onChange,
@@ -1365,11 +1207,13 @@ export default function Settings({
     updateInstall,
     pendingMappingJump,
     onConsumeMappingJump,
+    configRev = 0,
 }: Props) {
     const t = useI18n();
     const [cfg, setCfg] = useState<ConfigDto | null>(null);
     const [autostart, setAutostart] = useState(false);
     const loaded = useRef(false);
+    const lastConfigRevRef = useRef(configRev);
 
     const loadConfig = useCallback(async () => {
         try {
@@ -1389,6 +1233,15 @@ export default function Settings({
         const init = setTimeout(loadConfig, 0);
         return () => clearTimeout(init);
     }, [loadConfig]);
+
+    // `App` bumps `configRev` when onboarding wrote config directly through
+    // IPC, so a Settings panel that stayed mounted must drop its cached copy.
+    useEffect(() => {
+        if (lastConfigRevRef.current === configRev) return;
+        lastConfigRevRef.current = configRev;
+        const reload = setTimeout(loadConfig, 0);
+        return () => clearTimeout(reload);
+    }, [configRev, loadConfig]);
 
     const update = useCallback(
         async (sec: string, key: string, value: unknown) => {
@@ -2598,17 +2451,6 @@ function SystemSection({
                     options={LANG_OPTIONS}
                     onChange={(v) => onDisplayChange({ lang: v as LangMode })}
                 />
-                <AccentColorRow
-                    uiStyle={display.uiStyle ?? "kiseki"}
-                    value={display.accentColor ?? "auto"}
-                    onChange={(v) => onDisplayChange({ accentColor: v })}
-                />
-                <ToggleRow
-                    label={t("sys_accent_nav")}
-                    desc={t("sys_accent_nav_desc")}
-                    checked={display.accentSidebarActive ?? false}
-                    onChange={(v) => onDisplayChange({ accentSidebarActive: v })}
-                />
                 <ToggleRow
                     label={t("sys_brand_logo")}
                     desc={t("sys_brand_logo_desc")}
@@ -2626,15 +2468,6 @@ function SystemSection({
                     value={display.customBrandName ?? ""}
                     placeholder={t("app_name")}
                     onCommit={(v) => onDisplayChange({ customBrandName: v.trim() })}
-                />
-                <SliderRow
-                    label={t("sys_material_opacity")}
-                    desc={t("sys_material_opacity_desc")}
-                    value={display.materialOpacity ?? 100}
-                    min={0}
-                    max={100}
-                    valueLabel={(v) => `${v}%`}
-                    onChange={(v) => onDisplayChange({ materialOpacity: v })}
                 />
             </div>
 
@@ -4183,6 +4016,30 @@ function TraktSection({
     const [switching, setSwitching] = useState(false);
     const [invalidClient, setInvalidClient] = useState(false);
     const authGenRef = useRef(0);
+    // Mirrors `starting || awaiting`, written only from handlers/events so the
+    // unmount cleanup below can tell whether this panel owns a live device-auth
+    // poll without reading refs during render.
+    const activeAuthRef = useRef(false);
+
+    // Latest `has_builtin_client_id`, readable from async handlers without
+    // re-subscribing the device-auth event listener every time the account
+    // status refreshes.
+    const hasBuiltinRef = useRef(true);
+    useEffect(() => {
+        hasBuiltinRef.current = acct?.has_builtin_client_id !== false;
+    }, [acct]);
+
+    /**
+     * Wording for a rejected Client ID. Only promise the one-click switch to
+     * the built-in login when this build actually ships a built-in Client ID.
+     */
+    const invalidClientToast = useCallback(
+        () =>
+            hasBuiltinRef.current
+                ? t("trakt_invalid_client")
+                : t("trakt_invalid_client_custom"),
+        [t],
+    );
 
     const refreshAccount = useCallback(async () => {
         try {
@@ -4200,14 +4057,33 @@ function TraktSection({
         return () => clearTimeout(init);
     }, [refreshAccount]);
 
+    // Leaving Settings (tab switch, closing the app) must not leave a device
+    // auth poll running in the background: abort it and invalidate any pending
+    // handler, exactly like the Onboarding overlay does. The guard keeps a mere
+    // visit to Settings from cancelling an unrelated flow.
+    useEffect(() => {
+        return () => {
+            if (!activeAuthRef.current) return;
+            activeAuthRef.current = false;
+            authGenRef.current += 1;
+            void invoke("cancel_trakt_device_auth").catch(() => {});
+        };
+    }, []);
+
     // Device-code flow result arrives on a Tauri event from the backend poll.
     useEffect(() => {
         let cancelled = false;
         let unlisten: (() => void) | undefined;
         listen<TraktDeviceAuthStatus>("trakt-device-auth-status", (event) => {
             const payload = event.payload;
+            activeAuthRef.current = false;
+            setStarting(false);
             setAwaiting(false);
             setDeviceCode(null);
+            if (payload.status === "cancelled") {
+                authGenRef.current += 1;
+                return;
+            }
             if (payload.status === "authorized") {
                 setInvalidClient(false);
                 addToast(
@@ -4224,7 +4100,7 @@ function TraktSection({
                 if (payload.invalid_client) {
                     setInvalidClient(true);
                     setAdvancedOpen(true);
-                    addToast(t("trakt_invalid_client"), true);
+                    addToast(invalidClientToast(), true);
                 } else {
                     addToast(payload.error || t("trakt_status_error"), true);
                 }
@@ -4239,11 +4115,12 @@ function TraktSection({
             cancelled = true;
             unlisten?.();
         };
-    }, [addToast, t, refreshAccount]);
+    }, [addToast, t, refreshAccount, invalidClientToast]);
 
     const startLogin = useCallback(async () => {
         if (awaiting || starting) return;
         const gen = ++authGenRef.current;
+        activeAuthRef.current = true;
         setStarting(true);
         setInvalidClient(false);
         try {
@@ -4254,21 +4131,24 @@ function TraktSection({
             addToast(t("trakt_login_opened"));
         } catch (e) {
             if (gen !== authGenRef.current) return;
+            activeAuthRef.current = false;
             const msg = String(e);
+            if (msg.includes("trakt_auth_cancelled")) return;
             if (msg.includes("invalid_client")) {
                 setInvalidClient(true);
                 setAdvancedOpen(true);
-                addToast(t("trakt_invalid_client"), true);
+                addToast(invalidClientToast(), true);
             } else {
                 addToast(`${t("trakt_login_failed")}: ${msg}`, true);
             }
         } finally {
             if (gen === authGenRef.current) setStarting(false);
         }
-    }, [awaiting, starting, addToast, t]);
+    }, [awaiting, starting, addToast, t, invalidClientToast]);
 
     const cancelLogin = useCallback(async () => {
         authGenRef.current += 1;
+        activeAuthRef.current = false;
         setStarting(false);
         setAwaiting(false);
         setDeviceCode(null);
@@ -4290,7 +4170,17 @@ function TraktSection({
     }, [deviceCode, addToast, t]);
 
     const switchToBuiltin = useCallback(async () => {
-        if (switching) return;
+        if (switching || awaiting || starting) return;
+        // The custom credentials are about to be replaced: invalidate any
+        // in-flight device-code poll and drop the waiting UI first so a stale
+        // result can neither land on the new credentials nor leave the panel
+        // stuck in the "waiting for browser" state.
+        authGenRef.current += 1;
+        activeAuthRef.current = false;
+        setStarting(false);
+        setAwaiting(false);
+        setDeviceCode(null);
+        setInvalidClient(false);
         setSwitching(true);
         try {
             await invoke("switch_trakt_to_builtin");
@@ -4305,7 +4195,7 @@ function TraktSection({
         } finally {
             setSwitching(false);
         }
-    }, [switching, update, addToast, t, refreshAccount]);
+    }, [switching, awaiting, starting, update, addToast, t, refreshAccount]);
 
     const testAuth = useCallback(async () => {
         if (testing) return;
@@ -4449,7 +4339,7 @@ function TraktSection({
                                 <button
                                     type="button"
                                     className="btn-text"
-                                    disabled={switching}
+                                    disabled={switching || awaiting || starting}
                                     onClick={() => void switchToBuiltin()}
                                 >
                                     {t("trakt_switch_builtin")}
@@ -4461,7 +4351,11 @@ function TraktSection({
 
                 {(invalidClient || acct?.has_effective_client_id === false) && (
                     <div className="settings-note trakt-hint">
-                        {invalidClient ? t("trakt_invalid_client") : t("trakt_no_client")}
+                        {invalidClient
+                            ? acct?.has_builtin_client_id === false
+                                ? t("trakt_invalid_client_custom")
+                                : t("trakt_invalid_client")
+                            : t("trakt_no_client")}
                     </div>
                 )}
 
@@ -4507,7 +4401,10 @@ function TraktSection({
                             placeholder={t("sys_trakt_id_placeholder")}
                             mono
                             onCommit={(v) => {
+                                // Changing the Client ID invalidates the token
+                                // and aborts any device-auth poll backend-side.
                                 authGenRef.current += 1;
+                                activeAuthRef.current = false;
                                 setStarting(false);
                                 setAwaiting(false);
                                 setDeviceCode(null);

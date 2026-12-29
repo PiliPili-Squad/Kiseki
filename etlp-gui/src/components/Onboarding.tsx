@@ -60,7 +60,7 @@ function inferPlayerType(path: string): string {
         return "mpc-hc";
     }
     if (lower.includes("potplayer")) return "potplayer";
-    if (lower.includes("dandan")) return "dandanplay";
+    if (lower.includes("dandan") || lower.includes("ddplay")) return "dandanplay";
     return "mpv";
 }
 
@@ -138,6 +138,10 @@ export default function Onboarding({
             setStartingTrakt(false);
             setAwaitingTrakt(false);
             setDeviceCode(null);
+            if (payload.status === "cancelled") {
+                traktGenRef.current += 1;
+                return;
+            }
             if (payload.status === "authorized") {
                 addToast(t("onboarding_sync_trakt_connected"));
                 void refreshTraktStatus();
@@ -225,6 +229,7 @@ export default function Onboarding({
         } catch (e) {
             if (gen !== traktGenRef.current) return;
             const msg = String(e);
+            if (msg.includes("trakt_auth_cancelled")) return;
             addToast(
                 msg.includes("invalid_client")
                     ? t("trakt_invalid_client")

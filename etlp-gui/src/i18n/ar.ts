@@ -4,6 +4,7 @@ export const ar: typeof zhCN = {
     ...zhCN,
     ov_recent_sync: "المزامنة الأخيرة",
     ov_recent_sync_clear: "مسح",
+    ov_recent_sync_clear_failed: "Failed to clear recent sync history",
     ov_recent_sync_empty: "لا يوجد نشاط مزامنة حديث",
     ov_recent_sync_completed: "مزامنة المشاهدة",
     ov_recent_sync_backfill: "مزامنة السجل",
@@ -23,22 +24,6 @@ export const ar: typeof zhCN = {
 
     // App
     app_name: "Kiseki",
-
-    // Nav
-    nav_overview: "نظرة عامة",
-    nav_player: "المشغّل",
-    nav_version_prefer: "الإصدار",
-    nav_network: "الشبكة",
-    nav_config: "الإعدادات",
-    nav_system: "النظام",
-    nav_logs: "السجلات",
-    nav_sec_play: "التشغيل",
-    nav_sec_settings: "الإعدادات",
-    nav_sec_sync: "المزامنة",
-    nav_bangumi: "Bangumi",
-    nav_trakt: "Trakt",
-    nav_sec_debug: "تصحيح الأخطاء",
-    nav_download: "تنزيل",
 
     // Common
     add: "إضافة",
@@ -221,30 +206,17 @@ export const ar: typeof zhCN = {
     sys_trakt: "تسجيل Trakt.tv",
     sys_trakt_sync_note:
         "عند انتهاء التشغيل، تُزامَن مشاهدتك تلقائيًا مع Trakt: بلوغ نحو 80% أو أكثر يضع علامة على الحلقة كمشاهَدة، وأقل من ذلك تبقى دون علامة؛ كما تُوضع علامة على حلقات أخرى من الموسم نفسه أنهيتها بالفعل في خادم الوسائط، دون تكرار الموجود مسبقًا. تحت 80% يُحفظ موضعك لتكمل لاحقًا، وتظهر الحلقة التالية ضمن «متابعة المشاهدة»؛ وإعادة مشاهدة الحلقة نفسها تسجّلها مجددًا — والسماح بفاصل زمني قصير يتحكم فيه مفتاح «السماح بالتكرار» أدناه.",
-    sys_trakt_dashboard: "فتح لوحة تحكم Trakt",
     sys_trakt_enabled: "تفعيل مزامنة Trakt",
     sys_trakt_enabled_desc: "عند الإيقاف، لن تتم مزامنة أي بيانات مشاهدة إلى Trakt",
-    sys_trakt_setup_title: "الإعداد",
-    sys_trakt_setup_step1:
-        "1. أدخل معرّف تطبيق Trakt (Client ID) — اترك Client Secret فارغًا لتطبيقات PKCE الجديدة، أو أدخل كليهما للتطبيقات القديمة أو بيانات الاعتماد العامة المتوافقة — أو أنشئ تطبيقًا على Trakt: ",
-    sys_trakt_setup_link: "trakt.tv/oauth/applications",
-    sys_trakt_setup_step2:
-        "2. عند إنشاء تطبيقك، اضبط «Redirect uri» على العنوان أدناه (مطلوب لمصادقة PKCE بدون سر؛ غير مطلوب عند استخدام Client Secret مع مصادقة رمز الجهاز):",
-    sys_trakt_setup_step3:
-        "3. بعد تعبئة الحقول أدناه، انقر على «تحديث التفويض» أعلى اليمين ووافق في الصفحة التي ستفتح.",
-    sys_trakt_setup_copy: "نسخ",
-    sys_trakt_setup_copied: "تم نسخ عنوان إعادة التوجيه",
     sys_trakt_setup_copy_failed: "تعذّر النسخ — يُرجى التحديد والنسخ يدويًا",
     sys_trakt_id: "معرّف العميل",
-    sys_trakt_id_desc: "يُحصل عليه بعد إنشاء تطبيق على trakt.tv — اتركه فارغًا للتعطيل",
-    sys_trakt_id_placeholder: "اتركه فارغًا لتعطيل Trakt",
+    sys_trakt_id_desc:
+        "اختياري: اتركه فارغًا لاستخدام تسجيل الدخول المدمج في Kiseki؛ املأه فقط عند استخدام تطبيق Trakt خاص بك",
+    sys_trakt_id_placeholder: "اختياري: Client ID لتطبيق Trakt الخاص بك",
     sys_trakt_secret: "سرّ العميل",
     sys_trakt_secret_desc:
-        "اختياري: اتركه فارغًا لتطبيقات PKCE الجديدة؛ املأه لاستخدام مصادقة رمز الجهاز القديمة",
-    sys_trakt_secret_placeholder: "اختياري (اتركه فارغًا لتطبيقات PKCE)",
-    sys_trakt_user: "اسم المستخدم",
-    sys_trakt_user_desc: "اسم مستخدم Trakt الخاص بك (لا الاسم المعروض)",
-    sys_trakt_user_placeholder: "مثال: your_trakt_user",
+        "اختياري: لتطبيق Trakt سري خاص بك فقط؛ اتركه فارغًا لتسجيل الدخول برمز الجهاز بدون مفتاح",
+    sys_trakt_secret_placeholder: "اختياري: Client Secret لتطبيقك الخاص",
     sys_trakt_host: "تفعيل المضيف",
     sys_trakt_host_desc:
         'كلمات مضيف مفصولة بفواصل، اتركه فارغًا للتعطيل؛ مثال: emby.local, 192.168.1؛ أدخل "." لتفعيل الكل',
@@ -400,12 +372,9 @@ export const ar: typeof zhCN = {
     sys_privacy: "الخصوصية",
     sys_no_progress: "تعطيل تقرير التقدّم",
     sys_no_progress_desc: "عدم إبلاغ خادم Emby/Jellyfin بتقدّم التشغيل",
-    sys_accent: "لون التمييز",
-    sys_accent_desc: "لون تمييز الواجهة — يؤثر في الأزرار والحالات النشطة والشارات",
-    sys_accent_auto: "متابعة السمة",
     sys_brand_logo: "إظهار منطقة العلامة",
     sys_brand_logo_desc:
-        "عند إيقافه يختفي شعار العلامة واسمها أعلى علامات التبويب وتتحرك القائمة للأعلى تلقائيًا",
+        "عند الإيقاف يُخفي اسم العلامة بجوار أيقونة Kiseki في الشريط العلوي، وتبقى الأيقونة نفسها زر تشغيل الخدمة المحلية",
     sys_brand_name: "اسم العلامة",
     sys_brand_name_desc: "اتركه فارغًا لاستخدام اسم العلامة المحلي المدمج تلقائيًا",
     sys_app_icon: "أيقونة مخصّصة",
@@ -418,16 +387,10 @@ export const ar: typeof zhCN = {
     sys_app_icon_too_small: "دقة الصورة منخفضة جدًا ({size})؛ يلزم 512x512 على الأقل",
     sys_app_icon_invalid: "اختر صورة PNG صالحة",
     sys_ui_style: "النمط البصري",
-    sys_ui_style_desc: "اختر من بين لوحات الألوان الداكنة المسطحة المدمجة",
+    sys_ui_style_desc: "نمط Kiseki الأصلي (مع إبقاء 12 لوحة ألوان قديمة متاحة)",
     sys_ui_style_classic: "Obsidian",
     sys_ui_style_charcoal: "Charcoal",
     sys_ui_style_slate: "Slate",
-    sys_accent_nav: "تمييز عنصر الشريط الجانبي بلون التمييز",
-    sys_accent_nav_desc:
-        "إبراز العنصر النشط في الشريط الجانبي بلون التمييز بدلاً من الخلفية المحايدة",
-    sys_material_opacity: "كثافة المادة",
-    sys_material_opacity_desc:
-        "0% يندمج مع قاعدة النافذة، و100% يعرض أكثر مواد اللوحة صلابة",
     sys_live_backdrop: "تمويه الخلفية الفوري",
     sys_live_backdrop_desc:
         "عند إيقافه تُستخدم مادة ثابتة للحفاظ على سلاسة التمرير؛ عند تشغيله يتم تمويه ما خلف النافذة فعليًا ويتطلب أداءً أعلى",
@@ -606,6 +569,8 @@ export const ar: typeof zhCN = {
         "Only needed if you want to use an app you registered on trakt.tv",
     trakt_invalid_client:
         "This Client ID is no longer valid — switch to the built-in Kiseki login in one click.",
+    trakt_invalid_client_custom:
+        "This Client ID is no longer valid — check the Client ID and Client Secret of your own Trakt app under Advanced.",
     trakt_no_client:
         "This build ships without a Trakt Client ID; enter your own app Client ID here.",
     trakt_attribution: "Kiseki uses Trakt but is not endorsed or certified by Trakt.",
@@ -640,7 +605,7 @@ export const ar: typeof zhCN = {
     onboarding_userscript_ext:
         "Requires a userscript manager such as Tampermonkey or Violentmonkey.",
     onboarding_userscript_migrate:
-        "If you previously installed the legacy embyToLocalPlayer script, switch to kiseki.user.js and disable the old one to avoid duplicate triggers.",
+        "If you previously installed the legacy etlp userscript, switch to kiseki.user.js and disable the old one to avoid duplicate triggers.",
     onboarding_sync_title: "Optional sync services",
     onboarding_sync_desc:
         "Handing browser playback to your local player is already enough; connect sync only when you want progress tracked automatically.",

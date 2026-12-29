@@ -68,9 +68,6 @@
     --material-surface: var(--bg-rail);
     --material-layer-surface: var(--bg);
     --material-layer-bg: var(--bg);
-    --material-opacity: 1;
-    --material-opacity-percent: 100%;
-    --material-density: 0;
     --material-blur: 9px;
     --toggle-on: var(--ink);
     --toggle-off: var(--line-strong);
@@ -624,9 +621,10 @@ body.platform-macos .topbar {
     opacity: 0.38;
 }
 
+/* Static motion keeps the orbit layers hidden (their animation is killed in
+   the consolidated `[data-orbit="static"]` block at the end of this file). */
 [data-orbit="static"] .k-shimmer-a,
 [data-orbit="static"] .k-shimmer-b {
-    animation: none !important;
     opacity: 0 !important;
 }
 
@@ -793,10 +791,6 @@ body.platform-unknown .right-area {
 
 .view-enter {
     animation: viewFadeIn 0.16s var(--ease-out);
-}
-
-[data-orbit="static"] .view-enter {
-    animation: none;
 }
 
 /* ── Time trail (gap-free intra-day 1px axis) ───────────────────────────── */
@@ -1662,64 +1656,6 @@ body.platform-unknown .right-area {
     background: var(--bg-rail);
     color: var(--text-1);
     font-weight: 600;
-}
-
-/* Range slider */
-.slider-control {
-    flex-wrap: nowrap;
-    min-width: 200px;
-}
-
-.slider {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 150px;
-    height: 3px;
-    border-radius: 999px;
-    background: linear-gradient(
-        to right,
-        var(--ink) 0%,
-        var(--ink) var(--slider-fill, 0%),
-        var(--bg-active) var(--slider-fill, 0%),
-        var(--bg-active) 100%
-    );
-    outline: none;
-    cursor: pointer;
-}
-
-.slider::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: var(--ink);
-    border: 2px solid var(--bg);
-    cursor: pointer;
-}
-
-.slider::-moz-range-thumb {
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: var(--ink);
-    border: 2px solid var(--bg);
-    cursor: pointer;
-}
-
-.slider::-moz-range-track {
-    height: 3px;
-    border-radius: 999px;
-    background: var(--bg-active);
-}
-
-.slider-value {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    color: var(--text-3);
-    font-variant-numeric: tabular-nums;
-    min-width: 40px;
-    text-align: right;
 }
 
 /* Tag list */
@@ -2837,6 +2773,25 @@ body.platform-unknown .right-area {
     animation-play-state: paused !important;
 }
 
+/* ── Static motion: nothing moves at all ────────────────────────────────── */
+
+[data-orbit="static"] .k-star-g,
+[data-orbit="static"] .k-logo-box.just-started,
+[data-orbit="static"] .k-logo-box.just-stopped,
+[data-orbit="static"] .k-shimmer-a,
+[data-orbit="static"] .k-shimmer-b,
+[data-orbit="static"] .nav-slider,
+[data-orbit="static"] .subnav-slider,
+[data-orbit="static"] .bf-collapse,
+[data-orbit="static"] .view-enter,
+[data-orbit="static"] .coachmark,
+[data-orbit="static"] .modal-overlay,
+[data-orbit="static"] .onboarding-overlay,
+[data-orbit="static"] .toast {
+    animation: none !important;
+    transition: none !important;
+}
+
 /* ── Reduced motion ─────────────────────────────────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
@@ -2846,15 +2801,23 @@ body.platform-unknown .right-area {
     .k-logo-box,
     .view-enter,
     .spin,
+    .coachmark,
+    .modal-overlay,
+    .onboarding-overlay,
+    .toast,
     .update-progress-track.indeterminate .update-progress-fill {
         animation: none !important;
     }
 
+    .k-logo-box,
     .nav-slider,
     .subnav-slider,
     .bf-collapse,
+    .view-enter,
+    .coachmark,
     .tag,
     .modal-overlay,
+    .onboarding-overlay,
     .toast {
         transition: none !important;
     }

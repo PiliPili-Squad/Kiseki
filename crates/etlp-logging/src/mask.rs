@@ -139,7 +139,7 @@ impl StructuredRules {
             )
             .ok(),
             host_kv: Regex::new(
-                r"(?i)\b((?:netloc|server[_-]?host|host)[\x22']?\s*[:=]\s*[\x22']?)([^\s\x22'&,})<>]+)",
+                r"(?i)\b((?:netloc|server[_-]?host|enable[_-]?host|host)[\x22']?\s*[:=]\s*[\x22']?)([^\s\x22'&,})<>]+)",
             )
             .ok(),
             secret_kv: Regex::new(
@@ -629,5 +629,26 @@ mod tests {
         assert!(masked.contains("local=127.0.0.1"));
         assert!(!masked.contains("media.secret.org"));
         assert!(masked.contains("_mix_host_:8096"));
+    }
+
+    #[test]
+    fn redacts_enable_host_kv_values() {
+        let m = Masker::new(true);
+        let line = "bangumi: sync start enable_host=emby.example.com:8096";
+        let masked = m.mask(line);
+        assert!(
+            !masked.contains("emby.example.com"),
+            "enable_host must be redacted: {masked}"
+        );
+        assert!(
+            masked.contains("enable_host=")
+                && masked.contains("_mix_host_:8096"),
+            "enable_host key must be kept next to the masked host: {masked}"
+        );
+        // TOML-style spelling without the trailing quote also masks.
+        let toml_line = r#"enable_host = "media.secret.org""#;
+        let masked_toml = m.mask(toml_line);
+        assert!(!masked_toml.contains("media.secret.org"));
+        assert!(masked_toml.contains("_mix_host_"));
     }
 }

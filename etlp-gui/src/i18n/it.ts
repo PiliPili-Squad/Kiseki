@@ -4,6 +4,7 @@ export const it: typeof zhCN = {
     ...zhCN,
     ov_recent_sync: "Sincronizzazione recente",
     ov_recent_sync_clear: "Cancella",
+    ov_recent_sync_clear_failed: "Failed to clear recent sync history",
     ov_recent_sync_empty: "Nessuna attività di sincronizzazione recente",
     ov_recent_sync_completed: "Sincronizzazione completata",
     ov_recent_sync_backfill: "Recupero cronologia",
@@ -24,22 +25,6 @@ export const it: typeof zhCN = {
 
     // App
     app_name: "Kiseki",
-
-    // Nav
-    nav_overview: "Panoramica",
-    nav_player: "Lettore",
-    nav_version_prefer: "Versione",
-    nav_network: "Rete",
-    nav_config: "Configurazione",
-    nav_system: "Sistema",
-    nav_logs: "Log",
-    nav_sec_play: "Riproduzione",
-    nav_sec_settings: "Impostazioni",
-    nav_sec_sync: "Sincronizzazione",
-    nav_bangumi: "Bangumi",
-    nav_trakt: "Trakt",
-    nav_sec_debug: "Debug",
-    nav_download: "Download",
 
     // Common
     add: "Aggiungi",
@@ -224,32 +209,18 @@ export const it: typeof zhCN = {
     sys_trakt: "Scrobbling Trakt.tv",
     sys_trakt_sync_note:
         "Al termine della riproduzione, la tua visione viene sincronizzata automaticamente con Trakt: raggiungendo circa l'80% o più l'episodio viene contrassegnato come visto, al di sotto resta non contrassegnato; vengono contrassegnati anche gli altri episodi della stessa stagione già completati nel tuo media server, senza duplicare quelli già presenti. Sotto l'80% la tua posizione viene memorizzata per riprendere più tardi e l'episodio successivo appare in «Continua a guardare»; riguardare lo stesso episodio lo registra di nuovo — se sia consentito un breve intervallo è controllato dall'interruttore «consenti duplicati» qui sotto.",
-    sys_trakt_dashboard: "Apri la dashboard di Trakt",
     sys_trakt_enabled: "Abilita sincronizzazione Trakt",
     sys_trakt_enabled_desc:
         "Se disattivato, nessun dato di visione viene sincronizzato con Trakt",
-    sys_trakt_setup_title: "Configurazione",
-    sys_trakt_setup_step1:
-        "1. Inserisci un Client ID di Trakt (lascia vuoto Client Secret per le nuove app PKCE; inserisci entrambi per le app legacy o credenziali pubbliche compatibili), oppure crea un'app su Trakt: ",
-    sys_trakt_setup_link: "trakt.tv/oauth/applications",
-    sys_trakt_setup_step2:
-        "2. Quando crei la tua app, imposta \"Redirect uri\" sull'indirizzo qui sotto (richiesto per l'autenticazione PKCE senza segreto; non richiesto con Client Secret e codice dispositivo):",
-    sys_trakt_setup_step3:
-        "3. Dopo aver compilato i campi qui sotto, fai clic su «Aggiorna autorizzazione» in alto a destra e conferma nella pagina aperta.",
-    sys_trakt_setup_copy: "Copia",
-    sys_trakt_setup_copied: "URI di reindirizzamento copiato",
     sys_trakt_setup_copy_failed: "Copia non riuscita — seleziona e copia manualmente",
     sys_trakt_id: "Client ID",
     sys_trakt_id_desc:
-        "Ottenuto dopo aver creato un'app su trakt.tv — lascia vuoto per disabilitare",
-    sys_trakt_id_placeholder: "Lascia vuoto per disabilitare Trakt",
+        "Opzionale: lascia vuoto per usare l'accesso integrato Kiseki; compila solo se usi una tua app Trakt",
+    sys_trakt_id_placeholder: "Opzionale: Client ID della tua app Trakt",
     sys_trakt_secret: "Client Secret",
     sys_trakt_secret_desc:
-        "Facoltativo: lascia vuoto per le nuove app PKCE; compilalo per usare l'autenticazione legacy tramite codice dispositivo",
-    sys_trakt_secret_placeholder: "Facoltativo (vuoto per app PKCE)",
-    sys_trakt_user: "Nome utente",
-    sys_trakt_user_desc: "Il tuo nome utente Trakt (non il soprannome visualizzato)",
-    sys_trakt_user_placeholder: "es. your_trakt_user",
+        "Opzionale: solo per una tua app Trakt riservata; lascia vuoto per l'accesso con codice dispositivo senza chiave",
+    sys_trakt_secret_placeholder: "Opzionale: Client Secret della tua app",
     sys_trakt_host: "Abilita host",
     sys_trakt_host_desc:
         'Parole chiave host separate da virgole, vuoto per disabilitare；es. emby.local, 192.168.1；inserisci "." per abilitare tutti',
@@ -413,13 +384,9 @@ export const it: typeof zhCN = {
     sys_no_progress: "Disabilita segnalazione progresso",
     sys_no_progress_desc:
         "Non segnalare il progresso di riproduzione al server Emby/Jellyfin",
-    sys_accent: "Colore accento",
-    sys_accent_desc:
-        "Colore di evidenziazione dell'interfaccia — influisce su pulsanti, stati attivi e badge",
-    sys_accent_auto: "Segui tema",
     sys_brand_logo: "Mostra area del brand",
     sys_brand_logo_desc:
-        "Nasconde logo e nome sopra le schede; il menu sale automaticamente",
+        "Nasconde il nome del marchio accanto all'icona Kiseki nella barra superiore; l'icona resta l'interruttore del servizio locale",
     sys_brand_name: "Nome del brand",
     sys_brand_name_desc:
         "Lascia vuoto per usare automaticamente il nome localizzato integrato",
@@ -434,16 +401,11 @@ export const it: typeof zhCN = {
         "La risoluzione dell'immagine è troppo bassa ({size}); serve almeno 512x512",
     sys_app_icon_invalid: "Scegli un'immagine PNG valida",
     sys_ui_style: "Stile visivo",
-    sys_ui_style_desc: "Scegli tra le palette scure uniformi integrate",
+    sys_ui_style_desc:
+        "Stile del marchio Kiseki (le 12 palette precedenti restano disponibili)",
     sys_ui_style_classic: "Obsidian",
     sys_ui_style_charcoal: "Charcoal",
     sys_ui_style_slate: "Slate",
-    sys_accent_nav: "Evidenzia barra laterale con colore accento",
-    sys_accent_nav_desc:
-        "Evidenzia la voce attiva nella barra laterale con il colore accento anziché uno sfondo neutro",
-    sys_material_opacity: "Intensità del materiale",
-    sys_material_opacity_desc:
-        "0% si fonde con la base della finestra; 100% mostra il materiale del pannello più solido",
     sys_live_backdrop: "Sfocatura sfondo in tempo reale",
     sys_live_backdrop_desc:
         "Disattivata usa un materiale statico per mantenere stabile lo scorrimento; attivata sfoca davvero il contenuto dietro la finestra e richiede più prestazioni",
@@ -624,6 +586,8 @@ export const it: typeof zhCN = {
         "Only needed if you want to use an app you registered on trakt.tv",
     trakt_invalid_client:
         "This Client ID is no longer valid — switch to the built-in Kiseki login in one click.",
+    trakt_invalid_client_custom:
+        "This Client ID is no longer valid — check the Client ID and Client Secret of your own Trakt app under Advanced.",
     trakt_no_client:
         "This build ships without a Trakt Client ID; enter your own app Client ID here.",
     trakt_attribution: "Kiseki uses Trakt but is not endorsed or certified by Trakt.",
@@ -658,7 +622,7 @@ export const it: typeof zhCN = {
     onboarding_userscript_ext:
         "Requires a userscript manager such as Tampermonkey or Violentmonkey.",
     onboarding_userscript_migrate:
-        "If you previously installed the legacy embyToLocalPlayer script, switch to kiseki.user.js and disable the old one to avoid duplicate triggers.",
+        "If you previously installed the legacy etlp userscript, switch to kiseki.user.js and disable the old one to avoid duplicate triggers.",
     onboarding_sync_title: "Optional sync services",
     onboarding_sync_desc:
         "Handing browser playback to your local player is already enough; connect sync only when you want progress tracked automatically.",

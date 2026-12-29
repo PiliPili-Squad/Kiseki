@@ -241,41 +241,28 @@ log_level = \"info\"
 
     #[test]
     fn patch_gui_onboarding_and_sync_history_fields() {
-        let Ok(dir) = tempfile::tempdir() else {
-            return;
-        };
+        let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("config.toml");
-        if std::fs::write(&path, "[gui]\nsilent_start = false\n").is_err() {
-            return;
-        }
+        std::fs::write(&path, "[gui]\nsilent_start = false\n").expect("write");
 
-        if patch_field(
+        patch_field(
             &path,
             "gui",
             "onboarding_completed",
             &serde_json::Value::Bool(true),
         )
-        .is_err()
-        {
-            return;
-        }
-        if patch_field(
+        .expect("patch onboarding_completed");
+        patch_field(
             &path,
             "gui",
             "persist_recent_syncs",
             &serde_json::Value::Bool(false),
         )
-        .is_err()
-        {
-            return;
-        }
-        if patch_field(&path, "gui", "recent_sync_limit", &serde_json::json!(0))
-            .is_err()
-        {
-            return;
-        }
+        .expect("patch persist_recent_syncs");
+        patch_field(&path, "gui", "recent_sync_limit", &serde_json::json!(0))
+            .expect("patch recent_sync_limit");
 
-        let content = std::fs::read_to_string(&path).unwrap_or_default();
+        let content = std::fs::read_to_string(&path).expect("read");
         assert!(content.contains("onboarding_completed = true"));
         assert!(content.contains("persist_recent_syncs = false"));
         assert!(content.contains("recent_sync_limit = 0"));

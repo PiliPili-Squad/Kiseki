@@ -4,6 +4,7 @@ export const id: typeof zhCN = {
     ...zhCN,
     ov_recent_sync: "Sinkronisasi Terbaru",
     ov_recent_sync_clear: "Hapus",
+    ov_recent_sync_clear_failed: "Failed to clear recent sync history",
     ov_recent_sync_empty: "Tidak ada aktivitas sinkronisasi terbaru",
     ov_recent_sync_completed: "Sinkronisasi selesai",
     ov_recent_sync_backfill: "Pengisian riwayat",
@@ -23,22 +24,6 @@ export const id: typeof zhCN = {
 
     // App
     app_name: "Kiseki",
-
-    // Nav
-    nav_overview: "Ikhtisar",
-    nav_player: "Pemutar",
-    nav_version_prefer: "Versi",
-    nav_network: "Jaringan",
-    nav_config: "Konfigurasi",
-    nav_system: "Sistem",
-    nav_logs: "Log",
-    nav_sec_play: "Pemutaran",
-    nav_sec_settings: "Pengaturan",
-    nav_sec_sync: "Sinkronisasi",
-    nav_bangumi: "Bangumi",
-    nav_trakt: "Trakt",
-    nav_sec_debug: "Debug",
-    nav_download: "Unduhan",
 
     // Common
     add: "Tambah",
@@ -221,32 +206,18 @@ export const id: typeof zhCN = {
     sys_trakt: "Scrobbling Trakt.tv",
     sys_trakt_sync_note:
         "Saat pemutaran selesai, tontonan Anda secara otomatis disinkronkan dengan Trakt: mencapai sekitar 80% atau lebih menandai episode sebagai ditonton, kurang dari itu tidak ditandai; episode lain dari musim yang sama yang telah Anda selesaikan di server media juga ditandai, tanpa menduplikasi yang sudah ada. Di bawah 80% posisi Anda disimpan untuk dilanjutkan nanti, dan episode berikutnya muncul di 'Lanjutkan Menonton'; memutar ulang episode yang sama mencatatnya lagi — apakah interval singkat diizinkan dikendalikan oleh toggle 'izinkan duplikat' di bawah.",
-    sys_trakt_dashboard: "Buka Dashboard Trakt",
     sys_trakt_enabled: "Aktifkan Sinkronisasi Trakt",
     sys_trakt_enabled_desc:
         "Jika mati, tidak ada data tontonan yang disinkronkan ke Trakt",
-    sys_trakt_setup_title: "Pengaturan",
-    sys_trakt_setup_step1:
-        "1. Masukkan Client ID Trakt (biarkan Client Secret kosong untuk aplikasi PKCE baru; isi keduanya untuk aplikasi lama atau kredensial publik yang kompatibel), atau buat aplikasi di Trakt: ",
-    sys_trakt_setup_link: "trakt.tv/oauth/applications",
-    sys_trakt_setup_step2:
-        '2. Saat membuat aplikasi, atur "Redirect uri" ke alamat di bawah ini (diperlukan untuk otorisasi PKCE tanpa secret; tidak perlu cocok saat memakai Client Secret dengan kode perangkat):',
-    sys_trakt_setup_step3:
-        '3. Setelah mengisi kolom di bawah, klik "Perbarui Otorisasi" di kanan atas lalu setujui di halaman yang terbuka.',
-    sys_trakt_setup_copy: "Salin",
-    sys_trakt_setup_copied: "Redirect URI disalin",
     sys_trakt_setup_copy_failed: "Gagal menyalin — pilih dan salin secara manual",
     sys_trakt_id: "Client ID",
     sys_trakt_id_desc:
-        "Diperoleh saat membuat aplikasi di trakt.tv — biarkan kosong untuk menonaktifkan",
-    sys_trakt_id_placeholder: "Biarkan kosong untuk menonaktifkan Trakt",
+        "Opsional: biarkan kosong untuk memakai login bawaan Kiseki; isi hanya jika memakai aplikasi Trakt Anda sendiri",
+    sys_trakt_id_placeholder: "Opsional: Client ID aplikasi Trakt Anda",
     sys_trakt_secret: "Client Secret",
     sys_trakt_secret_desc:
-        "Opsional: biarkan kosong untuk aplikasi PKCE baru; isi untuk menggunakan otorisasi kode perangkat lama",
-    sys_trakt_secret_placeholder: "Opsional (kosongkan untuk aplikasi PKCE)",
-    sys_trakt_user: "Nama Pengguna",
-    sys_trakt_user_desc: "Nama pengguna Trakt Anda (bukan nama tampilan)",
-    sys_trakt_user_placeholder: "mis. your_trakt_user",
+        "Opsional: hanya untuk aplikasi Trakt rahasia milik Anda; biarkan kosong untuk login kode perangkat tanpa kunci",
+    sys_trakt_secret_placeholder: "Opsional: Client Secret aplikasi Anda",
     sys_trakt_host: "Aktifkan Host",
     sys_trakt_host_desc:
         'Kata kunci host yang dipisahkan koma, kosong untuk menonaktifkan；mis. emby.local, 192.168.1；masukkan "." untuk mengaktifkan semua',
@@ -408,13 +379,9 @@ export const id: typeof zhCN = {
     sys_privacy: "Privasi",
     sys_no_progress: "Nonaktifkan Pelaporan Kemajuan",
     sys_no_progress_desc: "Jangan laporkan kemajuan pemutaran ke server Emby/Jellyfin",
-    sys_accent: "Warna Aksen",
-    sys_accent_desc:
-        "Warna sorotan antarmuka — memengaruhi tombol, status aktif, dan ikon",
-    sys_accent_auto: "Ikuti tema",
     sys_brand_logo: "Tampilkan Area Merek",
     sys_brand_logo_desc:
-        "Menyembunyikan logo dan nama merek di atas tab; menu otomatis naik",
+        "Menyembunyikan teks nama merek di samping ikon Kiseki pada bilah atas; ikonnya sendiri tetap tombol layanan lokal",
     sys_brand_name: "Nama Merek",
     sys_brand_name_desc:
         "Biarkan kosong untuk otomatis memakai nama merek bawaan yang dilokalkan",
@@ -429,16 +396,10 @@ export const id: typeof zhCN = {
         "Resolusi gambar terlalu rendah ({size}); minimal 512x512 diperlukan",
     sys_app_icon_invalid: "Pilih gambar PNG yang valid",
     sys_ui_style: "Gaya Visual",
-    sys_ui_style_desc: "Pilih dari palet warna gelap datar bawaan",
+    sys_ui_style_desc: "Gaya khas Kiseki (12 palet lama tetap tersedia)",
     sys_ui_style_classic: "Obsidian",
     sys_ui_style_charcoal: "Charcoal",
     sys_ui_style_slate: "Slate",
-    sys_accent_nav: "Warna Aksen di Bilah Samping",
-    sys_accent_nav_desc:
-        "Sorot item bilah samping aktif dengan warna aksen alih-alih latar netral",
-    sys_material_opacity: "Kekuatan Material",
-    sys_material_opacity_desc:
-        "0% menyatu dengan dasar jendela; 100% menampilkan material panel paling solid",
     sys_live_backdrop: "Blur Latar Langsung",
     sys_live_backdrop_desc:
         "Saat mati, aplikasi memakai material statis agar scroll tetap stabil; saat aktif, konten di balik jendela benar-benar diblur dan membutuhkan performa lebih tinggi",
@@ -617,6 +578,8 @@ export const id: typeof zhCN = {
         "Only needed if you want to use an app you registered on trakt.tv",
     trakt_invalid_client:
         "This Client ID is no longer valid — switch to the built-in Kiseki login in one click.",
+    trakt_invalid_client_custom:
+        "This Client ID is no longer valid — check the Client ID and Client Secret of your own Trakt app under Advanced.",
     trakt_no_client:
         "This build ships without a Trakt Client ID; enter your own app Client ID here.",
     trakt_attribution: "Kiseki uses Trakt but is not endorsed or certified by Trakt.",
@@ -651,7 +614,7 @@ export const id: typeof zhCN = {
     onboarding_userscript_ext:
         "Requires a userscript manager such as Tampermonkey or Violentmonkey.",
     onboarding_userscript_migrate:
-        "If you previously installed the legacy embyToLocalPlayer script, switch to kiseki.user.js and disable the old one to avoid duplicate triggers.",
+        "If you previously installed the legacy etlp userscript, switch to kiseki.user.js and disable the old one to avoid duplicate triggers.",
     onboarding_sync_title: "Optional sync services",
     onboarding_sync_desc:
         "Handing browser playback to your local player is already enough; connect sync only when you want progress tracked automatically.",

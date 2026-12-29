@@ -4,6 +4,7 @@ export const he: typeof zhCN = {
     ...zhCN,
     ov_recent_sync: "סנכרון אחרון",
     ov_recent_sync_clear: "נקה",
+    ov_recent_sync_clear_failed: "Failed to clear recent sync history",
     ov_recent_sync_empty: "אין פעילות סנכרון אחרונה",
     ov_recent_sync_completed: "סנכרון צפייה",
     ov_recent_sync_backfill: "השלמת היסטוריה",
@@ -23,22 +24,6 @@ export const he: typeof zhCN = {
 
     // App
     app_name: "Kiseki",
-
-    // Nav
-    nav_overview: "סקירה כללית",
-    nav_player: "נגן",
-    nav_version_prefer: "גרסה",
-    nav_network: "רשת",
-    nav_config: "הגדרות",
-    nav_system: "מערכת",
-    nav_logs: "יומנים",
-    nav_sec_play: "הפעלה",
-    nav_sec_settings: "הגדרות",
-    nav_sec_sync: "סנכרון",
-    nav_bangumi: "Bangumi",
-    nav_trakt: "Trakt",
-    nav_sec_debug: "ניפוי שגיאות",
-    nav_download: "הורדות",
 
     // Common
     add: "הוסף",
@@ -216,30 +201,17 @@ export const he: typeof zhCN = {
     sys_trakt: "Scrobbling ב-Trakt.tv",
     sys_trakt_sync_note:
         "כשההפעלה מסתיימת, הצפייה שלך מסונכרנת אוטומטית עם Trakt: הגעה לכ-80% ומעלה מסמנת את הפרק כנצפה, פחות נשאר לא מסומן; פרקים אחרים של אותה עונה שסיימת בשרת המדיה גם מסומנים, ללא כפילות קיימים. מתחת ל-80% מיקומך נשמר להמשך מאוחר יותר, והפרק הבא מופיע ב'המשך צפייה'; הפעלה מחדש של אותו פרק מתעדת אותו שוב — האם מותר מרווח קצר נשלט על ידי מתג 'אפשר כפילות' למטה.",
-    sys_trakt_dashboard: "פתח לוח Trakt",
     sys_trakt_enabled: "הפעל סנכרון Trakt",
     sys_trakt_enabled_desc: "כאשר כבוי, נתוני צפייה לא יסונכרנו ל-Trakt",
-    sys_trakt_setup_title: "הגדרה",
-    sys_trakt_setup_step1:
-        "1. הזן Trakt Client ID (השאר את Client Secret ריק עבור אפליקציות PKCE חדשות; הזן את שניהם עבור אפליקציות ישנות או פרטים ציבוריים תואמים), או צור אפליקציה ב-Trakt: ",
-    sys_trakt_setup_link: "trakt.tv/oauth/applications",
-    sys_trakt_setup_step2:
-        '2. בעת יצירת האפליקציה, הגדר את "Redirect uri" לכתובת למטה (נדרש עבור אימות PKCE ללא סוד; לא נדרש בעת שימוש ב-Client Secret עם אימות קוד מכשיר):',
-    sys_trakt_setup_step3:
-        '3. לאחר מילוי השדות למטה, לחץ על "רענן הרשאה" בפינה העליונה ואשר בדף שייפתח.',
-    sys_trakt_setup_copy: "העתק",
-    sys_trakt_setup_copied: "URI ההפניה הועתק",
     sys_trakt_setup_copy_failed: "ההעתקה נכשלה — בחר והעתק ידנית",
     sys_trakt_id: "Client ID",
-    sys_trakt_id_desc: "מתקבל בעת יצירת אפליקציה ב-trakt.tv — השאר ריק להשבתה",
-    sys_trakt_id_placeholder: "השאר ריק להשבתת Trakt",
+    sys_trakt_id_desc:
+        "אופציונלי: השאר ריק כדי להשתמש בכניסת Kiseki המובנית; מלא רק אם אתה משתמש באפליקציית Trakt משלך",
+    sys_trakt_id_placeholder: "אופציונלי: Client ID של אפליקציית Trakt שלך",
     sys_trakt_secret: "Client Secret",
     sys_trakt_secret_desc:
-        "אופציונלי: השאר ריק עבור אפליקציות PKCE חדשות; מלא כדי להשתמש באימות קוד מכשיר ישן",
-    sys_trakt_secret_placeholder: "אופציונלי (השאר ריק ל-PKCE)",
-    sys_trakt_user: "שם משתמש",
-    sys_trakt_user_desc: "שם המשתמש שלך ב-Trakt (לא שם הצג)",
-    sys_trakt_user_placeholder: "לדוג׳ your_trakt_user",
+        "אופציונלי: רק עבור אפליקציית Trakt סודית משלך; השאר ריק לכניסה בקוד מכשיר ללא מפתח",
+    sys_trakt_secret_placeholder: "אופציונלי: Client Secret של האפליקציה שלך",
     sys_trakt_host: "הפעל מארח",
     sys_trakt_host_desc:
         'מילות מפתח מארח מופרדות בפסיקות, השאר ריק להשבתה；לדוג׳ emby.local, 192.168.1；הזן "." להפעלת הכול',
@@ -393,12 +365,9 @@ export const he: typeof zhCN = {
     sys_privacy: "פרטיות",
     sys_no_progress: "בטל דיווח התקדמות",
     sys_no_progress_desc: "אל תדווח על התקדמות הפעלה לשרת Emby/Jellyfin",
-    sys_accent: "צבע הדגשה",
-    sys_accent_desc: "צבע הדגשת הממשק — משפיע על כפתורים, מצבים פעילים וסמלים",
-    sys_accent_auto: "לפי ערכת הנושא",
     sys_brand_logo: "הצג אזור מותג",
     sys_brand_logo_desc:
-        "כאשר כבוי, לוגו ושם המותג מעל הלשוניות מוסתרים והתפריט עולה אוטומטית",
+        "כאשר כבוי, שם המותג שלצד סמל Kiseki בסרגל העליון מוסתר; הסמל עצמו נשאר מתג השירות המקומי",
     sys_brand_name: "שם מותג",
     sys_brand_name_desc: "השאר ריק כדי להשתמש אוטומטית בשם המותג המקומי המובנה",
     sys_app_icon: "סמל מותאם אישית",
@@ -410,15 +379,10 @@ export const he: typeof zhCN = {
     sys_app_icon_too_small: "רזולוציית התמונה נמוכה מדי ({size}); נדרש לפחות 512x512",
     sys_app_icon_invalid: "בחר תמונת PNG תקינה",
     sys_ui_style: "סגנון חזותי",
-    sys_ui_style_desc: "בחר מתוך ערכות הצבעים הכהות האחידות המובנות",
+    sys_ui_style_desc: "סגנון המותג Kiseki (כל 12 ערכות הצבעים הישנות עדיין זמינות)",
     sys_ui_style_classic: "Obsidian",
     sys_ui_style_charcoal: "Charcoal",
     sys_ui_style_slate: "Slate",
-    sys_accent_nav: "הדגשת פריט פעיל בצבע הדגשה",
-    sys_accent_nav_desc: "הדגש את הפריט הפעיל בסרגל הצד בצבע ההדגשה במקום רקע ניטרלי",
-    sys_material_opacity: "עוצמת החומר",
-    sys_material_opacity_desc:
-        "0% משתלב עם בסיס החלון, 100% מציג את חומר הלוח המוצק ביותר",
     sys_live_backdrop: "טשטוש רקע בזמן אמת",
     sys_live_backdrop_desc:
         "כשהאפשרות כבויה נעשה שימוש בחומר סטטי לשמירה על גלילה יציבה; כשהיא פעילה התוכן שמאחורי החלון מטושטש באמת ונדרש ביצועים גבוהים יותר",
@@ -596,6 +560,8 @@ export const he: typeof zhCN = {
         "Only needed if you want to use an app you registered on trakt.tv",
     trakt_invalid_client:
         "This Client ID is no longer valid — switch to the built-in Kiseki login in one click.",
+    trakt_invalid_client_custom:
+        "This Client ID is no longer valid — check the Client ID and Client Secret of your own Trakt app under Advanced.",
     trakt_no_client:
         "This build ships without a Trakt Client ID; enter your own app Client ID here.",
     trakt_attribution: "Kiseki uses Trakt but is not endorsed or certified by Trakt.",
@@ -630,7 +596,7 @@ export const he: typeof zhCN = {
     onboarding_userscript_ext:
         "Requires a userscript manager such as Tampermonkey or Violentmonkey.",
     onboarding_userscript_migrate:
-        "If you previously installed the legacy embyToLocalPlayer script, switch to kiseki.user.js and disable the old one to avoid duplicate triggers.",
+        "If you previously installed the legacy etlp userscript, switch to kiseki.user.js and disable the old one to avoid duplicate triggers.",
     onboarding_sync_title: "Optional sync services",
     onboarding_sync_desc:
         "Handing browser playback to your local player is already enough; connect sync only when you want progress tracked automatically.",

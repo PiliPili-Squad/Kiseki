@@ -520,8 +520,17 @@ export default function Logs({
             }
             await navigator.clipboard.writeText(md);
             addToast(t("logs_diag_copied"));
-        } catch {
-            addToast(t("logs_diag_none"), true);
+        } catch (e) {
+            // Distinguish "backend has no diagnostic record" from a clipboard
+            // (or IPC) failure so a denied clipboard is never misreported as
+            // "nothing to copy".
+            const msg = String(e);
+            addToast(
+                msg.includes("no_diagnostic_record")
+                    ? t("logs_diag_none")
+                    : t("ov_diag_copy_failed"),
+                true,
+            );
         } finally {
             setCopyingDiag(false);
         }

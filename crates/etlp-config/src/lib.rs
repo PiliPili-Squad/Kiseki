@@ -492,6 +492,22 @@ impl TraktSection {
     pub fn using_custom_client_id(&self) -> bool {
         !self.client_id.trim().is_empty()
     }
+
+    /// Effective Trakt `Client Secret`: the trimmed user-configured value while
+    /// a personal `Client ID` is in use, otherwise an empty string.
+    ///
+    /// The built-in Kiseki `Client ID` is a public device-flow application that
+    /// has no secret. Forwarding a leftover `client_secret` from an earlier
+    /// personal app would send credentials that do not belong to that Client
+    /// ID, so it is always dropped in that case.
+    #[must_use]
+    pub fn effective_client_secret(&self) -> &str {
+        if self.using_custom_client_id() {
+            self.client_secret.trim()
+        } else {
+            ""
+        }
+    }
 }
 
 impl Default for TraktSection {
@@ -1562,6 +1578,29 @@ dst = 'F:\media'
         trakt.client_id = "   ".to_owned();
         assert!(!trakt.using_custom_client_id());
         assert_eq!(trakt.effective_client_id(), builtin);
+    }
+
+    #[test]
+    fn trakt_effective_client_secret_only_applies_to_custom_client_id() {
+        // No custom Client ID: a leftover secret must never be sent.
+        let mut trakt = TraktSection {
+            client_secret: "  leftover-secret  ".to_owned(),
+            ..TraktSection::default()
+        };
+        assert_eq!(trakt.effective_client_secret(), "");
+
+        // Custom Client ID: the trimmed secret is forwarded.
+        trakt.client_id = "my-app-id".to_owned();
+        assert_eq!(trakt.effective_client_secret(), "leftover-secret");
+
+        // Whitespace-only secret resolves to the empty string.
+        trakt.client_secret = "   ".to_owned();
+        assert_eq!(trakt.effective_client_secret(), "");
+
+        // Blank Client ID falls back to the built-in one: secret dropped again.
+        trakt.client_secret = "leftover-secret".to_owned();
+        trakt.client_id = "   ".to_owned();
+        assert_eq!(trakt.effective_client_secret(), "");
     }
 
     #[test]

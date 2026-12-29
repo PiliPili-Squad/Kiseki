@@ -225,6 +225,14 @@ struct SyncHistoryFile {
     records: Vec<etlp_server::SyncRecord>,
 }
 
+/// Borrowing twin of [`SyncHistoryFile`] used for writing, so persisting a
+/// snapshot never clones every record a second time.
+#[derive(Debug, serde::Serialize)]
+struct SyncHistoryFileRef<'a> {
+    schema: u32,
+    records: &'a [etlp_server::SyncRecord],
+}
+
 /// Resolve `data_dir()/sync-history.json`, or `None` when the data directory
 /// cannot be determined.
 fn sync_history_path() -> Option<PathBuf> {
@@ -246,22 +254,23 @@ fn truncate_recent_history(
     }
 }
 
-/// Append actionable records from `batch` into `history` (newest first),
-/// apply the retention `limit` (`0` = unlimited) and return a snapshot of the
-/// resulting buffer.
+/// Append actionable records from `batch` into `history` (newest first) and
+/// apply the retention `limit` (`0` = unlimited).
+///
+/// Deliberately returns nothing: callers that need the resulting list snapshot
+/// it themselves, so appending never clones the whole buffer.
 pub(crate) fn append_recent_syncs(
     history: &Mutex<VecDeque<etlp_server::SyncRecord>>,
     limit: usize,
     batch: &etlp_server::SyncBatchSummary,
-) -> Vec<etlp_server::SyncRecord> {
+) {
     let Ok(mut buf) = history.lock() else {
-        return Vec::new();
+        return;
     };
     for item in batch.items.iter().rev() {
         buf.push_front(item.clone());
     }
     truncate_recent_history(&mut buf, limit);
-    buf.iter().cloned().collect()
 }
 
 /// Write `body` to `path` through a sibling `.tmp` file + `sync_all` + rename so
@@ -317,9 +326,9 @@ fn write_sync_history_file(
     path: &Path,
     records: &[etlp_server::SyncRecord],
 ) -> Result<(), String> {
-    let envelope = SyncHistoryFile {
+    let envelope = SyncHistoryFileRef {
         schema: SYNC_HISTORY_SCHEMA,
-        records: records.to_vec(),
+        records,
     };
     let body = serde_json::to_string_pretty(&envelope)
         .map_err(|e| format!("serialize sync history: {e}"))?;
@@ -426,7 +435,7 @@ pub(crate) fn push_recent_syncs(
     batch: &etlp_server::SyncBatchSummary,
 ) {
     let limit = state.recent_sync_limit.load(Ordering::Acquire);
-    let _ = append_recent_syncs(&state.sync_history, limit, batch);
+    append_recent_syncs(&state.sync_history, limit, batch);
     if !state.persist_recent_syncs.load(Ordering::Acquire) {
         return;
     }
@@ -778,19 +787,32 @@ pub fn get_recent_syncs(
 }
 
 /// Clear all in-memory recent sync records and remove the persisted file.
+///
+/// The in-memory list is always cleared; a failure to delete the on-disk file
+/// is surfaced to the frontend so a stale history is never left behind
+/// silently.
 #[tauri::command]
-pub fn clear_recent_syncs(state: State<'_, GuiState>) {
+pub fn clear_recent_syncs(state: State<'_, GuiState>) -> Result<(), String> {
     let _disk_guard = state.sync_history_disk_lock.lock();
     if let Ok(mut buf) = state.sync_history.lock() {
         buf.clear();
     }
-    if let Some(path) = sync_history_path()
-        && let Err(e) = remove_sync_history_file(&path)
-    {
-        warn!(
-            path = %path.display(),
-            "cannot remove persisted sync history: {e}"
-        );
+    let Some(path) = sync_history_path() else {
+        warn!("cannot resolve data dir; persisted sync history not removed");
+        return Ok(());
+    };
+    match remove_sync_history_file(&path) {
+        Ok(removed) => {
+            debug!(removed, path = %path.display(), "recent syncs cleared");
+            Ok(())
+        }
+        Err(e) => {
+            warn!(
+                path = %path.display(),
+                "cannot remove persisted sync history: {e}"
+            );
+            Err(e)
+        }
     }
 }
 
@@ -867,6 +889,9 @@ pub struct ConfigDto {
     pub trakt_enable_host: String,
     pub trakt_allow_duplicate: bool,
     pub trakt_duplicate_throttle_secs: u64,
+    /// Whether a Trakt token file is already cached on disk. Pure `is_file()`
+    /// check: lets the UI show Trakt readiness without a network refresh.
+    pub trakt_token_present: bool,
     // [bangumi]
     pub bangumi_access_token: String,
     pub bangumi_enabled: bool,
@@ -953,6 +978,7 @@ impl From<&Config> for ConfigDto {
             trakt_enable_host: c.trakt.enable_host.clone(),
             trakt_allow_duplicate: c.trakt.allow_duplicate,
             trakt_duplicate_throttle_secs: c.trakt.duplicate_throttle_secs,
+            trakt_token_present: trakt_token_file_present(),
             bangumi_access_token: c.bangumi.access_token.clone(),
             bangumi_enabled: c.bangumi.enabled,
             bangumi_enable_host: if c.bangumi.enable_host.trim().is_empty() {
@@ -1363,6 +1389,16 @@ pub async fn update_config_field(
             // the token minted under the previous one so a stale refresh token
             // cannot loop forever.
             if let Some(previous) = previous_trakt_client_id {
+                // Clearing a personal Client ID while this build ships the
+                // built-in public one makes any leftover `client_secret`
+                // meaningless (and unsafe to send alongside it): drop it from
+                // disk so the config stays clean.
+                if configured_trakt_client_id(&cfg_dir).is_empty()
+                    && etlp_config::TraktSection::has_builtin_client_id()
+                {
+                    let empty = serde_json::Value::String(String::new());
+                    patch_field(&path, "trakt", "client_secret", &empty)?;
+                }
                 let next = configured_trakt_client_id(&cfg_dir);
                 if trakt_client_id_changed(&previous, &next) {
                     invalidate_trakt_credentials(&state);
@@ -1970,10 +2006,6 @@ pub async fn edit_config(app: tauri::AppHandle) -> Result<(), String> {
 /// frontend maps it to a localized "not configured" message.
 pub const ERR_NOT_CONFIGURED: &str = "NOT_CONFIGURED";
 
-/// Sentinel returned when an action requires the embedded HTTP server to be
-/// running (e.g. Trakt PKCE `/trakt_auth` callback).
-pub const ERR_SERVICE_NOT_RUNNING: &str = "SERVICE_NOT_RUNNING";
-
 /// Refresh-result sentinel: existing credentials are already valid.
 pub const AUTH_VALID: &str = "AUTH_VALID";
 
@@ -1996,7 +2028,7 @@ fn build_trakt_api() -> Result<Option<etlp_sync::TraktApi>, String> {
     let token_path = token_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
     let api = etlp_sync::TraktApi::new(
         client_id,
-        config.trakt.client_secret.trim(),
+        config.trakt.effective_client_secret(),
         &config.trakt.user_name,
         &token_path,
         etlp_sync::TraktApi::DEFAULT_BASE_URL,
@@ -2045,122 +2077,6 @@ fn trakt_device_activation_url(
     } else {
         format!("{base}/{user_code}")
     }
-}
-
-/// Prepare a single-use Trakt PKCE (`S256`) session on the running embedded
-/// HTTP server and build the browser authorization URL.
-fn prepare_trakt_pkce_auth(
-    state: &GuiState,
-    client_id: &str,
-    fallback_port: u32,
-) -> Result<(SharedState, String, String, String), String> {
-    if !state.running.load(Ordering::Acquire) {
-        return Err(format!(
-            "{ERR_SERVICE_NOT_RUNNING}: start the local service before authorizing Trakt"
-        ));
-    }
-    let app_state = {
-        let guard = state
-            .app_state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.clone()
-    }
-    .ok_or_else(|| {
-        format!(
-            "{ERR_SERVICE_NOT_RUNNING}: start the local service before authorizing Trakt"
-        )
-    })?;
-
-    let running_port = u32::from(state.port.load(Ordering::Acquire));
-    let effective_port = if running_port > 0 {
-        running_port
-    } else {
-        fallback_port
-    };
-    let redirect_uri = etlp_config::trakt_redirect_uri(effective_port);
-    let pkce = etlp_sync::generate_pkce_pair()
-        .map_err(|e| format!("generate trakt PKCE pair: {e}"))?;
-    app_state.register_trakt_pkce(
-        &pkce.state,
-        &pkce.code_verifier,
-        &redirect_uri,
-    );
-    let auth_url = etlp_sync::trakt_pkce_authorize_url(
-        client_id,
-        &redirect_uri,
-        &pkce.state,
-        &pkce.code_challenge,
-    );
-    Ok((app_state, pkce.state, redirect_uri, auth_url))
-}
-
-/// Start the Trakt OAuth Authorization Code + PKCE (`S256`) flow via the
-/// running local `/trakt_auth` callback.
-fn begin_trakt_pkce_flow(
-    app: &tauri::AppHandle,
-    state: &GuiState,
-    client_id: &str,
-    fallback_port: u32,
-) -> Result<String, String> {
-    use tauri_plugin_opener::OpenerExt as _;
-
-    let (app_state, pkce_state, redirect_uri, auth_url) =
-        prepare_trakt_pkce_auth(state, client_id, fallback_port)?;
-    info!(
-        redirect_uri = %redirect_uri,
-        "refresh_trakt_auth: opening PKCE authorize page"
-    );
-    if let Err(e) = app.opener().open_url(&auth_url, None::<&str>) {
-        let _ = app_state.take_trakt_pkce(&pkce_state);
-        return Err(format!("open trakt authorize page: {e}"));
-    }
-    Ok(AUTH_OPENED.to_owned())
-}
-
-/// Start the Trakt OAuth Device Code flow: request a code, open the activation
-/// page, and poll in the background until authorized.
-async fn begin_trakt_device_flow(
-    app: &tauri::AppHandle,
-    mut api: etlp_sync::TraktApi,
-) -> Result<String, String> {
-    use tauri_plugin_opener::OpenerExt as _;
-
-    let code_resp = api
-        .request_device_code()
-        .await
-        .map_err(|e| format!("request trakt device code: {e}"))?;
-    let url = trakt_device_activation_url(
-        &code_resp.verification_url,
-        &code_resp.user_code,
-    );
-    info!(
-        user_code = %code_resp.user_code,
-        verification_url = %url,
-        "refresh_trakt_auth: opening device activation page"
-    );
-    app.opener()
-        .open_url(&url, None::<&str>)
-        .map_err(|e| format!("open trakt authorize page: {e}"))?;
-
-    tauri::async_runtime::spawn(async move {
-        match api
-            .poll_device_token(
-                &code_resp.device_code,
-                code_resp.interval,
-                code_resp.expires_in,
-            )
-            .await
-        {
-            Ok(_token) => {
-                info!("refresh_trakt_auth: trakt token acquired");
-            }
-            Err(e) => {
-                warn!("refresh_trakt_auth: device flow failed: {e}");
-            }
-        }
-    });
-    Ok(AUTH_OPENED.to_owned())
 }
 
 // ── Trakt device-code authorization (GUI) ─────────────────────────────────────
@@ -2240,6 +2156,25 @@ pub(crate) fn cancel_trakt_device_auth_task(state: &GuiState) -> u64 {
     epoch
 }
 
+/// Cancel any in-flight Trakt device-auth poll and notify the still-mounted
+/// WebView (e.g. when the window is hidden during the 60 s grace period) so
+/// reopening the window cannot show a stale waiting state.
+pub(crate) fn cancel_trakt_device_auth_and_notify(app: &tauri::AppHandle) {
+    use tauri::{Emitter as _, Manager as _};
+
+    let state = app.state::<GuiState>();
+    let _ = cancel_trakt_device_auth_task(state.inner());
+    let _ = app.emit(
+        TRAKT_DEVICE_AUTH_STATUS_EVENT,
+        TraktDeviceAuthStatusEvent {
+            status: "cancelled".to_owned(),
+            username: None,
+            error: None,
+            invalid_client: false,
+        },
+    );
+}
+
 /// Whether the effective Trakt `Client ID` changed between two values.
 fn trakt_client_id_changed(previous: &str, next: &str) -> bool {
     previous.trim() != next.trim()
@@ -2260,6 +2195,16 @@ fn delete_token_file_at(path: &Path) -> Result<bool, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(format!("remove {}: {e}", path.display())),
     }
+}
+
+/// Whether a cached Trakt token file exists on disk.
+///
+/// Pure `is_file()` probe: no network round-trip, so the UI can render Trakt
+/// readiness from `get_config` without triggering a token refresh.
+fn trakt_token_file_present() -> bool {
+    platform::data_dir()
+        .map(|dir| dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME).is_file())
+        .unwrap_or(false)
 }
 
 /// Delete the cached Trakt token bound to the previous `Client ID`.
@@ -2305,7 +2250,7 @@ pub async fn start_trakt_device_auth(
     let token_path = token_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
     let mut api = etlp_sync::TraktApi::new(
         client_id,
-        config.trakt.client_secret.trim(),
+        config.trakt.effective_client_secret(),
         &config.trakt.user_name,
         &token_path,
         etlp_sync::TraktApi::DEFAULT_BASE_URL,
@@ -2367,6 +2312,8 @@ pub async fn start_trakt_device_auth(
     let expires_in = code_resp.expires_in;
     let app_handle = app.clone();
     tauri::async_runtime::spawn(async move {
+        use tauri::Manager as _;
+
         let poll = tokio::select! {
             biased;
             _ = cancel_rx => None,
@@ -2377,13 +2324,10 @@ pub async fn start_trakt_device_auth(
             ) => Some(outcome),
         };
         // A newer session (or an explicit cancel) bumped the epoch: stay quiet.
-        let current_epoch = {
-            use tauri::Manager as _;
-            app_handle
-                .state::<GuiState>()
-                .trakt_auth_epoch
-                .load(Ordering::Acquire)
-        };
+        let current_epoch = app_handle
+            .state::<GuiState>()
+            .trakt_auth_epoch
+            .load(Ordering::Acquire);
         if current_epoch != epoch {
             info!("start_trakt_device_auth: poll cancelled");
             return;
@@ -2393,6 +2337,19 @@ pub async fn start_trakt_device_auth(
             Some(Ok(_token)) => {
                 let username =
                     api.get_user_settings().await.ok().map(|p| p.username);
+                // The `/users/settings` round-trip can take seconds: re-check
+                // the epoch so a cancelled or superseded session never emits a
+                // late "authorized" event into a newer flow.
+                let epoch_now = app_handle
+                    .state::<GuiState>()
+                    .trakt_auth_epoch
+                    .load(Ordering::Acquire);
+                if epoch_now != epoch {
+                    info!(
+                        "start_trakt_device_auth: poll superseded before emit"
+                    );
+                    return;
+                }
                 info!(
                     connected = username.is_some(),
                     "trakt device authorization completed"
@@ -2505,87 +2462,12 @@ pub async fn switch_trakt_to_builtin(
         .map_err(|e| format!("clear trakt.client_id: {e}"))?;
     patch_field(&path, "trakt", "client_secret", &empty)
         .map_err(|e| format!("clear trakt.client_secret: {e}"))?;
-    match delete_trakt_token_file() {
-        Ok(removed) => {
-            info!(removed, "switch_trakt_to_builtin: cached token cleared");
-        }
-        Err(e) => warn!("switch_trakt_to_builtin: cannot remove token: {e}"),
-    }
+    let removed = delete_trakt_token_file().map_err(|e| {
+        warn!("switch_trakt_to_builtin: cannot remove token: {e}");
+        format!("switch_trakt_to_builtin: clear cached trakt token: {e}")
+    })?;
+    info!(removed, "switch_trakt_to_builtin: cached token cleared");
     reload_config_locked(&state).await
-}
-
-/// Refresh the Trakt authorization.
-///
-/// Loads the saved token and tries to refresh it; when interactive
-/// authorization is required:
-/// - Empty `client_secret`: opens the RFC 7636 PKCE (`S256`) authorization
-///   page on `https://auth.trakt.tv` and completes token exchange via the
-///   running local `/trakt_auth` callback.
-/// - Non-empty `client_secret`: initiates the Device Code flow on
-///   `https://auth.trakt.tv` and polls in the background until authorized.
-/// Returns [`AUTH_VALID`] or [`AUTH_OPENED`].
-#[tauri::command]
-pub async fn refresh_trakt_auth(
-    app: tauri::AppHandle,
-    state: State<'_, GuiState>,
-) -> Result<String, String> {
-    let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
-    let config = load_or_default_config(&cfg_dir)?;
-    let Some(client_id) = config.trakt.effective_client_id() else {
-        return Err(ERR_NOT_CONFIGURED.to_owned());
-    };
-    let client_id = client_id.to_owned();
-    let client_secret = config.trakt.client_secret.trim().to_owned();
-    let token_dir = platform::data_dir().ok_or_else(err_no_data_dir)?;
-    let _ = std::fs::create_dir_all(&token_dir);
-    let token_path = token_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
-    let mut api = etlp_sync::TraktApi::new(
-        &client_id,
-        &client_secret,
-        &config.trakt.user_name,
-        &token_path,
-        etlp_sync::TraktApi::DEFAULT_BASE_URL,
-        etlp_sync::SyncProxy::new(
-            config.dev.proxy_http.clone(),
-            config.dev.proxy_https.clone(),
-            config.dev.proxy_enabled,
-        ),
-    )
-    .map_err(|e| format!("init trakt client: {e}"))?;
-
-    let has_token = match api.load_token() {
-        Ok(has_token) => has_token,
-        Err(e) => return Err(format!("trakt auth failed: {e}")),
-    };
-    if has_token {
-        match api.ensure_auth().await {
-            Ok(true) => {
-                info!("refresh_trakt_auth: authorization valid");
-                return Ok(AUTH_VALID.to_owned());
-            }
-            Ok(false) => {}
-            Err(etlp_sync::SyncError::InvalidRefreshToken) => {
-                warn!(
-                    "refresh_trakt_auth: refresh token rejected, starting interactive auth"
-                );
-            }
-            Err(e) => {
-                warn!("refresh_trakt_auth: token refresh failed: {e}");
-                return Err(format!("trakt auth failed: {e}"));
-            }
-        }
-    }
-
-    if client_secret.is_empty() {
-        begin_trakt_pkce_flow(
-            &app,
-            &state,
-            &client_id,
-            config.server.listen_port,
-        )
-    } else {
-        begin_trakt_device_flow(&app, api).await
-    }
 }
 
 /// Refresh the Bangumi authorization.
@@ -2676,8 +2558,8 @@ pub async fn test_bangumi_auth() -> Result<bool, String> {
 /// Maximum number of `bangumi:` log lines embedded in a diagnostic report.
 const DIAGNOSTIC_LOG_MAX_LINES: usize = 40;
 
-/// Fallback number of `bangumi:` lines used when the timestamp window yields
-/// no match.
+/// Fallback number of `bangumi:` lines used when the log carries no parseable
+/// timestamps at all (so no time window can be applied).
 const DIAGNOSTIC_LOG_FALLBACK_LINES: usize = 20;
 
 /// Tail of the app log scanned when assembling a diagnostic report.
@@ -2781,23 +2663,62 @@ fn diagnostic_masker(config: &Config) -> etlp_logging::Masker {
     ] {
         masker.add_user(secret);
     }
+    // `enable_host` keywords name the user's private media-server hosts. `.`
+    // is the "every host" wildcard and must stay readable, and 1-2 character
+    // fragments would redact harmless text, so only real host tokens register.
+    for raw in [
+        config.bangumi.enable_host.as_str(),
+        config.trakt.enable_host.as_str(),
+    ] {
+        for token in raw.split([',', ' ', '\t', '\n', '\r']) {
+            let token = token.trim();
+            if token.is_empty() || token == "." {
+                continue;
+            }
+            if token.len() < 3 && !token.contains('.') && !token.contains(':') {
+                continue;
+            }
+            // Loopback keywords identify no private host and stay readable.
+            let lowered = token.to_ascii_lowercase();
+            if matches!(
+                lowered.as_str(),
+                "localhost" | "127.0.0.1" | "::1" | "[::1]"
+            ) {
+                continue;
+            }
+            masker.add_user(token);
+            // A `host:port` keyword also leaks when the port is stripped (or
+            // when the log only prints the bare hostname).
+            if let Some((host, port)) = token.rsplit_once(':')
+                && !host.is_empty()
+                && !port.is_empty()
+                && port.chars().all(|c| c.is_ascii_digit())
+            {
+                masker.add_user(host);
+            }
+        }
+    }
     masker
 }
 
 /// Select the `bangumi:` log lines around `diag.timestamp_ms`.
 ///
-/// Falls back to the most recent `bangumi:` lines when the timestamp window
-/// yields nothing (bare lines, rotated file, or no parseable timestamps).
+/// Returns `(lines, used_fallback)`. When the log carries parseable timestamps
+/// but none fall inside the record's time window, the excerpt stays empty
+/// instead of pasting the newest `bangumi:` lines — those would describe an
+/// unrelated anime and mislead the bug report. Only a log with no parseable
+/// timestamps at all (bare lines or a rotated file) falls back to the most
+/// recent `bangumi:` lines, and the caller labels that case explicitly.
 fn select_diagnostic_log_lines(
     diag: &etlp_server::BangumiSyncDiagnostic,
     lines: &[String],
-) -> Vec<String> {
+) -> (Vec<String>, bool) {
     let bangumi_lines: Vec<&String> = lines
         .iter()
         .filter(|line| line.to_ascii_lowercase().contains("bangumi:"))
         .collect();
     if bangumi_lines.is_empty() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
 
     let windowed: Vec<&String> = if diag.timestamp_ms == 0 {
@@ -2816,16 +2737,26 @@ fn select_diagnostic_log_lines(
             .collect()
     };
 
-    let selected: &[&String] = if windowed.is_empty() {
-        let start = bangumi_lines
-            .len()
-            .saturating_sub(DIAGNOSTIC_LOG_FALLBACK_LINES);
-        bangumi_lines.get(start..).unwrap_or(&[])
-    } else {
+    if !windowed.is_empty() {
         let start = windowed.len().saturating_sub(DIAGNOSTIC_LOG_MAX_LINES);
-        windowed.get(start..).unwrap_or(&[])
-    };
-    selected.iter().map(|line| (*line).clone()).collect()
+        let selected = windowed.get(start..).unwrap_or(&[]);
+        return (selected.iter().map(|line| (*line).clone()).collect(), false);
+    }
+
+    // No line matched the window. When the log does carry timestamps the
+    // record simply has no matching excerpt, so return nothing.
+    let has_timestamps = bangumi_lines
+        .iter()
+        .any(|line| parse_log_timestamp_ms(line).is_some());
+    if has_timestamps {
+        return (Vec::new(), false);
+    }
+
+    let start = bangumi_lines
+        .len()
+        .saturating_sub(DIAGNOSTIC_LOG_FALLBACK_LINES);
+    let selected = bangumi_lines.get(start..).unwrap_or(&[]);
+    (selected.iter().map(|line| (*line).clone()).collect(), true)
 }
 
 /// Read the tail of the app log for diagnostic extraction; any I/O problem
@@ -2985,10 +2916,16 @@ fn build_diagnostic_markdown(
     lines.push(String::new());
     lines.push("#### kiseki.log 日志片段 (`bangumi:`)".to_owned());
     lines.push("```text".to_owned());
-    let excerpt = select_diagnostic_log_lines(diag, log_lines);
+    let (excerpt, used_fallback) = select_diagnostic_log_lines(diag, log_lines);
     if excerpt.is_empty() {
-        lines.push("(未找到 bangumi: 日志 / no bangumi: log lines)".to_owned());
+        lines.push("(未找到匹配时间窗的 bangumi: 日志 / no bangumi: log lines in the record window)".to_owned());
     } else {
+        if used_fallback {
+            lines.push(
+                "(日志缺少时间戳，以下为最近的 bangumi: 日志，可能包含与本次同步无关的内容 / log timestamps unavailable: showing the most recent bangumi: lines, which may be unrelated to this record)"
+                    .to_owned(),
+            );
+        }
         for line in excerpt {
             lines.push(masker.mask(&line));
         }
@@ -3964,6 +3901,10 @@ pub async fn restore_config(
     state: State<'_, GuiState>,
     path: String,
 ) -> Result<(), String> {
+    // Capture the outgoing Trakt Client ID: a restored config may carry a
+    // different one, which makes the cached token unusable.
+    let previous_client_id =
+        platform::config_dir().map(|dir| configured_trakt_client_id(&dir));
     let path_clone = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         crate::backup::restore_backup(&path_clone)
@@ -3971,6 +3912,14 @@ pub async fn restore_config(
     .await
     .map_err(|e| format!("restore task panicked: {e}"))??;
     debug!(path = %path, "config restored from backup");
+    if let Some(previous) = previous_client_id
+        && let Some(dir) = platform::config_dir()
+    {
+        let next = configured_trakt_client_id(&dir);
+        if trakt_client_id_changed(&previous, &next) {
+            invalidate_trakt_credentials(&state);
+        }
+    }
     // Push the restored config into a running server, if any.
     reload_config(state)
         .await
@@ -4001,8 +3950,20 @@ pub async fn reveal_config_backup(
 /// Reset the config to the bundled default, then reload the server.
 #[tauri::command]
 pub async fn reset_config(state: State<'_, GuiState>) -> Result<(), String> {
+    // Capture the outgoing Trakt Client ID: resetting drops any personal one,
+    // which makes the cached token unusable.
+    let previous_client_id =
+        platform::config_dir().map(|dir| configured_trakt_client_id(&dir));
     crate::backup::reset_config()?;
     debug!("config reset to default");
+    if let Some(previous) = previous_client_id
+        && let Some(dir) = platform::config_dir()
+    {
+        let next = configured_trakt_client_id(&dir);
+        if trakt_client_id_changed(&previous, &next) {
+            invalidate_trakt_credentials(&state);
+        }
+    }
     let _ = reload_config(state).await;
     Ok(())
 }
@@ -7062,60 +7023,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn prepare_trakt_pkce_auth_requires_running_service_and_registers_state() {
-        let gui = super::GuiState::default();
-        let err = super::prepare_trakt_pkce_auth(&gui, "cid_1", 58_000)
-            .err()
-            .expect("stopped service must reject PKCE auth");
-        assert!(err.contains(super::ERR_SERVICE_NOT_RUNNING));
-
-        let dir = tempfile::tempdir().expect("tempdir");
-        let cfg =
-            etlp_config::Config::with_defaults(dir.path().join("config.toml"));
-        let reqwest_client =
-            reqwest::Client::builder().build().expect("client");
-        let dl = etlp_download::DownloadManager::new(
-            dir.path().to_path_buf(),
-            0,
-            etlp_download::DEFAULT_MAX_CONCURRENT,
-            etlp_download::DEFAULT_MAX_PER_DOMAIN,
-            reqwest_client,
-        );
-        let http = etlp_net::HttpClientBuilder::new()
-            .build()
-            .expect("http client");
-        let app_state = std::sync::Arc::new(etlp_server::AppState::new(
-            cfg,
-            dl,
-            http,
-            dir.path().to_path_buf(),
-        ));
-        {
-            let mut slot = gui.app_state.lock().unwrap();
-            *slot = Some(app_state.clone());
-        }
-        gui.port.store(58_123, std::sync::atomic::Ordering::Release);
-        gui.running
-            .store(true, std::sync::atomic::Ordering::Release);
-
-        let (_st, pkce_state, redirect_uri, auth_url) =
-            super::prepare_trakt_pkce_auth(&gui, "cid_1", 58_000)
-                .expect("running service should prepare PKCE auth");
-        assert_eq!(redirect_uri, "http://localhost:58123/trakt_auth");
-        assert!(auth_url.starts_with("https://auth.trakt.tv/oauth/authorize?"));
-        assert!(auth_url.contains("client_id=cid_1"));
-        assert!(auth_url.contains("code_challenge_method=S256"));
-        assert!(auth_url.contains(&format!("state={pkce_state}")));
-
-        let pending = app_state
-            .take_trakt_pkce(&pkce_state)
-            .expect("registered PKCE state must be retrievable");
-        assert_eq!(pending.redirect_uri, "http://localhost:58123/trakt_auth");
-        assert_eq!(pending.code_verifier.len(), 43);
-        assert!(app_state.take_trakt_pkce(&pkce_state).is_none());
-    }
-
     async fn spawn_mock_http(router: axum::Router) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -7707,9 +7614,7 @@ mod tests {
 
     #[test]
     fn sync_history_round_trip_is_atomic_and_newest_first() {
-        let Ok(dir) = tempfile::tempdir() else {
-            return;
-        };
+        let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join(super::SYNC_HISTORY_FILE);
         let tmp = dir.path().join("sync-history.json.tmp");
 
@@ -7722,7 +7627,7 @@ mod tests {
         assert_eq!(ids, vec![3, 2, 1], "order must be preserved");
 
         // The payload is a versioned envelope.
-        let raw = std::fs::read_to_string(&path).unwrap_or_default();
+        let raw = std::fs::read_to_string(&path).expect("read");
         assert!(raw.contains("\"schema\": 1"), "envelope schema missing");
         assert!(raw.contains("\"records\""));
 
@@ -7737,27 +7642,20 @@ mod tests {
 
     #[test]
     fn sync_history_load_degrades_safely_on_bad_input() {
-        let Ok(dir) = tempfile::tempdir() else {
-            return;
-        };
+        let dir = tempfile::tempdir().expect("tempdir");
         let missing = dir.path().join("sync-history.json");
         assert!(super::load_sync_history_file(&missing, 0).is_empty());
 
         let corrupt = dir.path().join("corrupt.json");
-        if std::fs::write(&corrupt, "{not json at all").is_err() {
-            return;
-        }
+        std::fs::write(&corrupt, "{not json at all").expect("write corrupt");
         assert!(
             super::load_sync_history_file(&corrupt, 0).is_empty(),
             "corrupt JSON must degrade to an empty history"
         );
 
         let foreign = dir.path().join("foreign.json");
-        if std::fs::write(&foreign, "{\"schema\": 99, \"records\": []}")
-            .is_err()
-        {
-            return;
-        }
+        std::fs::write(&foreign, "{\"schema\": 99, \"records\": []}")
+            .expect("write foreign");
         assert!(
             super::load_sync_history_file(&foreign, 0).is_empty(),
             "unknown schema must be ignored"
@@ -7766,9 +7664,7 @@ mod tests {
 
     #[test]
     fn sync_history_limit_applies_on_load_and_zero_is_unlimited() {
-        let Ok(dir) = tempfile::tempdir() else {
-            return;
-        };
+        let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join(super::SYNC_HISTORY_FILE);
         let records: Vec<etlp_server::SyncRecord> =
             (1..=5).rev().map(simple_record).collect();
@@ -7785,9 +7681,7 @@ mod tests {
     #[test]
     fn disabling_persistence_removes_file_but_keeps_memory() {
         let state = super::GuiState::default();
-        let Ok(dir) = tempfile::tempdir() else {
-            return;
-        };
+        let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join(super::SYNC_HISTORY_FILE);
         state.persist_recent_syncs.store(true, Ordering::Release);
         state.recent_sync_limit.store(0, Ordering::Release);
@@ -7822,9 +7716,7 @@ mod tests {
     #[test]
     fn lowering_recent_sync_limit_trims_memory_and_repersists() {
         let state = super::GuiState::default();
-        let Ok(dir) = tempfile::tempdir() else {
-            return;
-        };
+        let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join(super::SYNC_HISTORY_FILE);
         state.persist_recent_syncs.store(true, Ordering::Release);
         state.recent_sync_limit.store(0, Ordering::Release);
@@ -7860,14 +7752,10 @@ mod tests {
 
     #[test]
     fn remove_sync_history_file_ignores_missing_and_reports_removal() {
-        let Ok(dir) = tempfile::tempdir() else {
-            return;
-        };
+        let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join(super::SYNC_HISTORY_FILE);
         assert_eq!(super::remove_sync_history_file(&path), Ok(false));
-        if std::fs::write(&path, "{}").is_err() {
-            return;
-        }
+        std::fs::write(&path, "{}").expect("write");
         assert_eq!(super::remove_sync_history_file(&path), Ok(true));
         assert!(!path.exists());
         assert_eq!(super::remove_sync_history_file(&path), Ok(false));
@@ -7875,9 +7763,7 @@ mod tests {
 
     #[test]
     fn restored_history_seeds_record_id_counter_past_the_highest_id() {
-        let Ok(dir) = tempfile::tempdir() else {
-            return;
-        };
+        let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join(super::SYNC_HISTORY_FILE);
         let records = vec![simple_record(4_242), simple_record(17)];
         assert!(super::write_sync_history_file(&path, &records).is_ok());
@@ -8013,6 +7899,55 @@ mod tests {
     }
 
     #[test]
+    fn diagnostic_markdown_masks_enable_host_keywords() {
+        let mut cfg = diagnostic_test_config();
+        // `.` is the "every host" wildcard and must never be registered as a
+        // redaction token; localhost identifies no private host either.
+        cfg.bangumi.enable_host =
+            "emby.example.com:8096, ., localhost".to_owned();
+        cfg.trakt.enable_host = "trakt-host.example.com".to_owned();
+        let ts = sample_log_timestamp_ms();
+        assert!(ts > 0, "sample log timestamp must parse");
+
+        let diag = etlp_server::BangumiSyncDiagnostic {
+            series_name: "Host Leak Show".to_owned(),
+            media_type: "episode".to_owned(),
+            // The free-form reason mentions the Trakt host verbatim.
+            reason: "unmatched while reading trakt-host.example.com history"
+                .to_owned(),
+            timestamp_ms: u64::try_from(ts).unwrap_or(0),
+            ..Default::default()
+        };
+        let records = vec![record_with_diagnostic(1, Some(diag))];
+        let logs = vec![
+            "2025-01-02 03:04:05.678+08:00 DEBUG bangumi: sync start \
+             enable_host=emby.example.com:8096 username=bgmuser"
+                .to_owned(),
+            "2025-01-02 03:04:05.700+08:00 WARN bangumi: media server \
+             emby.example.com rejected the request"
+                .to_owned(),
+        ];
+
+        let md = super::build_diagnostic_markdown(&cfg, &records, None, &logs)
+            .expect("diagnostic markdown must assemble");
+        for leaked in ["emby.example.com", "trakt-host.example.com", "bgmuser"]
+        {
+            assert!(
+                !md.contains(leaked),
+                "diagnostic leaked `{leaked}`:\n{md}"
+            );
+        }
+        assert!(
+            md.contains("enable_host="),
+            "the log line must survive with its host masked:\n{md}"
+        );
+        assert!(
+            md.contains("Kiseki 同步诊断 / Sync Diagnostic"),
+            "the wildcard `.` keyword must not blank the report:\n{md}"
+        );
+    }
+
+    #[test]
     fn diagnostic_markdown_reports_missing_diagnostics_and_keeps_tmdb_id() {
         let cfg = diagnostic_test_config();
         let ts = sample_log_timestamp_ms();
@@ -8078,7 +8013,9 @@ mod tests {
             "2025-01-02 03:04:05.700+08:00 INFO other: not bangumi".to_owned(),
         );
 
-        let selected = super::select_diagnostic_log_lines(&diag, &logs);
+        let (selected, used_fallback) =
+            super::select_diagnostic_log_lines(&diag, &logs);
+        assert!(!used_fallback, "in-window lines are not a fallback");
         assert_eq!(selected.len(), super::DIAGNOSTIC_LOG_MAX_LINES);
         assert!(
             !selected.iter().any(|line| line.contains("outside window")),
@@ -8089,13 +8026,34 @@ mod tests {
             "non-bangumi lines must be dropped"
         );
 
-        // Lines without parseable timestamps fall back to the newest 20.
+        // Timestamped log lines that simply fall outside the window yield an
+        // empty excerpt: never paste lines from another anime.
+        let far: Vec<String> = vec![
+            "2020-01-01 00:00:00.000+08:00 INFO bangumi: long ago".to_owned(),
+        ];
+        let (outside, outside_fallback) =
+            super::select_diagnostic_log_lines(&diag, &far);
+        assert!(
+            outside.is_empty(),
+            "a timestamped log with no in-window line must not fall back"
+        );
+        assert!(!outside_fallback);
+
+        // A single in-window line is returned verbatim, unflagged.
+        let (single, single_fallback) =
+            super::select_diagnostic_log_lines(&diag, &logs[..1]);
+        assert_eq!(single, vec![format!("{base} INFO bangumi: line 0")]);
+        assert!(!single_fallback);
+
+        // Lines without parseable timestamps fall back to the newest 20 and
+        // are flagged as a fallback.
         let bare: Vec<String> =
             (0..30).map(|i| format!("bangumi: bare line {i}")).collect();
-        let fallback = super::select_diagnostic_log_lines(
+        let (fallback, fallback_used) = super::select_diagnostic_log_lines(
             &etlp_server::BangumiSyncDiagnostic::default(),
             &bare,
         );
+        assert!(fallback_used, "timestamp-less logs must be flagged");
         assert_eq!(
             fallback.len(),
             super::DIAGNOSTIC_LOG_FALLBACK_LINES,
@@ -8151,23 +8109,16 @@ mod tests {
 
     #[test]
     fn detect_players_scan_dedupes_and_orders_recommended_first() {
-        let Ok(dir) = tempfile::tempdir() else {
-            return;
-        };
+        let dir = tempfile::tempdir().expect("tempdir");
         let path_dir = dir.path().join("bin");
         let apps_dir = dir.path().join("apps");
-        if std::fs::create_dir_all(&path_dir).is_err()
-            || std::fs::create_dir_all(&apps_dir).is_err()
-        {
-            return;
-        }
+        std::fs::create_dir_all(&path_dir).expect("create bin dir");
+        std::fs::create_dir_all(&apps_dir).expect("create apps dir");
         let mpv_on_path = path_dir.join("mpv");
         let vlc_on_disk = apps_dir.join("vlc.exe");
         let pot_on_disk = apps_dir.join("PotPlayerMini64.exe");
         for candidate in [&mpv_on_path, &vlc_on_disk, &pot_on_disk] {
-            if std::fs::write(candidate, b"stub").is_err() {
-                return;
-            }
+            std::fs::write(candidate, b"stub").expect("write stub");
         }
 
         let specs = vec![
@@ -8261,14 +8212,10 @@ mod tests {
 
     #[test]
     fn delete_token_file_removes_owned_token_and_ignores_missing() {
-        let Ok(dir) = tempfile::tempdir() else {
-            return;
-        };
+        let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
         assert_eq!(super::delete_token_file_at(&path), Ok(false));
-        if std::fs::write(&path, "{}").is_err() {
-            return;
-        }
+        std::fs::write(&path, "{}").expect("write token stub");
         assert_eq!(super::delete_token_file_at(&path), Ok(true));
         assert!(!path.exists(), "token file must be deleted");
         assert_eq!(super::delete_token_file_at(&path), Ok(false));
@@ -8341,24 +8288,17 @@ mod tests {
     #[test]
     fn onboarding_skips_legacy_config_with_empty_player_path_but_shows_fresh_install()
      {
-        let Ok(dir) = tempfile::tempdir() else {
-            return;
-        };
+        let dir = tempfile::tempdir().expect("tempdir");
         // Legacy existing config from an older release: `player = "mpv"` via PATH,
         // `player_path = ""`, and no `[gui].onboarding_completed` key at all.
         let legacy_path = dir.path().join("config.toml");
-        if std::fs::write(
+        std::fs::write(
             &legacy_path,
             "[emby]\nplayer = \"mpv\"\n[dev]\nplayer_path = \"\"\n[gui]\nsilent_start = false\n",
         )
-        .is_err()
-        {
-            return;
-        }
-        let Ok(legacy_cfg) = etlp_config::Config::load_file(&legacy_path)
-        else {
-            return;
-        };
+        .expect("write legacy config");
+        let legacy_cfg = etlp_config::Config::load_file(&legacy_path)
+            .expect("load legacy config");
         let legacy_state =
             super::resolve_onboarding_state(Some(&legacy_path), &legacy_cfg);
         assert!(
@@ -8368,22 +8308,15 @@ mod tests {
 
         // Fresh install: no config existed before boot -> template writes
         // explicit `onboarding_completed = false`.
-        let fresh_dir = tempfile::tempdir();
-        let Ok(fresh_dir) = fresh_dir else {
-            return;
-        };
+        let fresh_dir = tempfile::tempdir().expect("tempdir");
         let fresh_path = fresh_dir.path().join("config.toml");
-        if std::fs::write(
+        std::fs::write(
             &fresh_path,
             "[emby]\nplayer = \"mpv\"\n[dev]\nplayer_path = \"\"\n[gui]\nonboarding_completed = false\n",
         )
-        .is_err()
-        {
-            return;
-        }
-        let Ok(fresh_cfg) = etlp_config::Config::load_file(&fresh_path) else {
-            return;
-        };
+        .expect("write fresh config");
+        let fresh_cfg = etlp_config::Config::load_file(&fresh_path)
+            .expect("load fresh config");
         let fresh_state =
             super::resolve_onboarding_state(Some(&fresh_path), &fresh_cfg);
         assert!(

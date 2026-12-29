@@ -3446,12 +3446,26 @@ impl SyncGroupReport {
         }
     }
 
-    /// Store (or replace) the sanitized diagnostic seed for this group.
+    /// Store (or replace) the sanitized diagnostic for this group.
     fn store_bangumi_diagnostic(
         &mut self,
         diag: &crate::sync_notify::BangumiSyncDiagnostic,
     ) {
         self.bangumi_diagnostic = Some(diag.clone());
+    }
+
+    /// Seed the diagnostic for this group only when it carries none yet.
+    ///
+    /// An initial seed must never clobber an already-enriched snapshot of the
+    /// same group (episodes, TMDB id, series premiere) written by an earlier
+    /// pass.
+    fn seed_bangumi_diagnostic(
+        &mut self,
+        diag: &crate::sync_notify::BangumiSyncDiagnostic,
+    ) {
+        if self.bangumi_diagnostic.is_none() {
+            self.bangumi_diagnostic = Some(diag.clone());
+        }
     }
 
     fn trakt_mut(&mut self) -> &mut TraktGroupReport {
@@ -3848,7 +3862,7 @@ async fn sync_trakt(
         };
         (
             client_id.to_owned(),
-            cfg.trakt.client_secret.clone(),
+            cfg.trakt.effective_client_secret().to_owned(),
             cfg.trakt.user_name.clone(),
             cfg.trakt.enable_host.clone(),
             cfg.trakt.allow_duplicate,
@@ -3861,9 +3875,11 @@ async fn sync_trakt(
         )
     };
 
+    // Only report *whether* every host is enabled: the raw keyword list names
+    // the user's private media-server hosts and must never reach the log.
     debug!(
         entries = entries.len(),
-        enable_host = %enable_host,
+        enable_host_all = enable_host.trim() == ".",
         legacy_user_name = %user_name,
         "trakt: sync start"
     );
@@ -4246,9 +4262,11 @@ async fn sync_bangumi_with_base_urls(
         history_follow_media_server: history_follow,
     };
 
+    // Only report *whether* every host is enabled: the raw keyword list names
+    // the user's private media-server hosts and must never reach the log.
     debug!(
         entries = entries.len(),
-        enable_host = %enable_host,
+        enable_host_all = enable_host.trim() == ".",
         username = %username,
         private,
         title_fallback,
@@ -4291,7 +4309,7 @@ async fn sync_bangumi_with_base_urls(
         {
             let group = report.group_mut(first.data);
             let diag = build_bangumi_diagnostic(first.data, &diag_cfg);
-            group.store_bangumi_diagnostic(&diag);
+            group.seed_bangumi_diagnostic(&diag);
             group.push_bangumi_error(reason);
         }
         return;
@@ -4350,17 +4368,16 @@ async fn sync_bangumi_with_base_urls(
 
         let is_movie = data.item_type.eq_ignore_ascii_case("movie");
 
-        // Seed the sanitized diagnostic for this entry. It is only emitted on
-        // the resulting record when this group fails, partially fails, or goes
-        // unmatched, so successful syncs carry no diagnostic at all.
-        let mut diag = build_bangumi_diagnostic(data, &diag_cfg);
-        report.group_mut(data).store_bangumi_diagnostic(&diag);
-
         // ── Movie path ─────────────────────────────────────────────────────
         // Movies have no season/episode structure on BGM: resolve the subject,
         // mark it Watching (first-screen activity wake-up), then mark all main episodes
         // Watched in one batch. No backfill needed — a movie is a single unit.
         if is_movie {
+            // Seed the sanitized diagnostic for this entry. It is only emitted
+            // on the resulting record when the group fails, partially fails, or
+            // goes unmatched, so successful syncs carry no diagnostic at all.
+            let mut diag = build_bangumi_diagnostic(data, &diag_cfg);
+            report.group_mut(data).seed_bangumi_diagnostic(&diag);
             let movie_title = clean_movie_title(data);
             if !entry.completed {
                 info!(
@@ -4550,6 +4567,13 @@ async fn sync_bangumi_with_base_urls(
         if !seen_seasons.insert(season_key) {
             continue;
         }
+
+        // Seed the sanitized diagnostic for this season. It is only stored once
+        // the season is actually processed — a later episode of the same season
+        // `continue`s above, so it can never overwrite the enriched snapshot
+        // (episodes, TMDB id, series premiere) written by the first pass.
+        let mut diag = build_bangumi_diagnostic(data, &diag_cfg);
+        report.group_mut(data).seed_bangumi_diagnostic(&diag);
 
         // Collect all completed entries belonging to this season in this session.
         let season_entries: Vec<&SyncEntry<'_>> = entries
@@ -9724,6 +9748,162 @@ mod tests {
             assert!(!d.reason.is_empty());
             assert_eq!(Some(d.reason.clone()), outcome_reason);
         }
+        Ok(())
+    }
+
+    /// Mock serving both the Emby endpoints (`Users/{id}/Items/{series}` and
+    /// `Shows/{id}/Episodes`) and a failing Bangumi search, so a TV season
+    /// resolves its series metadata and then fails to match a subject.
+    async fn spawn_emby_and_bangumi_mock() -> Result<String, std::io::Error> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let Ok(n) = sock.read(&mut buf).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        return;
+                    }
+                    let req = String::from_utf8_lossy(
+                        buf.get(..n).unwrap_or_default(),
+                    );
+                    let first_line = req.lines().next().unwrap_or("");
+                    let (status, body) = if first_line.starts_with("GET /me") {
+                        (200, r#"{"username":"u"}"#.to_owned())
+                    } else if first_line.contains("/emby/Shows/")
+                        && first_line.contains("/Episodes")
+                    {
+                        (200, r#"{"Items":[]}"#.to_owned())
+                    } else if first_line.contains("/emby/Users/")
+                        && first_line.contains("/Items/")
+                    {
+                        (
+                            200,
+                            r#"{"ProviderIds":{"Tmdb":"555111"},"PremiereDate":"2023-10-22T00:00:00.0000000Z"}"#
+                                .to_owned(),
+                        )
+                    } else if first_line.contains("/search") {
+                        (400, r#"{"title":"Bad Request"}"#.to_owned())
+                    } else {
+                        (200, r#"{}"#.to_owned())
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+        Ok(format!("http://{addr}"))
+    }
+
+    /// Two completed episodes of the same season must not let the second
+    /// episode's bare diagnostic seed overwrite the enriched snapshot
+    /// (multi-episode list, series TMDB id, series premiere) written when the
+    /// season was processed.
+    #[tokio::test]
+    async fn sync_bangumi_multi_episode_season_keeps_enriched_diagnostic()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let url = spawn_emby_and_bangumi_mock().await?;
+        let netloc = url.strip_prefix("http://").unwrap_or(&url).to_owned();
+        let (state, _dir) = crate::state::test_helpers::test_state();
+        if let Ok(mut cfg) = state.config.write() {
+            cfg.bangumi.enabled = true;
+            cfg.bangumi.username = "u".into();
+            cfg.bangumi.access_token = "t".into();
+            cfg.bangumi.enable_host = "127.0.0.1".into();
+            cfg.bangumi.title_search_fallback = true;
+            cfg.bangumi.history_follow_media_server = true;
+            cfg.bangumi.mark_watching = false;
+            cfg.bangumi.auto_mark_subject_watched = false;
+            cfg.bangumi.genres = "动画|anime".into();
+            cfg.bangumi.date_preference = etlp_config::DatePreference::Emby;
+        }
+
+        let make_ep = |idx: i64, date: &str| PlaybackData {
+            server: etlp_core::Server::Emby,
+            scheme: "http".into(),
+            netloc: netloc.clone(),
+            api_key: "k".into(),
+            user_id: "u1".into(),
+            item_type: "Episode".into(),
+            item_id: format!("ep-{idx}"),
+            series_id: "series-multi".into(),
+            series_name: "MultiShow".into(),
+            media_title: format!("MultiShow E{idx}"),
+            season_number: Some(1),
+            index: Some(idx),
+            premiere_date: Some(date.to_owned()),
+            genres: vec!["Anime".into()],
+            ..Default::default()
+        };
+        let ep1 = make_ep(1, "2024-05-01");
+        let ep2 = make_ep(2, "2024-05-08");
+        let entries = [
+            super::SyncEntry {
+                stop_sec: 1200,
+                progress: 100.0,
+                completed: true,
+                data: &ep1,
+            },
+            super::SyncEntry {
+                stop_sec: 1200,
+                progress: 100.0,
+                completed: true,
+                data: &ep2,
+            },
+        ];
+
+        let mut report = super::SyncBatchReport::default();
+        super::sync_bangumi_with_base_urls(
+            &state,
+            &entries,
+            &mut report,
+            &url,
+            &url,
+        )
+        .await;
+        let summary = report.into_summary();
+        assert_eq!(
+            summary.items.len(),
+            1,
+            "both episodes belong to one season record"
+        );
+        let d = summary
+            .items
+            .first()
+            .and_then(|i| i.bangumi_diagnostic.as_ref())
+            .ok_or("failed season must carry a diagnostic")?;
+        assert_eq!(
+            d.episodes,
+            vec![1, 2],
+            "the second episode must not overwrite the season diagnostic"
+        );
+        assert_eq!(d.season_number, Some(1));
+        assert_eq!(d.series_name, "MultiShow");
+        assert_eq!(d.media_type, "episode");
+        assert_eq!(
+            d.tmdb_id.as_deref(),
+            Some("555111"),
+            "series-level TMDB id must survive"
+        );
+        assert!(
+            d.emby_series_premiere
+                .as_deref()
+                .is_some_and(|v| v.starts_with("2023-10-22")),
+            "series premiere must survive, got {:?}",
+            d.emby_series_premiere
+        );
+        assert!(
+            !d.reason.is_empty(),
+            "failure reason must be recorded on the diagnostic"
+        );
         Ok(())
     }
 }

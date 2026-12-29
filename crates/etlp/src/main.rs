@@ -280,17 +280,26 @@ async fn run_trakt_auth(
              Kiseki Client ID)",
         )?;
 
-    let client_secret = config
-        .as_ref()
-        .map(|c| c.trakt.client_secret.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            std::env::var("TRAKT_CLIENT_SECRET")
-                .ok()
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or_default();
+    // A `client_secret` only belongs to a personal application: never forward
+    // one alongside the built-in public Kiseki `Client ID`.
+    let using_builtin_client_id = etlp_config::TRAKT_BUILTIN_CLIENT_ID
+        .map(str::trim)
+        .is_some_and(|builtin| builtin == client_id);
+    let client_secret = if using_builtin_client_id {
+        String::new()
+    } else {
+        config
+            .as_ref()
+            .map(|c| c.trakt.effective_client_secret().to_owned())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                std::env::var("TRAKT_CLIENT_SECRET")
+                    .ok()
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_default()
+    };
 
     // Legacy `[trakt].user_name`, forwarded for backwards compatibility only:
     // history lookups target the authorized account (`users/me/...`), so an
@@ -351,10 +360,11 @@ async fn run_trakt_auth(
         Ok(tok) => tok,
         Err(e) if client_secret.is_empty() => {
             return Err(format!(
-                "Trakt Device Flow failed without client_secret ({e}). \
-                 For new PKCE-only Trakt apps without a client secret, please \
-                 authorize via the GUI (Trakt settings -> Refresh authorization) \
-                 while the local service is running."
+                "Trakt Device Code login failed without a client_secret ({e}). \
+                 Kiseki authorizes Trakt through the Trakt Device Code flow: \
+                 open Settings -> Trakt inside the Kiseki app and sign in with \
+                 the activation code shown there, or verify that \
+                 [trakt].client_id is a valid Trakt application."
             )
             .into());
         }

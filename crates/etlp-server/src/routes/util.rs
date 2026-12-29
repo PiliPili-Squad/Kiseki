@@ -125,7 +125,7 @@ async fn trakt_auth_with_base_url(
             .effective_client_id()
             .unwrap_or_default()
             .to_owned();
-        let secret = cfg.trakt.client_secret.trim().to_owned();
+        let secret = cfg.trakt.effective_client_secret().to_owned();
         let uri = etlp_config::trakt_redirect_uri(cfg.server.listen_port);
         let path = state.working_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
         let proxy = etlp_sync::SyncProxy::new(

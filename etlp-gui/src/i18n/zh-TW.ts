@@ -4,6 +4,7 @@ export const zhTW: typeof zhCN = {
     ...zhCN,
     ov_recent_sync: "最近同步",
     ov_recent_sync_clear: "清空",
+    ov_recent_sync_clear_failed: "清空最近同步記錄失敗",
     ov_recent_sync_empty: "暫無同步記錄",
     ov_recent_sync_completed: "完播同步",
     ov_recent_sync_backfill: "歷史回填",
@@ -23,22 +24,6 @@ export const zhTW: typeof zhCN = {
 
     // App
     app_name: "Kiseki",
-
-    // Nav
-    nav_overview: "總覽",
-    nav_player: "播放器",
-    nav_version_prefer: "版本偏好",
-    nav_network: "網路",
-    nav_config: "配置",
-    nav_system: "系統",
-    nav_logs: "日誌",
-    nav_sec_play: "播放",
-    nav_sec_settings: "設定",
-    nav_sec_sync: "同步",
-    nav_bangumi: "Bangumi",
-    nav_trakt: "Trakt",
-    nav_sec_debug: "除錯",
-    nav_download: "下載",
 
     // Common
     add: "新增",
@@ -227,29 +212,17 @@ export const zhTW: typeof zhCN = {
     sys_trakt: "Trakt.tv 播放記錄同步",
     sys_trakt_sync_note:
         "播放結束後自動同步到 Trakt：進度達到已播放判定閾值（預設 90%）以上才標記為「已看」，不足則不標記；媒體伺服器中此前已看完的本季其他劇集會一併補標，已標記過的不會重複。不足完播閾值時會記住播放位置方便下次接著看，並在「繼續觀看」裡顯示同劇下一集；重看同一集是否再次記錄由下方的「允許重複標記」開關控制",
-    sys_trakt_dashboard: "開啟 Trakt 儀表板",
     sys_trakt_enabled: "啟用 Trakt 同步",
     sys_trakt_enabled_desc: "關閉後不再同步任何觀看資料到 Trakt",
-    sys_trakt_setup_title: "設定步驟",
-    sys_trakt_setup_step1:
-        "1. 填入 Trakt 應用程式 ID（新版 PKCE 應用程式無需密鑰；舊版帶密鑰應用程式或公共憑證可同時填入密鑰），可在 Trakt 建立應用程式：",
-    sys_trakt_setup_link: "trakt.tv/oauth/applications",
-    sys_trakt_setup_step2:
-        "2. 在 Trakt 建立應用程式時，將「Redirect uri」設為下方位址（新版無密鑰 PKCE 授權依賴此回呼位址；填寫密鑰走裝置碼授權時無需符合）：",
-    sys_trakt_setup_step3:
-        "3. 填完下方設定後，點擊右上角「重新整理授權」，在彈出的網頁中確認即可完成登入",
-    sys_trakt_setup_copy: "複製",
-    sys_trakt_setup_copied: "已複製重新導向連結",
     sys_trakt_setup_copy_failed: "複製失敗，請手動選取複製",
     sys_trakt_id: "應用程式 ID",
-    sys_trakt_id_desc: "在 trakt.tv 建立應用程式後取得；留空停用",
-    sys_trakt_id_placeholder: "留空停用 Trakt 整合",
+    sys_trakt_id_desc:
+        "可選：留空預設使用 Kiseki 內建登入；僅在使用自建 Trakt 應用程式時填寫",
+    sys_trakt_id_placeholder: "可選：自建 Trakt 應用程式的 Client ID",
     sys_trakt_secret: "應用程式密鑰",
-    sys_trakt_secret_desc: "選填：新版 PKCE 應用程式留空即可；填寫後將使用舊版裝置碼授權",
-    sys_trakt_secret_placeholder: "選填（新版 PKCE 應用程式留空）",
-    sys_trakt_user: "使用者名稱",
-    sys_trakt_user_desc: "你的 Trakt 使用者名稱（不是顯示暱稱）",
-    sys_trakt_user_placeholder: "例：your_trakt_user",
+    sys_trakt_secret_desc:
+        "可選：使用自訂 Trakt 機密應用程式時填寫；留空走無金鑰裝置碼登入",
+    sys_trakt_secret_placeholder: "可選：自建應用程式的 Client Secret",
     sys_trakt_host: "啟用網域",
     sys_trakt_host_desc:
         '逗號分隔的網域關鍵字，留空停用；如 emby.local, 192.168.1；填 "." 啟用全部',
@@ -414,11 +387,9 @@ export const zhTW: typeof zhCN = {
     sys_privacy: "隱私",
     sys_no_progress: "停用播放進度回報",
     sys_no_progress_desc: "開啟後不向 Emby/Jellyfin 伺服器傳送播放進度",
-    sys_accent: "主題顏色",
-    sys_accent_desc: "介面強調色，影響按鈕、啟用狀態及徽章顏色",
-    sys_accent_auto: "跟隨主題",
     sys_brand_logo: "顯示品牌區域",
-    sys_brand_logo_desc: "關閉後隱藏 Tab 上方的品牌 Logo 和名稱，選單會自動上移",
+    sys_brand_logo_desc:
+        "關閉後隱藏頂欄 Kiseki 圖示旁的品牌名稱文字；圖示本身仍是本機服務開關",
     sys_brand_name: "品牌名稱",
     sys_brand_name_desc: "留空時自動使用內建多語言品牌名",
     sys_app_icon: "自訂圖示",
@@ -434,10 +405,6 @@ export const zhTW: typeof zhCN = {
     sys_ui_style_classic: "Obsidian",
     sys_ui_style_charcoal: "Charcoal",
     sys_ui_style_slate: "Slate",
-    sys_accent_nav: "側欄選中強調色",
-    sys_accent_nav_desc: "開啟後左側目前選中項使用強調色高亮；關閉時使用中性淺底高亮",
-    sys_material_opacity: "材質強度",
-    sys_material_opacity_desc: "0% 融入視窗底色，100% 顯示最實的面板材質",
     sys_live_backdrop: "即時背景模糊",
     sys_live_backdrop_desc:
         "關閉時使用靜態材質以保持捲動穩定；開啟後會真實模糊視窗下方內容，但需要更高效能",
@@ -608,6 +575,8 @@ export const zhTW: typeof zhCN = {
     trakt_advanced_title: "進階：使用自訂 Trakt API 應用",
     trakt_advanced_desc: "僅當你想使用自己在 trakt.tv 註冊的應用時才需要填寫",
     trakt_invalid_client: "目前 Client ID 無效，可一鍵改用 Kiseki 內建登入。",
+    trakt_invalid_client_custom:
+        "目前 Client ID 無效，請檢查「進階」中填寫的自建應用 Client ID 與 Client Secret。",
     trakt_no_client: "目前建置未內建 Trakt Client ID，請在此填寫你自己的應用 Client ID。",
     trakt_attribution: "Kiseki uses Trakt but is not endorsed or certified by Trakt.",
     trakt_status_expired: "授權碼已過期，請重新登入",
@@ -639,7 +608,7 @@ export const zhTW: typeof zhCN = {
     onboarding_userscript_ext:
         "需搭配 Tampermonkey 或 Violentmonkey 等使用者腳本管理器使用。",
     onboarding_userscript_migrate:
-        "曾安裝舊版 embyToLocalPlayer 腳本的使用者，請改用 kiseki.user.js 並停用舊腳本，避免重複喚醒播放器。",
+        "曾安裝過舊版 etlp 腳本的使用者，請改用 kiseki.user.js 並停用舊腳本，避免重複喚醒播放器。",
     onboarding_sync_title: "可選的同步服務",
     onboarding_sync_desc:
         "只把網頁播放交給本機播放器也完全可以；需要自動記錄追番進度時再接入。",

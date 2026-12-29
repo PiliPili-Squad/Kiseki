@@ -4,6 +4,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useI18n } from "../i18n";
 import { useDocumentVisible } from "../hooks/useDocumentVisible";
 import { KisekiStaticLogo } from "../components/KisekiLogo";
+import { formatUptimeShort } from "../uptime";
 import type { ServerStatus } from "../App";
 
 type SyncPlatform = "bangumi" | "trakt";
@@ -73,10 +74,13 @@ interface SyncConfigFlags {
     trakt_enabled: boolean;
     trakt_enable_host: string;
     player: string;
-}
-
-interface TraktAccountStatusLite {
-    authorized: boolean;
+    /**
+     * Whether a Trakt token is already stored, reported by `get_config`.
+     * Read from config instead of `get_trakt_account_status` so the Overview
+     * never performs a network call (or consumes a single-use refresh token)
+     * just to decide which empty state to show.
+     */
+    trakt_token_present?: boolean;
 }
 
 const BGM_SEARCH_PREFIX = "https://bgm.tv/subject_search/";
@@ -177,16 +181,68 @@ function ChevronGlyph() {
 interface Props {
     addToast: (msg: string, err?: boolean) => void;
     status: ServerStatus;
-    /** Compact uptime label (`17m`), derived from the app-level ticker. */
-    uptimeLabel: string;
     onOpenBangumiMapping: (prefill?: string) => void;
     onOpenSync: () => void;
+}
+
+/**
+ * Calm service metadata line for the running empty states
+ * (`127.0.0.1:{port} · 运行中 · {player} · {uptime}`).
+ *
+ * Keeps its own 1-second ticker so Overview itself never re-renders every
+ * second; the ticker only exists while this empty state is on screen.
+ */
+function ServiceMetaLine({
+    port,
+    uptimeSecs,
+    player,
+}: {
+    port: number;
+    uptimeSecs: number | null;
+    player: string;
+}) {
+    const t = useI18n();
+    const [uptime, setUptime] = useState(uptimeSecs ?? 0);
+
+    useEffect(() => {
+        if (uptimeSecs == null) {
+            const reset = setTimeout(() => setUptime(0), 0);
+            return () => clearTimeout(reset);
+        }
+        const anchoredAt = Date.now();
+        const sync = setTimeout(() => setUptime(uptimeSecs), 0);
+        const iv = setInterval(() => {
+            setUptime(uptimeSecs + Math.floor((Date.now() - anchoredAt) / 1000));
+        }, 1000);
+        return () => {
+            clearTimeout(sync);
+            clearInterval(iv);
+        };
+    }, [uptimeSecs]);
+
+    return (
+        <div className="empty-meta">
+            {`127.0.0.1:${port} · ${t("ov_running")} · ${player}`}
+            {uptimeSecs != null ? ` · ${formatUptimeShort(uptime)}` : ""}
+        </div>
+    );
+}
+
+/** Cheap identity signature so unchanged poll results keep the same state. */
+function syncsSignature(list: SyncRecord[]): string {
+    return list
+        .map(
+            (rec) =>
+                `${rec.id}:${rec.timestamp_ms}:${rec.results.length}:${
+                    rec.bangumi_diagnostic != null ? 1 : 0
+                }`,
+        )
+        .join("|");
 }
 
 export default function Overview({
     addToast,
     status,
-    uptimeLabel,
     onOpenBangumiMapping,
     onOpenSync,
 }: Props) {
@@ -200,29 +256,33 @@ export default function Overview({
         syncConfigured: false,
         player: "mpv",
     });
+    // False until the first config + recent-sync fetch has settled, so the
+    // empty state never flashes "本地桥接已就绪" before the data arrives.
+    const [initialLoaded, setInitialLoaded] = useState(false);
     const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
     const [expanded, setExpanded] = useState<Record<number, boolean>>({});
     const [copyingId, setCopyingId] = useState<number | null>(null);
     const syncsEpochRef = useRef(0);
+    const syncsSigRef = useRef("");
 
     const refreshConfig = useCallback(async () => {
         try {
-            const [cfg, traktAcct] = await Promise.all([
-                invoke<SyncConfigFlags>("get_config"),
-                invoke<TraktAccountStatusLite>("get_trakt_account_status").catch(() => ({
-                    authorized: false,
-                })),
-            ]);
+            const cfg = await invoke<SyncConfigFlags>("get_config");
             const bangumiReady =
                 Boolean(cfg.bangumi_enabled) && Boolean(cfg.bangumi_access_token?.trim());
             const traktReady =
                 Boolean(cfg.trakt_enabled) &&
-                Boolean(traktAcct.authorized) &&
+                Boolean(cfg.trakt_token_present) &&
                 Boolean(cfg.trakt_enable_host?.trim());
-            setFlags({
+            const next = {
                 syncConfigured: bangumiReady || traktReady,
                 player: cfg.player || "mpv",
-            });
+            };
+            setFlags((prev) =>
+                prev.syncConfigured === next.syncConfigured && prev.player === next.player
+                    ? prev
+                    : next,
+            );
         } catch {
             /* ignore */
         }
@@ -232,7 +292,13 @@ export default function Overview({
         const epoch = syncsEpochRef.current;
         try {
             const syncs = await invoke<SyncRecord[]>("get_recent_syncs");
-            if (epoch === syncsEpochRef.current) setRecentSyncs(syncs);
+            if (epoch !== syncsEpochRef.current) return;
+            // 5s polling returns the same history most of the time; skip the
+            // state update entirely so `dayGroups` is not recomputed.
+            const sig = syncsSignature(syncs);
+            if (sig === syncsSigRef.current) return;
+            syncsSigRef.current = sig;
+            setRecentSyncs(syncs);
         } catch {
             /* ignore */
         }
@@ -242,8 +308,9 @@ export default function Overview({
         if (!documentVisible) return;
         // Defer the initial fetch past the synchronous effect body.
         const init = setTimeout(() => {
-            void refreshConfig();
-            void refreshSyncs();
+            void Promise.all([refreshConfig(), refreshSyncs()]).finally(() =>
+                setInitialLoaded(true),
+            );
         }, 0);
         const iv = setInterval(() => void refreshSyncs(), 5000);
         return () => {
@@ -257,12 +324,13 @@ export default function Overview({
         try {
             await invoke("clear_recent_syncs");
             syncsEpochRef.current += 1;
+            syncsSigRef.current = "";
             setRecentSyncs([]);
             setVisibleCount(PAGE_STEP);
-        } catch {
-            /* ignore */
+        } catch (e) {
+            addToast(`${t("ov_recent_sync_clear_failed")}: ${String(e)}`, true);
         }
-    }, []);
+    }, [addToast, t]);
 
     const handleOpenUrl = useCallback(
         async (url: string) => {
@@ -323,6 +391,12 @@ export default function Overview({
 
     // ── Quiet branded empty state (three contexts) ───────────────────────────
     if (recentSyncs.length === 0) {
+        // Hold a neutral, text-free shell until the first config + syncs fetch
+        // has settled: otherwise the very first paint flashes the "bridge
+        // ready" copy before the real sync flags are known.
+        if (!initialLoaded) {
+            return <div className="empty-state" aria-hidden="true" />;
+        }
         const title = !status.running
             ? t("ov_empty_stopped_title")
             : syncEnabled
@@ -338,15 +412,22 @@ export default function Overview({
                 <KisekiStaticLogo size={48} className="empty-logo" />
                 <div className="empty-title">{title}</div>
                 <div className="empty-sub">{sub}</div>
-                {status.running && !syncEnabled && (
+                {status.running && (
                     <>
-                        <div className="empty-meta">
-                            {`127.0.0.1:${status.port} · ${t("ov_running")} · ${flags.player}`}
-                            {status.uptime_secs != null ? ` · ${uptimeLabel}` : ""}
-                        </div>
-                        <button type="button" className="btn-text" onClick={onOpenSync}>
-                            {t("ov_empty_ready_cta")}
-                        </button>
+                        <ServiceMetaLine
+                            port={status.port}
+                            uptimeSecs={status.uptime_secs}
+                            player={flags.player}
+                        />
+                        {!syncEnabled && (
+                            <button
+                                type="button"
+                                className="btn-text"
+                                onClick={onOpenSync}
+                            >
+                                {t("ov_empty_ready_cta")}
+                            </button>
+                        )}
                     </>
                 )}
             </div>

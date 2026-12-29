@@ -1,4 +1,5 @@
 import {
+    memo,
     useState,
     useEffect,
     useCallback,
@@ -34,13 +35,14 @@ import {
 import Overview from "./pages/Overview";
 import Settings, { type SectionTab } from "./pages/Settings";
 import Logs from "./pages/Logs";
+import { formatUptimeShort } from "./uptime";
 import {
     isAutoUpdateCooldownActive,
     mapUpdateError,
     recordAutoUpdateCheckNow,
 } from "./updateHelpers";
 
-export type { ThemeMode, LangMode, AccentColor, DisplaySettings } from "./display";
+export type { ThemeMode, LangMode, DisplaySettings } from "./display";
 
 export interface MappingJumpIntent {
     seq: number;
@@ -487,15 +489,62 @@ function isVersionNewer(a: string, b: string): boolean {
     return false;
 }
 
-/** Compact `17m` / `3h 05m` / `12s` uptime label for the topbar + empty state. */
-function formatUptimeShort(secs: number): string {
-    const safe = Math.max(0, Math.floor(secs));
-    if (safe < 60) return `${safe}s`;
-    const h = Math.floor(safe / 3600);
-    const m = Math.floor((safe % 3600) / 60);
-    if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
-    return `${m}m`;
-}
+/**
+ * Optional topbar service readout (`127.0.0.1:{port} · {uptime}`).
+ *
+ * Owns its own 1-second ticker so the per-second update re-renders this leaf
+ * only — never `AppInner` or the always-mounted `<Logs>` buffer. The ticker
+ * runs only while the service is running and the readout is actually visible
+ * (window shown + `showTopbarStatus` enabled); otherwise it stays idle and
+ * falls back to the authoritative value from the 5s status poll.
+ */
+const TopbarStatus = memo(function TopbarStatus({
+    running,
+    port,
+    uptimeSecs,
+    visible,
+}: {
+    running: boolean;
+    port: number;
+    /** Authoritative seconds-since-start from the backend, or null when stopped. */
+    uptimeSecs: number | null;
+    /** Whether the readout can be seen at all (window shown + pref enabled). */
+    visible: boolean;
+}) {
+    const t = useI18n();
+    const [uptime, setUptime] = useState(uptimeSecs ?? 0);
+
+    useEffect(() => {
+        if (!running || uptimeSecs == null) {
+            const reset = setTimeout(() => setUptime(0), 0);
+            return () => clearTimeout(reset);
+        }
+        // Anchor to the backend value and re-anchor on every poll refresh so
+        // wall-clock drift cannot accumulate.
+        const anchoredAt = Date.now();
+        const sync = setTimeout(() => setUptime(uptimeSecs), 0);
+        if (!visible) return () => clearTimeout(sync);
+        const iv = setInterval(() => {
+            setUptime(uptimeSecs + Math.floor((Date.now() - anchoredAt) / 1000));
+        }, 1000);
+        return () => {
+            clearTimeout(sync);
+            clearInterval(iv);
+        };
+    }, [running, uptimeSecs, visible]);
+
+    const addr = `127.0.0.1:${port}`;
+    return (
+        <div className="left-svc">
+            <span className={`svc-dot${running ? "" : " off"}`} />
+            <span>
+                {running
+                    ? `${addr} · ${formatUptimeShort(uptime)}`
+                    : `${addr} · ${t("ov_stopped")}`}
+            </span>
+        </div>
+    );
+});
 
 // Module-level guard so the automatic update check fires at most once per app
 // process, regardless of how many times AppInner mounts. An empty-deps effect
@@ -521,6 +570,9 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     const [toasts, setToasts] = useState<Toast[]>([]);
     const [showAbout, setShowAbout] = useState(false);
     const [showOnboarding, setShowOnboarding] = useState(false);
+    // Bumped whenever the onboarding flow writes config behind Settings' back,
+    // so a Settings panel that stayed mounted reloads its cached `get_config()`.
+    const [configRev, setConfigRev] = useState(0);
     const [mappingJump, setMappingJump] = useState<MappingJumpIntent | null>(null);
     const mappingJumpSeqRef = useRef(0);
     const [update, setUpdate] = useState<UpdateInfo | null>(null);
@@ -544,8 +596,6 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         uptime_secs: null,
     });
     const [serverBusy, setServerBusy] = useState(false);
-    const [uptimeSecs, setUptimeSecs] = useState(0);
-    const fetchedAtRef = useRef(0);
     const statusLoadedRef = useRef(false);
     const prevRunningRef = useRef<boolean | null>(null);
     const [logoAnim, setLogoAnim] = useState<LogoAnim>("none");
@@ -571,7 +621,15 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                 prevRunningRef.current = s.running;
                 statusLoadedRef.current = true;
             }
-            setStatus(s);
+            // Keep the previous object identity when nothing changed so an
+            // idle service does not trigger a re-render on every poll.
+            setStatus((prev) =>
+                prev.running === s.running &&
+                prev.port === s.port &&
+                prev.uptime_secs === s.uptime_secs
+                    ? prev
+                    : s,
+            );
         } catch {
             /* ignore: service status is best-effort */
         }
@@ -587,31 +645,11 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         };
     }, [refreshStatus, documentVisible]);
 
-    // Anchor the local uptime ticker to the backend's authoritative value and
-    // re-anchor on every poll so wall-clock drift cannot accumulate.
-    useEffect(() => {
-        if (!status.running || status.uptime_secs == null) {
-            const clear = setTimeout(() => setUptimeSecs(0), 0);
-            return () => clearTimeout(clear);
-        }
-        const authoritative = status.uptime_secs;
-        fetchedAtRef.current = Date.now();
-        const sync = setTimeout(() => setUptimeSecs(authoritative), 0);
-        if (!documentVisible) {
-            return () => clearTimeout(sync);
-        }
-        const iv = setInterval(() => {
-            setUptimeSecs(
-                authoritative + Math.floor((Date.now() - fetchedAtRef.current) / 1000),
-            );
-        }, 1000);
-        return () => {
-            clearTimeout(sync);
-            clearInterval(iv);
-        };
-    }, [status.running, status.uptime_secs, documentVisible]);
-
-    const uptimeLabel = useMemo(() => formatUptimeShort(uptimeSecs), [uptimeSecs]);
+    // The live per-second uptime lives inside `<TopbarStatus>` (and in the
+    // Overview empty state), so `AppInner` and the kept-mounted `<Logs>` panel
+    // never re-render on a 1s tick. Here we only need a poll-accurate label for
+    // the brand-button hover tooltip.
+    const uptimeLabel = formatUptimeShort(status.uptime_secs ?? 0);
     const serviceAddr = `127.0.0.1:${status.port}`;
 
     // Cold-start anti-flash guard: the first backend status load establishes
@@ -695,6 +733,8 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         } catch {
             /* ignore */
         }
+        // Onboarding writes player / sync settings directly through IPC.
+        setConfigRev((n) => n + 1);
         if (result?.openBangumi) {
             setSection("sync");
             setSubs((prev) => ({ ...prev, sync: "bangumi" }));
@@ -1163,8 +1203,14 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             <header
                 className="topbar"
                 data-tauri-drag-region
-                onDoubleClick={() => {
-                    if (isWindows) void getCurrentWindow().toggleMaximize();
+                onDoubleClick={(event) => {
+                    if (!isWindows) return;
+                    // Only empty chrome should maximize: a double-click that
+                    // lands on a control (nav tab, brand toggle, input…) must
+                    // not also toggle the window.
+                    const target = event.target as HTMLElement | null;
+                    if (target?.closest("button, a, input, select, nav")) return;
+                    void getCurrentWindow().toggleMaximize();
                 }}
             >
                 <div className="brand-area">
@@ -1185,14 +1231,12 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                         )}
                     </button>
 
-                    <div className="left-svc">
-                        <span className={`svc-dot${status.running ? "" : " off"}`} />
-                        <span>
-                            {status.running
-                                ? `${serviceAddr} · ${uptimeLabel}`
-                                : `${serviceAddr} · ${t("ov_stopped")}`}
-                        </span>
-                    </div>
+                    <TopbarStatus
+                        running={status.running}
+                        port={status.port}
+                        uptimeSecs={status.uptime_secs}
+                        visible={documentVisible && Boolean(display.showTopbarStatus)}
+                    />
 
                     {coachmarkOpen && (
                         <div className="coachmark show">
@@ -1230,7 +1274,6 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                         <Overview
                             addToast={addToast}
                             status={status}
-                            uptimeLabel={uptimeLabel}
                             onOpenBangumiMapping={handleOpenBangumiMapping}
                             onOpenSync={handleOpenBangumiSync}
                         />
@@ -1275,6 +1318,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                                     updateInstall={updateInstall}
                                     pendingMappingJump={mappingJump}
                                     onConsumeMappingJump={handleConsumeMappingJump}
+                                    configRev={configRev}
                                 />
                             ) : null}
                         </>

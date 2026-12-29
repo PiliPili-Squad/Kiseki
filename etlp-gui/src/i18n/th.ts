@@ -4,6 +4,7 @@ export const th: typeof zhCN = {
     ...zhCN,
     ov_recent_sync: "การซิงค์ล่าสุด",
     ov_recent_sync_clear: "ล้าง",
+    ov_recent_sync_clear_failed: "Failed to clear recent sync history",
     ov_recent_sync_empty: "ไม่มีการซิงค์ล่าสุด",
     ov_recent_sync_completed: "ซิงค์การรับชมแล้ว",
     ov_recent_sync_backfill: "ซิงค์ประวัติย้อนหลัง",
@@ -23,22 +24,6 @@ export const th: typeof zhCN = {
 
     // App
     app_name: "Kiseki",
-
-    // Nav
-    nav_overview: "ภาพรวม",
-    nav_player: "เครื่องเล่น",
-    nav_version_prefer: "เวอร์ชัน",
-    nav_network: "เครือข่าย",
-    nav_config: "การกำหนดค่า",
-    nav_system: "ระบบ",
-    nav_logs: "บันทึก",
-    nav_sec_play: "การเล่น",
-    nav_sec_settings: "การตั้งค่า",
-    nav_sec_sync: "การซิงค์",
-    nav_bangumi: "Bangumi",
-    nav_trakt: "Trakt",
-    nav_sec_debug: "การดีบัก",
-    nav_download: "ดาวน์โหลด",
 
     // Common
     add: "เพิ่ม",
@@ -219,30 +204,17 @@ export const th: typeof zhCN = {
     sys_trakt: "Trakt.tv Scrobbling",
     sys_trakt_sync_note:
         "เมื่อการเล่นเสร็จสิ้น การรับชมของคุณจะซิงค์กับ Trakt โดยอัตโนมัติ: การถึงประมาณ 80% หรือมากกว่าจะทำเครื่องหมายตอนว่าดูแล้ว น้อยกว่านั้นจะไม่ถูกทำเครื่องหมาย ตอนอื่นๆ ในซีซันเดียวกันที่คุณดูจบบนเซิร์ฟเวอร์สื่อจะถูกทำเครื่องหมายด้วย โดยไม่ซ้ำรายการที่มีอยู่ ต่ำกว่า 80% ตำแหน่งของคุณจะถูกจดจำเพื่อดูต่อในภายหลัง และตอนถัดไปจะปรากฏใน 'ดูต่อ' การเล่นซ้ำตอนเดิมจะบันทึกอีกครั้ง — ว่าช่วงเวลาสั้นๆ ได้รับอนุญาตหรือไม่ถูกควบคุมโดยสวิตช์ 'อนุญาตซ้ำ' ด้านล่าง",
-    sys_trakt_dashboard: "เปิดแดชบอร์ด Trakt",
     sys_trakt_enabled: "เปิดการซิงค์ Trakt",
     sys_trakt_enabled_desc: "เมื่อปิด จะไม่ซิงค์ข้อมูลการรับชมไปยัง Trakt",
-    sys_trakt_setup_title: "การตั้งค่า",
-    sys_trakt_setup_step1:
-        "1. กรอก Trakt Client ID (ปล่อย Client Secret ว่างไว้สำหรับแอป PKCE รุ่นใหม่ หรือกรอกทั้งสองช่องสำหรับแอปรุ่นเก่า/ข้อมูลสาธารณะที่เข้ากันได้) หรือสร้างแอปบน Trakt: ",
-    sys_trakt_setup_link: "trakt.tv/oauth/applications",
-    sys_trakt_setup_step2:
-        '2. เมื่อสร้างแอป ให้ตั้งค่า "Redirect uri" เป็นที่อยู่ด้านล่าง (จำเป็นสำหรับการยืนยันแบบ PKCE ที่ไม่มี Secret แต่ไม่จำเป็นต้องตรงกันเมื่อใช้ Client Secret กับรหัสอุปกรณ์):',
-    sys_trakt_setup_step3:
-        '3. หลังกรอกข้อมูลด้านล่างเสร็จแล้ว คลิก "รีเฟรชการอนุญาต" ที่มุมขวาบนและกดยืนยันบนหน้าเว็บที่เปิดขึ้น',
-    sys_trakt_setup_copy: "คัดลอก",
-    sys_trakt_setup_copied: "คัดลอก Redirect URI แล้ว",
     sys_trakt_setup_copy_failed: "คัดลอกล้มเหลว — เลือกและคัดลอกด้วยตนเอง",
     sys_trakt_id: "Client ID",
-    sys_trakt_id_desc: "ได้รับเมื่อสร้างแอปบน trakt.tv — ปล่อยว่างเพื่อปิดใช้งาน",
-    sys_trakt_id_placeholder: "ปล่อยว่างเพื่อปิดใช้งาน Trakt",
+    sys_trakt_id_desc:
+        "ไม่บังคับ: เว้นว่างเพื่อใช้การเข้าสู่ระบบในตัวของ Kiseki กรอกเฉพาะเมื่อใช้แอป Trakt ของคุณเอง",
+    sys_trakt_id_placeholder: "ไม่บังคับ: Client ID ของแอป Trakt ของคุณเอง",
     sys_trakt_secret: "Client Secret",
     sys_trakt_secret_desc:
-        "ไม่บังคับ: ปล่อยว่างไว้สำหรับแอป PKCE รุ่นใหม่ หากกรอกจะใช้การยืนยันด้วยรหัสอุปกรณ์แบบเดิม",
-    sys_trakt_secret_placeholder: "ไม่บังคับ (เว้นว่างสำหรับแอป PKCE)",
-    sys_trakt_user: "ชื่อผู้ใช้",
-    sys_trakt_user_desc: "ชื่อผู้ใช้ Trakt ของคุณ (ไม่ใช่ชื่อที่แสดง)",
-    sys_trakt_user_placeholder: "เช่น your_trakt_user",
+        "ไม่บังคับ: สำหรับแอป Trakt แบบ confidential ของคุณเองเท่านั้น เว้นว่างเพื่อใช้การเข้าสู่ระบบด้วยรหัสอุปกรณ์แบบไม่ใช้คีย์",
+    sys_trakt_secret_placeholder: "ไม่บังคับ: Client Secret ของแอปของคุณเอง",
     sys_trakt_host: "เปิดใช้งานโฮสต์",
     sys_trakt_host_desc:
         'คำหลักโฮสต์คั่นด้วยจุลภาค ปล่อยว่างเพื่อปิด；เช่น emby.local, 192.168.1；กรอก "." เพื่อเปิดทั้งหมด',
@@ -399,12 +371,9 @@ export const th: typeof zhCN = {
     sys_privacy: "ความเป็นส่วนตัว",
     sys_no_progress: "ปิดใช้งานการรายงานความคืบหน้า",
     sys_no_progress_desc: "ไม่รายงานความคืบหน้าการเล่นไปยังเซิร์ฟเวอร์ Emby/Jellyfin",
-    sys_accent: "สีเน้น",
-    sys_accent_desc: "สีเน้นของส่วนติดต่อ — ส่งผลต่อปุ่ม สถานะที่ใช้งานอยู่ และไอคอน",
-    sys_accent_auto: "ตามธีม",
     sys_brand_logo: "แสดงพื้นที่แบรนด์",
     sys_brand_logo_desc:
-        "เมื่อปิด จะซ่อนโลโก้และชื่อแบรนด์เหนือแท็บ และเมนูจะเลื่อนขึ้นอัตโนมัติ",
+        "เมื่อปิดจะซ่อนข้อความชื่อแบรนด์ข้างไอคอน Kiseki บนแถบด้านบน ไอคอนยังคงเป็นปุ่มเปิด-ปิดบริการภายในเครื่อง",
     sys_brand_name: "ชื่อแบรนด์",
     sys_brand_name_desc: "เว้นว่างเพื่อใช้ชื่อแบรนด์หลายภาษาที่มีมาให้อัตโนมัติ",
     sys_app_icon: "ไอคอนกำหนดเอง",
@@ -417,15 +386,10 @@ export const th: typeof zhCN = {
     sys_app_icon_too_small: "ความละเอียดภาพต่ำเกินไป ({size}); ต้องมีอย่างน้อย 512x512",
     sys_app_icon_invalid: "โปรดเลือกภาพ PNG ที่ถูกต้อง",
     sys_ui_style: "สไตล์ภาพ",
-    sys_ui_style_desc: "เลือกจากชุดสีโทนมืดแบบเรียบในตัว",
+    sys_ui_style_desc: "สไตล์แบรนด์ Kiseki (ยังคงมีชุดสีเดิมทั้ง 12 ชุดให้เลือก)",
     sys_ui_style_classic: "Obsidian",
     sys_ui_style_charcoal: "Charcoal",
     sys_ui_style_slate: "Slate",
-    sys_accent_nav: "ใช้สีเน้นกับเมนูด้านข้างที่เลือก",
-    sys_accent_nav_desc: "ไฮไลต์รายการแถบด้านข้างที่เลือกด้วยสีเน้นแทนพื้นหลังสีกลาง",
-    sys_material_opacity: "ความเข้มของวัสดุ",
-    sys_material_opacity_desc:
-        "0% กลืนกับพื้นหลังหน้าต่าง, 100% แสดงพื้นผิวแผงที่แน่นที่สุด",
     sys_live_backdrop: "เบลอพื้นหลังแบบเรียลไทม์",
     sys_live_backdrop_desc:
         "เมื่อปิดจะใช้วัสดุแบบคงที่เพื่อให้การเลื่อนเสถียร เมื่อเปิดจะเบลอเนื้อหาด้านหลังหน้าต่างจริงและต้องใช้ประสิทธิภาพสูงขึ้น",
@@ -603,6 +567,8 @@ export const th: typeof zhCN = {
         "Only needed if you want to use an app you registered on trakt.tv",
     trakt_invalid_client:
         "This Client ID is no longer valid — switch to the built-in Kiseki login in one click.",
+    trakt_invalid_client_custom:
+        "This Client ID is no longer valid — check the Client ID and Client Secret of your own Trakt app under Advanced.",
     trakt_no_client:
         "This build ships without a Trakt Client ID; enter your own app Client ID here.",
     trakt_attribution: "Kiseki uses Trakt but is not endorsed or certified by Trakt.",
@@ -637,7 +603,7 @@ export const th: typeof zhCN = {
     onboarding_userscript_ext:
         "Requires a userscript manager such as Tampermonkey or Violentmonkey.",
     onboarding_userscript_migrate:
-        "If you previously installed the legacy embyToLocalPlayer script, switch to kiseki.user.js and disable the old one to avoid duplicate triggers.",
+        "If you previously installed the legacy etlp userscript, switch to kiseki.user.js and disable the old one to avoid duplicate triggers.",
     onboarding_sync_title: "Optional sync services",
     onboarding_sync_desc:
         "Handing browser playback to your local player is already enough; connect sync only when you want progress tracked automatically.",

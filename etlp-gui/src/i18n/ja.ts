@@ -4,6 +4,7 @@ export const ja: typeof zhCN = {
     ...zhCN,
     ov_recent_sync: "最近の同期",
     ov_recent_sync_clear: "クリア",
+    ov_recent_sync_clear_failed: "最近の同期履歴を消去できませんでした",
     ov_recent_sync_empty: "最近の同期活動はありません",
     ov_recent_sync_completed: "視聴完了同期",
     ov_recent_sync_backfill: "履歴バックフィル",
@@ -23,22 +24,6 @@ export const ja: typeof zhCN = {
 
     // App
     app_name: "Kiseki",
-
-    // Nav
-    nav_overview: "概要",
-    nav_player: "プレーヤー",
-    nav_version_prefer: "バージョン",
-    nav_network: "ネットワーク",
-    nav_config: "設定ファイル",
-    nav_system: "システム",
-    nav_logs: "ログ",
-    nav_sec_play: "再生",
-    nav_sec_settings: "設定",
-    nav_sec_sync: "同期",
-    nav_bangumi: "Bangumi",
-    nav_trakt: "Trakt",
-    nav_sec_debug: "デバッグ",
-    nav_download: "ダウンロード",
 
     // Common
     add: "追加",
@@ -218,30 +203,17 @@ export const ja: typeof zhCN = {
     sys_trakt: "Trakt.tv スクロブル",
     sys_trakt_sync_note:
         "再生が終わると、視聴状況が自動で Trakt に同期されます。約 80% 以上に達するとエピソードを視聴済みにし、それ未満ならマークしません。同じシーズンの他のエピソードでメディアサーバー上ですでに視聴済みのものもマークされますが、既存のものは重複しません。80% 未満では再生位置が記憶され、後で続きから再生でき、次のエピソードが「視聴中」に表示されます。同じエピソードを見直すと再度記録されます。短い間隔を許可するかは下の「重複を許可」スイッチで制御します。",
-    sys_trakt_dashboard: "Trakt ダッシュボードを開く",
     sys_trakt_enabled: "Trakt同期を有効化",
     sys_trakt_enabled_desc: "オフにすると、視聴データはTraktへ同期されません",
-    sys_trakt_setup_title: "セットアップ",
-    sys_trakt_setup_step1:
-        "1. Trakt Client ID を入力してください（新しい PKCE アプリでは Client Secret は空欄で可。旧アプリや互換公開認証情報では両方入力）。Trakt でアプリを作成：",
-    sys_trakt_setup_link: "trakt.tv/oauth/applications",
-    sys_trakt_setup_step2:
-        "2. アプリ作成時、必須項目「Redirect uri」に下のアドレスを設定してください（シークレット不要の PKCE 認証で必要。Client Secret を使うデバイスコード認証では一致不要）：",
-    sys_trakt_setup_step3:
-        "3. 下の設定を入力後、右上の「認証を更新」をクリックし、開いたページで承認してログインを完了します",
-    sys_trakt_setup_copy: "コピー",
-    sys_trakt_setup_copied: "リダイレクト URI をコピーしました",
     sys_trakt_setup_copy_failed: "コピーに失敗しました。手動で選択してコピーしてください",
     sys_trakt_id: "クライアント ID",
-    sys_trakt_id_desc: "trakt.tv でアプリを作成後に取得します — 空で無効になります",
-    sys_trakt_id_placeholder: "空にすると Trakt を無効にします",
+    sys_trakt_id_desc:
+        "任意：空欄なら Kiseki 内蔵ログインを使用します。自前の Trakt アプリを使う場合のみ入力してください",
+    sys_trakt_id_placeholder: "任意：自前の Trakt アプリの Client ID",
     sys_trakt_secret: "クライアントシークレット",
     sys_trakt_secret_desc:
-        "任意：新しい PKCE アプリでは空欄のままで可。入力すると旧デバイスコード認証を使用します",
-    sys_trakt_secret_placeholder: "任意（PKCE アプリは空欄）",
-    sys_trakt_user: "ユーザー名",
-    sys_trakt_user_desc: "Trakt のユーザー名（表示名ではありません）",
-    sys_trakt_user_placeholder: "例：your_trakt_user",
+        "任意：自前の機密クライアント Trakt アプリを使う場合のみ入力。空欄ならキー不要のデバイスコード認証を使用します",
+    sys_trakt_secret_placeholder: "任意：自前アプリの Client Secret",
     sys_trakt_host: "有効にするホスト",
     sys_trakt_host_desc:
         'カンマ区切りのホストキーワード、空で無効；例 emby.local, 192.168.1；"." のみで全ホスト有効',
@@ -399,12 +371,9 @@ export const ja: typeof zhCN = {
     sys_privacy: "プライバシー",
     sys_no_progress: "進捗レポートを無効化",
     sys_no_progress_desc: "Emby/Jellyfin サーバーに再生進捗を報告しません",
-    sys_accent: "アクセントカラー",
-    sys_accent_desc: "UI のハイライト色 — ボタン、アクティブ状態、バッジに影響します",
-    sys_accent_auto: "テーマに合わせる",
     sys_brand_logo: "ブランド領域を表示",
     sys_brand_logo_desc:
-        "オフにするとタブ上部のブランドロゴと名前を隠し、メニューは自動的に上へ移動します",
+        "オフにすると、トップバーの Kiseki アイコン横のブランド名テキストを隠します。アイコン自体はローカルサービスの切り替えボタンのままです",
     sys_brand_name: "ブランド名",
     sys_brand_name_desc: "空のままにすると内蔵の多言語ブランド名を自動的に使用します",
     sys_app_icon: "カスタムアイコン",
@@ -421,12 +390,6 @@ export const ja: typeof zhCN = {
     sys_ui_style_classic: "Obsidian",
     sys_ui_style_charcoal: "Charcoal",
     sys_ui_style_slate: "Slate",
-    sys_accent_nav: "サイドバー選択項目にアクセントカラーを使用",
-    sys_accent_nav_desc:
-        "オンにすると選択中のサイドバー項目をアクセントカラーで強調表示します",
-    sys_material_opacity: "マテリアル強度",
-    sys_material_opacity_desc:
-        "0% はウィンドウの基調色になじみ、100% は最も濃いパネル素材を表示します",
     sys_live_backdrop: "リアルタイム背景ぼかし",
     sys_live_backdrop_desc:
         "オフのときは静的なマテリアルでスクロールを安定させます。オンにするとウィンドウ背後の内容を実際にぼかすため、より高い性能が必要です",
@@ -607,6 +570,8 @@ export const ja: typeof zhCN = {
     trakt_advanced_desc: "trakt.tv でご自身が登録したアプリを使う場合のみ入力が必要です",
     trakt_invalid_client:
         "この Client ID は無効です。ワンクリックで Kiseki 内蔵ログインに切り替えられます。",
+    trakt_invalid_client_custom:
+        "この Client ID は無効です。「詳細設定」に入力した自前アプリの Client ID と Client Secret を確認してください。",
     trakt_no_client:
         "このビルドには Trakt Client ID が組み込まれていません。ご自身の Client ID を入力してください。",
     trakt_attribution: "Kiseki uses Trakt but is not endorsed or certified by Trakt.",
@@ -641,7 +606,7 @@ export const ja: typeof zhCN = {
     onboarding_userscript_ext:
         "Tampermonkey や Violentmonkey などのユーザースクリプト管理拡張が必要です。",
     onboarding_userscript_migrate:
-        "旧 embyToLocalPlayer スクリプトを導入済みの方は、kiseki.user.js に切り替えて旧スクリプトを無効にしてください（二重起動を防ぐため）。",
+        "旧版の etlp スクリプトを導入済みの場合は、重複起動を防ぐため kiseki.user.js に切り替えて旧スクリプトを無効化してください。",
     onboarding_sync_title: "任意の同期サービス",
     onboarding_sync_desc:
         "ブラウザ再生をローカルプレーヤーへ渡すだけでも十分です。視聴記録を自動で残したいときだけ接続してください。",

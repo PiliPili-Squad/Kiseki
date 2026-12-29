@@ -4,6 +4,7 @@ export const tr: typeof zhCN = {
     ...zhCN,
     ov_recent_sync: "Son Eşitleme",
     ov_recent_sync_clear: "Temizle",
+    ov_recent_sync_clear_failed: "Failed to clear recent sync history",
     ov_recent_sync_empty: "Son eşitleme etkinliği yok",
     ov_recent_sync_completed: "İzleme eşitlemesi",
     ov_recent_sync_backfill: "Geçmiş tamamlama",
@@ -23,22 +24,6 @@ export const tr: typeof zhCN = {
 
     // App
     app_name: "Kiseki",
-
-    // Nav
-    nav_overview: "Genel Bakış",
-    nav_player: "Oynatıcı",
-    nav_version_prefer: "Sürüm",
-    nav_network: "Ağ",
-    nav_config: "Yapılandırma",
-    nav_system: "Sistem",
-    nav_logs: "Günlükler",
-    nav_sec_play: "Oynatma",
-    nav_sec_settings: "Ayarlar",
-    nav_sec_sync: "Senkronizasyon",
-    nav_bangumi: "Bangumi",
-    nav_trakt: "Trakt",
-    nav_sec_debug: "Hata Ayıklama",
-    nav_download: "İndirmeler",
 
     // Common
     add: "Ekle",
@@ -220,31 +205,17 @@ export const tr: typeof zhCN = {
     sys_trakt: "Trakt.tv Scrobbling",
     sys_trakt_sync_note:
         "Oynatma tamamlandığında izlemeniz otomatik olarak Trakt ile senkronize edilir: yaklaşık %80 veya daha fazlasına ulaşmak bölümü izlendi olarak işaretler, daha azı işaretlenmemiş kalır; medya sunucusunda tamamladığınız aynı sezonun diğer bölümleri de işaretlenir, mevcut olanlar çoğaltılmaz. %80'in altında pozisyonunuz daha sonra devam etmek için kaydedilir ve sonraki bölüm 'İzlemeye Devam Et'te görünür; aynı bölümü tekrar oynatmak yeniden kaydeder — kısa aralığa izin verilip verilmediğini aşağıdaki 'kopyalara izin ver' anahtarı kontrol eder.",
-    sys_trakt_dashboard: "Trakt Panosunu Aç",
     sys_trakt_enabled: "Trakt eşitlemesini etkinleştir",
     sys_trakt_enabled_desc: "Kapalıyken izleme verileri Trakt ile eşitlenmez",
-    sys_trakt_setup_title: "Kurulum",
-    sys_trakt_setup_step1:
-        "1. Bir Trakt Client ID girin (yeni PKCE uygulamaları için Client Secret alanını boş bırakın; eski uygulamalar veya uyumlu herkese açık bilgiler için her ikisini de girin) ya da Trakt üzerinde uygulama oluşturun: ",
-    sys_trakt_setup_link: "trakt.tv/oauth/applications",
-    sys_trakt_setup_step2:
-        '2. Uygulamanızı oluştururken "Redirect uri" alanına aşağıdaki adresi girin (gizli anahtarsız PKCE yetkilendirmesi için gereklidir; Client Secret ile cihaz kodu yetkilendirmesinde eşleşmesi gerekmez):',
-    sys_trakt_setup_step3:
-        '3. Aşağıdaki alanları doldurduktan sonra sağ üstteki "Yetkilendirmeyi Yenile" düğmesine tıklayıp açılan sayfada onaylayın.',
-    sys_trakt_setup_copy: "Kopyala",
-    sys_trakt_setup_copied: "Yönlendirme URI'si kopyalandı",
     sys_trakt_setup_copy_failed: "Kopyalanamadı — seçip manuel olarak kopyalayın",
     sys_trakt_id: "Client ID",
     sys_trakt_id_desc:
-        "trakt.tv'de uygulama oluştururken alınır — devre dışı bırakmak için boş bırakın",
-    sys_trakt_id_placeholder: "Trakt'ı devre dışı bırakmak için boş bırakın",
+        "İsteğe bağlı: boş bırakırsanız Kiseki yerleşik girişi kullanılır; yalnızca kendi Trakt uygulamanızı kullanıyorsanız doldurun",
+    sys_trakt_id_placeholder: "İsteğe bağlı: kendi Trakt uygulamanızın Client ID'si",
     sys_trakt_secret: "Client Secret",
     sys_trakt_secret_desc:
-        "İsteğe bağlı: yeni PKCE uygulamaları için boş bırakın; eski cihaz kodu yetkilendirmesi için doldurun",
-    sys_trakt_secret_placeholder: "İsteğe bağlı (PKCE uygulamaları için boş bırakın)",
-    sys_trakt_user: "Kullanıcı Adı",
-    sys_trakt_user_desc: "Trakt kullanıcı adınız (görünen takma ad değil)",
-    sys_trakt_user_placeholder: "örn. your_trakt_user",
+        "İsteğe bağlı: yalnızca kendi gizli (confidential) Trakt uygulamanız için; boş bırakırsanız anahtarsız cihaz kodu girişi kullanılır",
+    sys_trakt_secret_placeholder: "İsteğe bağlı: kendi uygulamanızın Client Secret'ı",
     sys_trakt_host: "Ana Bilgisayarı Etkinleştir",
     sys_trakt_host_desc:
         'Virgülle ayrılmış host anahtar kelimeleri, devre dışı için boş bırakın；örn. emby.local, 192.168.1；tüm hostlar için "." girin',
@@ -404,13 +375,9 @@ export const tr: typeof zhCN = {
     sys_privacy: "Gizlilik",
     sys_no_progress: "İlerleme Raporlamayı Devre Dışı Bırak",
     sys_no_progress_desc: "Oynatma ilerlemesini Emby/Jellyfin sunucusuna bildirme",
-    sys_accent: "Vurgu Rengi",
-    sys_accent_desc:
-        "Arayüz vurgu rengi — düğmeleri, etkin durumları ve simgeleri etkiler",
-    sys_accent_auto: "Temayı takip et",
     sys_brand_logo: "Marka alanını göster",
     sys_brand_logo_desc:
-        "Sekmelerin üstündeki marka logosunu ve adını gizler; menü otomatik olarak yukarı çıkar",
+        "Üst çubuktaki Kiseki simgesinin yanındaki marka adı metnini gizler; simgenin kendisi yerel hizmet düğmesi olarak kalır",
     sys_brand_name: "Marka Adı",
     sys_brand_name_desc:
         "Yerleşik yerelleştirilmiş marka adını otomatik kullanmak için boş bırakın",
@@ -425,16 +392,10 @@ export const tr: typeof zhCN = {
         "Görsel çözünürlüğü çok düşük ({size}); en az 512x512 gerekiyor",
     sys_app_icon_invalid: "Geçerli bir PNG görseli seçin",
     sys_ui_style: "Görsel Stil",
-    sys_ui_style_desc: "Yerleşik düz koyu renk paletlerinden seçin",
+    sys_ui_style_desc: "Kiseki marka stili (12 eski palet kullanılmaya devam eder)",
     sys_ui_style_classic: "Obsidian",
     sys_ui_style_charcoal: "Charcoal",
     sys_ui_style_slate: "Slate",
-    sys_accent_nav: "Kenar Çubuğunda Vurgu Rengi",
-    sys_accent_nav_desc:
-        "Etkin kenar çubuğu öğesini nötr arka plan yerine vurgu rengiyle öne çıkarır",
-    sys_material_opacity: "Malzeme Yoğunluğu",
-    sys_material_opacity_desc:
-        "0% pencere tabanına karışır; 100% en dolu panel malzemesini gösterir",
     sys_live_backdrop: "Canlı Arka Plan Bulanıklığı",
     sys_live_backdrop_desc:
         "Kapalıyken kaydırmayı kararlı tutmak için statik malzeme kullanılır; açıkken pencerenin arkasındaki içerik gerçekten bulanıklaştırılır ve daha yüksek performans gerekir",
@@ -613,6 +574,8 @@ export const tr: typeof zhCN = {
         "Only needed if you want to use an app you registered on trakt.tv",
     trakt_invalid_client:
         "This Client ID is no longer valid — switch to the built-in Kiseki login in one click.",
+    trakt_invalid_client_custom:
+        "This Client ID is no longer valid — check the Client ID and Client Secret of your own Trakt app under Advanced.",
     trakt_no_client:
         "This build ships without a Trakt Client ID; enter your own app Client ID here.",
     trakt_attribution: "Kiseki uses Trakt but is not endorsed or certified by Trakt.",
@@ -647,7 +610,7 @@ export const tr: typeof zhCN = {
     onboarding_userscript_ext:
         "Requires a userscript manager such as Tampermonkey or Violentmonkey.",
     onboarding_userscript_migrate:
-        "If you previously installed the legacy embyToLocalPlayer script, switch to kiseki.user.js and disable the old one to avoid duplicate triggers.",
+        "If you previously installed the legacy etlp userscript, switch to kiseki.user.js and disable the old one to avoid duplicate triggers.",
     onboarding_sync_title: "Optional sync services",
     onboarding_sync_desc:
         "Handing browser playback to your local player is already enough; connect sync only when you want progress tracked automatically.",

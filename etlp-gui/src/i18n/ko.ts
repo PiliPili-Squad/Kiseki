@@ -4,6 +4,7 @@ export const ko: typeof zhCN = {
     ...zhCN,
     ov_recent_sync: "최근 동기화",
     ov_recent_sync_clear: "지우기",
+    ov_recent_sync_clear_failed: "Failed to clear recent sync history",
     ov_recent_sync_empty: "최근 동기화 활동 없음",
     ov_recent_sync_completed: "시청 완료 동기화",
     ov_recent_sync_backfill: "기록 백필",
@@ -23,22 +24,6 @@ export const ko: typeof zhCN = {
 
     // App
     app_name: "Kiseki",
-
-    // Nav
-    nav_overview: "개요",
-    nav_player: "플레이어",
-    nav_version_prefer: "버전",
-    nav_network: "네트워크",
-    nav_config: "설정 파일",
-    nav_system: "시스템",
-    nav_logs: "로그",
-    nav_sec_play: "재생",
-    nav_sec_settings: "설정",
-    nav_sec_sync: "동기화",
-    nav_bangumi: "Bangumi",
-    nav_trakt: "Trakt",
-    nav_sec_debug: "디버그",
-    nav_download: "다운로드",
 
     // Common
     add: "추가",
@@ -218,30 +203,17 @@ export const ko: typeof zhCN = {
     sys_trakt: "Trakt.tv 스크로블링",
     sys_trakt_sync_note:
         '재생이 끝나면 시청 기록이 자동으로 Trakt에 동기화됩니다. 약 80% 이상에 도달하면 에피소드를 시청 완료로 표시하고, 그 미만이면 표시하지 않습니다. 같은 시즌에서 미디어 서버에 이미 시청 완료된 다른 에피소드도 표시되며, 이미 있는 항목은 중복되지 않습니다. 80% 미만이면 위치가 기억되어 나중에 이어 볼 수 있고 다음 에피소드가 "계속 시청"에 표시됩니다. 같은 에피소드를 다시 보면 다시 기록됩니다 — 짧은 간격을 허용할지는 아래 "중복 허용" 스위치로 제어합니다.',
-    sys_trakt_dashboard: "Trakt 대시보드 열기",
     sys_trakt_enabled: "Trakt 동기화 켜기",
     sys_trakt_enabled_desc: "끄면 시청 데이터가 Trakt로 동기화되지 않습니다",
-    sys_trakt_setup_title: "설정",
-    sys_trakt_setup_step1:
-        "1. Trakt Client ID를 입력하세요(새 PKCE 앱은 Client Secret을 비워 두면 됩니다. 기존 앱이나 호환 공개 자격 증명은 둘 다 입력). Trakt에서 앱 만들기: ",
-    sys_trakt_setup_link: "trakt.tv/oauth/applications",
-    sys_trakt_setup_step2:
-        '2. 앱을 만들 때 "Redirect uri" 항목에 아래 주소를 입력하세요(시크릿 없는 PKCE 인증에 필요하며, Client Secret을 사용하는 기기 코드 인증에서는 일치할 필요가 없습니다):',
-    sys_trakt_setup_step3:
-        '3. 아래 설정을 입력한 뒤 오른쪽 상단의 "인증 갱신"을 클릭하고 열리는 페이지에서 승인하면 로그인이 완료됩니다.',
-    sys_trakt_setup_copy: "복사",
-    sys_trakt_setup_copied: "리다이렉트 URI를 복사했습니다",
     sys_trakt_setup_copy_failed: "복사에 실패했습니다 — 수동으로 선택하여 복사하세요",
     sys_trakt_id: "클라이언트 ID",
-    sys_trakt_id_desc: "trakt.tv에서 앱을 만든 후 얻습니다 — 비우면 비활성화됩니다",
-    sys_trakt_id_placeholder: "비우면 Trakt가 비활성화됩니다",
+    sys_trakt_id_desc:
+        "선택 사항: 비워 두면 Kiseki 내장 로그인을 사용하며, 직접 등록한 Trakt 앱을 쓸 때만 입력하세요",
+    sys_trakt_id_placeholder: "선택 사항: 직접 등록한 Trakt 앱의 Client ID",
     sys_trakt_secret: "클라이언트 시크릿",
     sys_trakt_secret_desc:
-        "선택 사항: 새 PKCE 앱은 비워 두세요. 입력하면 기존 기기 코드 인증을 사용합니다",
-    sys_trakt_secret_placeholder: "선택 사항(PKCE 앱은 비워 두기)",
-    sys_trakt_user: "사용자 이름",
-    sys_trakt_user_desc: "Trakt 사용자 이름 (표시 닉네임 아님)",
-    sys_trakt_user_placeholder: "예: your_trakt_user",
+        "선택 사항: 직접 등록한 기밀(confidential) Trakt 앱을 쓸 때만 입력. 비워 두면 키 없는 기기 코드 로그인을 사용합니다",
+    sys_trakt_secret_placeholder: "선택 사항: 직접 등록한 앱의 Client Secret",
     sys_trakt_host: "호스트 활성화",
     sys_trakt_host_desc:
         '쉼표로 구분된 호스트 키워드, 비우면 비활성화；예: emby.local, 192.168.1；"." 만 입력하면 전체 활성화',
@@ -398,12 +370,9 @@ export const ko: typeof zhCN = {
     sys_privacy: "개인정보",
     sys_no_progress: "진행률 보고 비활성화",
     sys_no_progress_desc: "Emby/Jellyfin 서버에 재생 진행률을 보고하지 않습니다",
-    sys_accent: "강조 색상",
-    sys_accent_desc: "UI 강조 색상 — 버튼, 활성 상태, 배지에 영향을 줍니다",
-    sys_accent_auto: "테마 따르기",
     sys_brand_logo: "브랜드 영역 표시",
     sys_brand_logo_desc:
-        "끄면 탭 위의 브랜드 로고와 이름을 숨기고 메뉴가 자동으로 위로 이동합니다",
+        "끄면 상단 바의 Kiseki 아이콘 옆 브랜드 이름 텍스트를 숨깁니다. 아이콘 자체는 로컬 서비스 토글 버튼입니다",
     sys_brand_name: "브랜드 이름",
     sys_brand_name_desc: "비워 두면 내장된 다국어 브랜드 이름을 자동으로 사용합니다",
     sys_app_icon: "사용자 지정 아이콘",
@@ -417,16 +386,10 @@ export const ko: typeof zhCN = {
         "이미지 해상도가 너무 낮습니다({size}). 최소 512x512가 필요합니다",
     sys_app_icon_invalid: "유효한 PNG 이미지를 선택하세요",
     sys_ui_style: "시각 스타일",
-    sys_ui_style_desc: "기본 제공 플랫 다크 색상 팔레트 중에서 선택",
+    sys_ui_style_desc: "Kiseki 브랜드 기본 스타일 (기존 12개 테마도 계속 사용 가능)",
     sys_ui_style_classic: "Obsidian",
     sys_ui_style_charcoal: "Charcoal",
     sys_ui_style_slate: "Slate",
-    sys_accent_nav: "사이드바 선택 항목 강조색 사용",
-    sys_accent_nav_desc:
-        "켜면 선택된 사이드바 항목을 중립 배경 대신 강조색으로 표시합니다",
-    sys_material_opacity: "재질 강도",
-    sys_material_opacity_desc:
-        "0%는 창 기본색과 어우러지고, 100%는 가장 단단한 패널 재질을 표시합니다",
     sys_live_backdrop: "실시간 배경 흐림",
     sys_live_backdrop_desc:
         "끄면 안정적인 스크롤을 위해 정적 재질을 사용합니다. 켜면 창 뒤의 내용을 실제로 흐리게 처리하므로 더 높은 성능이 필요합니다",
@@ -605,6 +568,8 @@ export const ko: typeof zhCN = {
         "Only needed if you want to use an app you registered on trakt.tv",
     trakt_invalid_client:
         "This Client ID is no longer valid — switch to the built-in Kiseki login in one click.",
+    trakt_invalid_client_custom:
+        "This Client ID is no longer valid — check the Client ID and Client Secret of your own Trakt app under Advanced.",
     trakt_no_client:
         "This build ships without a Trakt Client ID; enter your own app Client ID here.",
     trakt_attribution: "Kiseki uses Trakt but is not endorsed or certified by Trakt.",
@@ -639,7 +604,7 @@ export const ko: typeof zhCN = {
     onboarding_userscript_ext:
         "Requires a userscript manager such as Tampermonkey or Violentmonkey.",
     onboarding_userscript_migrate:
-        "If you previously installed the legacy embyToLocalPlayer script, switch to kiseki.user.js and disable the old one to avoid duplicate triggers.",
+        "If you previously installed the legacy etlp userscript, switch to kiseki.user.js and disable the old one to avoid duplicate triggers.",
     onboarding_sync_title: "Optional sync services",
     onboarding_sync_desc:
         "Handing browser playback to your local player is already enough; connect sync only when you want progress tracked automatically.",
