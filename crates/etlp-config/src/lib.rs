@@ -310,6 +310,16 @@ impl SyncNotifyMode {
     }
 }
 
+/// Default number of recent sync records kept when local persistence is on.
+///
+/// `0` in the config means "unlimited", so this is only the fallback used when
+/// the key is absent.
+pub const DEFAULT_RECENT_SYNC_LIMIT: usize = 100;
+
+fn default_recent_sync_limit() -> usize {
+    DEFAULT_RECENT_SYNC_LIMIT
+}
+
 /// `[gui]` section — download and cache options.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -340,6 +350,21 @@ pub struct GuiSection {
     pub autostart: bool,
     /// Controls desktop notification emission for Bangumi / Trakt sync results.
     pub sync_notify_mode: SyncNotifyMode,
+    /// Whether the first-run onboarding flow has been completed (or skipped).
+    /// Defaults to `false` so brand-new installs see the onboarding once; users
+    /// upgrading from an older version already have `player.exe` configured and
+    /// are never interrupted, because the onboarding gate also requires an empty
+    /// `player.exe`.
+    #[serde(default)]
+    pub onboarding_completed: bool,
+    /// Persist recent sync records to the local data directory so the Overview
+    /// list survives restarts and upgrades. Defaults to enabled.
+    #[serde(default = "default_true")]
+    pub persist_recent_syncs: bool,
+    /// Maximum number of persisted recent sync records. `0` means unlimited —
+    /// no artificial upper bound is applied.
+    #[serde(default = "default_recent_sync_limit")]
+    pub recent_sync_limit: usize,
 }
 
 impl Default for GuiSection {
@@ -353,6 +378,9 @@ impl Default for GuiSection {
             update_channel: None,
             autostart: false,
             sync_notify_mode: SyncNotifyMode::default(),
+            onboarding_completed: false,
+            persist_recent_syncs: true,
+            recent_sync_limit: DEFAULT_RECENT_SYNC_LIMIT,
         }
     }
 }
@@ -381,6 +409,15 @@ pub const DEFAULT_DUPLICATE_THROTTLE_SECS: u64 = 300;
 fn default_duplicate_throttle_secs() -> u64 {
     DEFAULT_DUPLICATE_THROTTLE_SECS
 }
+
+/// Public Trakt `Client ID` baked in at build time.
+///
+/// Official release builds inject `KISEKI_TRAKT_CLIENT_ID` so users can
+/// authorize Kiseki against Trakt without registering their own API
+/// application. Builds without the environment variable resolve to `None` and
+/// keep working as long as the user supplies a personal `client_id`.
+pub const TRAKT_BUILTIN_CLIENT_ID: Option<&str> =
+    option_env!("KISEKI_TRAKT_CLIENT_ID");
 
 /// `[trakt]` section — Trakt.tv scrobble integration.
 #[derive(Debug, Clone, Deserialize)]
@@ -423,6 +460,37 @@ impl TraktSection {
                 MAX_DUPLICATE_THROTTLE_SECS,
             ),
         )
+    }
+
+    /// Effective Trakt `Client ID`: the user-configured value when non-empty,
+    /// otherwise the compile-time built-in [`TRAKT_BUILTIN_CLIENT_ID`].
+    ///
+    /// Returns `None` when neither source is available, which lets callers skip
+    /// Trakt work instead of issuing requests with an empty API key.
+    #[must_use]
+    pub fn effective_client_id(&self) -> Option<&str> {
+        let configured = self.client_id.trim();
+        if !configured.is_empty() {
+            return Some(configured);
+        }
+        TRAKT_BUILTIN_CLIENT_ID
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Whether this build carries a usable built-in Trakt `Client ID`.
+    #[must_use]
+    pub fn has_builtin_client_id() -> bool {
+        TRAKT_BUILTIN_CLIENT_ID
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty())
+    }
+
+    /// Whether the user configured a personal `Client ID` (legacy/app-owner
+    /// setup) rather than relying on the built-in one.
+    #[must_use]
+    pub fn using_custom_client_id(&self) -> bool {
+        !self.client_id.trim().is_empty()
     }
 }
 
@@ -501,6 +569,17 @@ pub enum DatePreference {
     /// Prefer the canonical air date from TMDB; fall back to the media server
     /// when absent or when the item has no TMDB ID.
     Tmdb,
+}
+
+impl DatePreference {
+    /// Stable TOML/diagnostic string representation (`"emby"` / `"tmdb"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Emby => "emby",
+            Self::Tmdb => "tmdb",
+        }
+    }
 }
 
 /// `[bangumi]` section — bgm.tv integration.
@@ -1408,6 +1487,103 @@ dst = 'F:\media'
             assert_eq!(cfg.gui.sync_notify_mode, expected);
             assert_eq!(cfg.gui.sync_notify_mode.as_str(), raw);
         }
+
+        Ok(())
+    }
+
+    #[test]
+    fn gui_persistence_and_onboarding_defaults()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        // An old config without any of the new keys must fall back to the
+        // documented defaults: onboarding pending, persistence on, limit 100.
+        write_config(dir.path(), "config.toml", "[gui]\ncheck_update = true\n");
+        let cfg = Config::load_from_dir(dir.path())?;
+        assert!(!cfg.gui.onboarding_completed);
+        assert!(cfg.gui.persist_recent_syncs);
+        assert_eq!(cfg.gui.recent_sync_limit, DEFAULT_RECENT_SYNC_LIMIT);
+        assert_eq!(cfg.gui.recent_sync_limit, 100);
+
+        let defaults = GuiSection::default();
+        assert!(!defaults.onboarding_completed);
+        assert!(defaults.persist_recent_syncs);
+        assert_eq!(defaults.recent_sync_limit, DEFAULT_RECENT_SYNC_LIMIT);
+
+        Ok(())
+    }
+
+    #[test]
+    fn gui_persistence_parses_zero_limit_as_unlimited()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        write_config(
+            dir.path(),
+            "config.toml",
+            "[gui]\n\
+             onboarding_completed = true\n\
+             persist_recent_syncs = false\n\
+             recent_sync_limit = 0\n",
+        );
+        let cfg = Config::load_from_dir(dir.path())?;
+        assert!(cfg.gui.onboarding_completed);
+        assert!(!cfg.gui.persist_recent_syncs);
+        // `0` means unlimited and must survive the load boundary untouched.
+        assert_eq!(cfg.gui.recent_sync_limit, 0);
+
+        // No artificial upper bound: a very large positive limit is preserved.
+        write_config(
+            dir.path(),
+            "config.toml",
+            "[gui]\nrecent_sync_limit = 100000\n",
+        );
+        let cfg = Config::load_from_dir(dir.path())?;
+        assert_eq!(cfg.gui.recent_sync_limit, 100_000);
+
+        Ok(())
+    }
+
+    #[test]
+    fn trakt_effective_client_id_prefers_configured_value() {
+        let mut trakt = TraktSection::default();
+        assert!(!trakt.using_custom_client_id());
+        // With no configured value the built-in constant decides the outcome.
+        let builtin = TRAKT_BUILTIN_CLIENT_ID
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        assert_eq!(trakt.effective_client_id(), builtin);
+        assert_eq!(TraktSection::has_builtin_client_id(), builtin.is_some());
+
+        trakt.client_id = "  my-app-id  ".to_owned();
+        assert!(trakt.using_custom_client_id());
+        assert_eq!(trakt.effective_client_id(), Some("my-app-id"));
+
+        // Whitespace-only values are treated as unset so the built-in ID (when
+        // compiled in) still applies.
+        trakt.client_id = "   ".to_owned();
+        assert!(!trakt.using_custom_client_id());
+        assert_eq!(trakt.effective_client_id(), builtin);
+    }
+
+    #[test]
+    fn trakt_section_keeps_legacy_fields_deserializable()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        write_config(
+            dir.path(),
+            "config.toml",
+            "[trakt]\n\
+             client_id = \"legacy-id\"\n\
+             client_secret = \"legacy-secret\"\n\
+             user_name = \"legacy-user\"\n\
+             redirect_uri = \"http://localhost:58000/trakt_auth\"\n",
+        );
+        let cfg = Config::load_from_dir(dir.path())?;
+        assert_eq!(cfg.trakt.client_id, "legacy-id");
+        assert_eq!(cfg.trakt.client_secret, "legacy-secret");
+        assert_eq!(cfg.trakt.user_name, "legacy-user");
+        assert_eq!(cfg.trakt.redirect_uri, "http://localhost:58000/trakt_auth");
+        assert!(cfg.trakt.using_custom_client_id());
+        assert_eq!(cfg.trakt.effective_client_id(), Some("legacy-id"));
 
         Ok(())
     }

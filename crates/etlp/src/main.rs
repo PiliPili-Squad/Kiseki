@@ -262,14 +262,22 @@ async fn run_trakt_auth(
         .or_else(|_| Config::load_from_dir(std::path::Path::new(".")))
         .ok();
 
-    let client_id = config
-        .as_ref()
-        .map(|c| c.trakt.client_id.trim().to_owned())
+    // Client ID precedence: explicit `TRAKT_CLIENT_ID` env var for CLI usage
+    // first, then the effective configured/built-in value from `[trakt]`.
+    let client_id = std::env::var("TRAKT_CLIENT_ID")
+        .ok()
+        .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
-        .or_else(|| std::env::var("TRAKT_CLIENT_ID").ok())
+        .or_else(|| {
+            config
+                .as_ref()
+                .and_then(|c| c.trakt.effective_client_id())
+                .map(str::to_owned)
+        })
         .ok_or(
-            "trakt client_id required (set in config [trakt].client_id or \
-             TRAKT_CLIENT_ID env var)",
+            "trakt client_id required (set TRAKT_CLIENT_ID env var, \
+             [trakt].client_id in config, or use a build with the built-in \
+             Kiseki Client ID)",
         )?;
 
     let client_secret = config
@@ -284,6 +292,9 @@ async fn run_trakt_auth(
         })
         .unwrap_or_default();
 
+    // Legacy `[trakt].user_name`, forwarded for backwards compatibility only:
+    // history lookups target the authorized account (`users/me/...`), so an
+    // empty value is perfectly valid.
     let user_name = config
         .as_ref()
         .map(|c| c.trakt.user_name.clone())

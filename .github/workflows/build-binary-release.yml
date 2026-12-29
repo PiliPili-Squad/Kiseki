@@ -84,6 +84,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KISEKI_TRAKT_CLIENT_ID: ${{ secrets.KISEKI_TRAKT_CLIENT_ID }}
         run: |
           set -euo pipefail
           bash scripts/build-macos-binary.sh --arch arm64
@@ -96,6 +97,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KISEKI_TRAKT_CLIENT_ID: ${{ secrets.KISEKI_TRAKT_CLIENT_ID }}
         run: |
           set -euo pipefail
           bash scripts/build-${{ matrix.platform }}-binary.sh --arch ${{ matrix.arch }}

@@ -118,6 +118,7 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ""
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KISEKI_TRAKT_CLIENT_ID: ${{ secrets.KISEKI_TRAKT_CLIENT_ID }}
         run: |
           set -euo pipefail
           mkdir -p dist/release dist/meta
@@ -165,6 +166,7 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ""
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KISEKI_TRAKT_CLIENT_ID: ${{ secrets.KISEKI_TRAKT_CLIENT_ID }}
         run: |
           set -euo pipefail
           ${{ matrix.script }}

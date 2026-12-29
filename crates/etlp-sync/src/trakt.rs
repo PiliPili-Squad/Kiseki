@@ -67,6 +67,19 @@ pub struct DeviceCodeResponse {
     pub interval: u64,
 }
 
+/// The authenticated Trakt account, resolved from `GET /users/settings`.
+///
+/// Used to display the connected username without asking the user to type
+/// their own Trakt login name into the configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TraktUserProfile {
+    /// Trakt login name (`user.username`).
+    pub username: String,
+    /// URL slug (`user.ids.slug`) when Trakt returns one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slug: Option<String>,
+}
+
 // ── Sync history payloads ─────────────────────────────────────────────────────
 
 /// The kind of item to add to Trakt history.
@@ -403,6 +416,17 @@ impl TraktApi {
 
     fn auth_url(&self, path: &str) -> String {
         format!("{}/{}", self.auth_base_url.trim_end_matches('/'), path)
+    }
+
+    /// Legacy configured Trakt username (`[trakt].user_name`).
+    ///
+    /// Watch-history lookups always address the authenticated account through
+    /// `users/me/...`, so this value is never interpolated into an API path any
+    /// more. It is retained for diagnostics and backwards-compatible
+    /// construction, and may legitimately be empty.
+    #[must_use]
+    pub fn legacy_user_id(&self) -> &str {
+        &self.user_id
     }
 
     fn trimmed_client_secret(&self) -> Option<&str> {
@@ -918,7 +942,54 @@ impl TraktApi {
         serde_json::from_str(&body).map_err(SyncError::Json)
     }
 
-    /// Query a user's watch history for a specific item.
+    /// Fetch the authenticated account's profile via `GET /users/settings`.
+    ///
+    /// Returns the login name and URL slug of the account the current access
+    /// token belongs to. Fails with
+    /// [`SyncError::MissingField`] when the response carries no username so
+    /// callers can fall back to a plain "connected" label.
+    pub async fn get_user_settings(&self) -> Result<TraktUserProfile> {
+        let resp = crate::curl::send_logged(
+            DOMAIN,
+            self.http
+                .get(self.url("users/settings"))
+                .headers(self.auth_headers()),
+        )
+        .await?;
+
+        let (status, body) = crate::curl::read_logged(DOMAIN, resp).await?;
+        if !status.is_success() {
+            return Err(SyncError::Api {
+                status: status.as_u16(),
+                body,
+            });
+        }
+        let value: serde_json::Value =
+            serde_json::from_str(&body).map_err(SyncError::Json)?;
+        let user = value.get("user");
+        let username = user
+            .and_then(|u| u.get("username"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or(SyncError::MissingField {
+                field: "user.username",
+            })?
+            .to_owned();
+        let slug = user
+            .and_then(|u| u.get("ids"))
+            .and_then(|ids| ids.get("slug"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        Ok(TraktUserProfile { username, slug })
+    }
+
+    /// Query the authenticated user's watch history for a specific item.
+    ///
+    /// Always targets `users/me/history/{item_type}s/{trakt_id}` so the
+    /// configured `[trakt].user_name` is neither required nor interpolated.
     ///
     /// `item_type` is `"movie"`, `"episode"`, `"show"`, or `"season"`.
     /// `trakt_id` is the numeric Trakt ID.
@@ -927,10 +998,7 @@ impl TraktApi {
         item_type: &str,
         trakt_id: u64,
     ) -> Result<Vec<serde_json::Value>> {
-        let path = format!(
-            "users/{}/history/{}s/{}",
-            self.user_id, item_type, trakt_id
-        );
+        let path = format!("users/me/history/{}s/{}", item_type, trakt_id);
         let resp = crate::curl::send_logged(
             DOMAIN,
             self.http.get(self.url(&path)).headers(self.auth_headers()),
@@ -1643,6 +1711,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn secret_less_refresh_succeeds_without_user_name()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let server = MockServer::start().await;
+        let new_tok = TraktToken {
+            access_token: "builtin_acc".into(),
+            token_type: "Bearer".into(),
+            expires_in: 86_400,
+            refresh_token: "builtin_ref".into(),
+            created_at: 1_000_000,
+        };
+        // The device-code (secret-less, username-less) client must refresh
+        // with only `refresh_token` + `client_id` + `grant_type`.
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(wiremock::matchers::body_json(serde_json::json!({
+                "refresh_token": "ref456",
+                "client_id": "cid",
+                "grant_type": "refresh_token",
+            })))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::to_value(&new_tok)?),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let tmp = NamedTempFile::new()?;
+        let mut api = TraktApi::new(
+            "cid",
+            "",
+            "",
+            tmp.path(),
+            server.uri(),
+            crate::SyncProxy::default(),
+        )?;
+        api.token = Some(test_token());
+        api.refresh_token().await?;
+        assert_eq!(
+            api.token.as_ref().map(|t| t.access_token.as_str()),
+            Some("builtin_acc")
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn poll_device_token_omits_client_secret_when_empty() {
         let server = MockServer::start().await;
         let tok = test_token();
@@ -2105,13 +2219,14 @@ mod tests {
     async fn get_watch_history_returns_list() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .and(path("/users/user1/history/movies/42"))
+            .and(path("/users/me/history/movies/42"))
             .respond_with(ResponseTemplate::new(200).set_body_json(
                 serde_json::json!([
                     { "id": 1, "watched_at": "2024-01-01T00:00:00Z",
                       "action": "watch", "type": "movie" }
                 ]),
             ))
+            .expect(1)
             .mount(&server)
             .await;
 
@@ -2125,7 +2240,7 @@ mod tests {
     async fn get_watch_history_returns_empty_on_404() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .and(path("/users/user1/history/movies/99"))
+            .and(path("/users/me/history/movies/99"))
             .respond_with(ResponseTemplate::new(404))
             .mount(&server)
             .await;
@@ -2134,6 +2249,144 @@ mod tests {
         api.token = Some(test_token());
         let hist = api.get_watch_history("movie", 99).await.unwrap();
         assert!(hist.is_empty());
+    }
+
+    #[tokio::test]
+    async fn get_watch_history_uses_me_even_with_empty_user_name()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let server = MockServer::start().await;
+        // The legacy per-user path must never be requested.
+        Mock::given(method("GET"))
+            .and(path("/users//history/episodes/7"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/users/me/history/episodes/7"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!([
+                    { "id": 3, "watched_at": "2025-02-02T00:00:00Z",
+                      "action": "watch", "type": "episode" }
+                ]),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let tmp = NamedTempFile::new()?;
+        let mut api = TraktApi::new(
+            "cid",
+            "",
+            "",
+            tmp.path(),
+            server.uri(),
+            crate::SyncProxy::default(),
+        )?;
+        api.token = Some(test_token());
+        assert!(api.legacy_user_id().is_empty());
+        let hist = api.get_watch_history("episode", 7).await?;
+        assert_eq!(hist.len(), 1);
+        Ok(())
+    }
+
+    // ── get_user_settings ─────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn get_user_settings_parses_username_and_slug()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/users/settings"))
+            .and(wiremock::matchers::header("authorization", "Bearer acc123"))
+            .and(wiremock::matchers::header("trakt-api-key", "cid"))
+            .and(wiremock::matchers::header("trakt-api-version", "2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({
+                    "user": {
+                        "username": "kiseki-tester",
+                        "private": false,
+                        "ids": { "slug": "kiseki-tester", "uuid": "abc" }
+                    },
+                    "account": { "timezone": "Asia/Shanghai" }
+                }),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let mut api = make_api(&server).await;
+        api.token = Some(test_token());
+        let profile = api.get_user_settings().await?;
+        assert_eq!(
+            profile,
+            TraktUserProfile {
+                username: "kiseki-tester".to_owned(),
+                slug: Some("kiseki-tester".to_owned()),
+            }
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn get_user_settings_tolerates_missing_slug()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/users/settings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({ "user": { "username": "  solo  " } }),
+            ))
+            .mount(&server)
+            .await;
+
+        let mut api = make_api(&server).await;
+        api.token = Some(test_token());
+        let profile = api.get_user_settings().await?;
+        assert_eq!(profile.username, "solo");
+        assert_eq!(profile.slug, None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn get_user_settings_errors_without_username()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/users/settings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({ "user": { "private": false } }),
+            ))
+            .mount(&server)
+            .await;
+
+        let mut api = make_api(&server).await;
+        api.token = Some(test_token());
+        let err = api.get_user_settings().await.err();
+        assert!(matches!(
+            err,
+            Some(SyncError::MissingField {
+                field: "user.username"
+            })
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn get_user_settings_surfaces_api_errors()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/users/settings"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+
+        let mut api = make_api(&server).await;
+        api.token = Some(test_token());
+        let err = api.get_user_settings().await.err();
+        assert!(matches!(err, Some(SyncError::Api { status: 401, .. })));
+        Ok(())
     }
 
     // ── id_lookup ─────────────────────────────────────────────────────────────
@@ -2248,7 +2501,7 @@ mod tests {
         let server = MockServer::start().await;
         // History check returns existing entry.
         Mock::given(method("GET"))
-            .and(path("/users/user1/history/episodes/7"))
+            .and(path("/users/me/history/episodes/7"))
             .respond_with(ResponseTemplate::new(200).set_body_json(
                 serde_json::json!([{ "id": 99, "watched_at": "2024-01-01T00:00:00Z" }]),
             ))

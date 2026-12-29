@@ -103,7 +103,7 @@ async fn trakt_auth_with_base_url(
 ) -> (StatusCode, String) {
     let Some(code) = q.code.as_deref().map(str::trim).filter(|s| !s.is_empty())
     else {
-        return (StatusCode::OK, "etlp: trakt auth – no code".to_owned());
+        return (StatusCode::OK, "Kiseki: trakt auth – no code".to_owned());
     };
     info!("trakt_auth: exchanging code");
 
@@ -114,11 +114,17 @@ async fn trakt_auth_with_base_url(
                 tracing::warn!("trakt_auth: config lock poisoned: {e}");
                 return (
                     StatusCode::OK,
-                    "etlp: trakt auth – config error".to_owned(),
+                    "Kiseki: trakt auth – config error".to_owned(),
                 );
             }
         };
-        let id = cfg.trakt.client_id.trim().to_owned();
+        // Prefer a user-configured Client ID, falling back to the built-in
+        // public one compiled into official builds.
+        let id = cfg
+            .trakt
+            .effective_client_id()
+            .unwrap_or_default()
+            .to_owned();
         let secret = cfg.trakt.client_secret.trim().to_owned();
         let uri = etlp_config::trakt_redirect_uri(cfg.server.listen_port);
         let path = state.working_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
@@ -134,7 +140,7 @@ async fn trakt_auth_with_base_url(
         tracing::warn!("trakt_auth: [trakt] client_id missing");
         return (
             StatusCode::OK,
-            "etlp: trakt auth – credentials not configured".to_owned(),
+            "Kiseki: trakt auth – credentials not configured".to_owned(),
         );
     }
 
@@ -152,7 +158,7 @@ async fn trakt_auth_with_base_url(
                 );
                 return (
                     StatusCode::OK,
-                    "etlp: trakt auth – invalid or expired state".to_owned(),
+                    "Kiseki: trakt auth – invalid or expired state".to_owned(),
                 );
             };
             Some(entry)
@@ -164,7 +170,7 @@ async fn trakt_auth_with_base_url(
                 );
                 return (
                     StatusCode::OK,
-                    "etlp: trakt auth – missing state".to_owned(),
+                    "Kiseki: trakt auth – missing state".to_owned(),
                 );
             }
             None
@@ -194,20 +200,23 @@ async fn trakt_auth_with_base_url(
             match result {
                 Ok(_) => {
                     info!("trakt_auth: token saved");
-                    (StatusCode::OK, "etlp: trakt auth success".to_owned())
+                    (StatusCode::OK, "Kiseki: trakt auth success".to_owned())
                 }
                 Err(e) => {
                     tracing::warn!("trakt_auth: token exchange failed: {e}");
                     (
                         StatusCode::OK,
-                        "etlp: trakt auth – exchange failed".to_owned(),
+                        "Kiseki: trakt auth – exchange failed".to_owned(),
                     )
                 }
             }
         }
         Err(e) => {
             tracing::warn!("trakt_auth: TraktApi::new failed: {e}");
-            (StatusCode::OK, "etlp: trakt auth – init failed".to_owned())
+            (
+                StatusCode::OK,
+                "Kiseki: trakt auth – init failed".to_owned(),
+            )
         }
     }
 }
@@ -655,7 +664,7 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, "etlp: trakt auth success");
+        assert_eq!(body, "Kiseki: trakt auth success");
 
         let token_path =
             state.working_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
@@ -783,7 +792,7 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, "etlp: trakt auth success");
+        assert_eq!(body, "Kiseki: trakt auth success");
         let token_path =
             state.working_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
         assert!(token_path.exists());

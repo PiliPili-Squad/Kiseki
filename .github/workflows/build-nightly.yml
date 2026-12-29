@@ -172,6 +172,7 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ""
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KISEKI_TRAKT_CLIENT_ID: ${{ secrets.KISEKI_TRAKT_CLIENT_ID }}
         run: |
           set -euo pipefail
           SHORT_SHA="${GITHUB_SHA:0:7}"
@@ -232,6 +233,7 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ""
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KISEKI_TRAKT_CLIENT_ID: ${{ secrets.KISEKI_TRAKT_CLIENT_ID }}
         run: |
           set -euo pipefail
           SHORT_SHA="${GITHUB_SHA:0:7}"

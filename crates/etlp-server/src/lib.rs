@@ -18,6 +18,7 @@ pub use error::{Result, ServerError};
 pub use router::build_router;
 pub use state::{AppState, SharedState};
 pub use sync_notify::{
-    FormattedNotification, SyncBatchSummary, SyncNotifySender, SyncOutcome,
-    SyncPlatform, SyncPlatformResult, SyncRecord,
+    BangumiSyncDiagnostic, FormattedNotification, SyncBatchSummary,
+    SyncNotifySender, SyncOutcome, SyncPlatform, SyncPlatformResult,
+    SyncRecord, seed_next_record_id,
 };
