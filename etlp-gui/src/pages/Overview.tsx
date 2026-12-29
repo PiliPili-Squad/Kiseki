@@ -119,6 +119,24 @@ function platformLabel(p: SyncPlatform): string {
     return p === "bangumi" ? "BGM" : "Trakt";
 }
 
+/// Resolve the v2 episode range (`E1–6`) shown on a record's backfill chip
+/// from the per-platform outcomes. Prefer the outcome whose backfill count
+/// matches the record-level total (BGM/Trakt may backfill different amounts).
+function recordBackfillRange(rec: SyncRecord): string | null {
+    if (rec.backfill_count <= 0) return null;
+    let fallback: string | null = null;
+    for (const r of rec.results) {
+        const o = r.outcome;
+        if (o.kind !== "succeeded" && o.kind !== "partial") continue;
+        const summary = o.backfill_summary?.trim();
+        if (!summary) continue;
+        const range = summary.replace(/E(\d+)\s*[–-]\s*E?(\d+)/g, "E$1–$2");
+        if (o.backfill_count === rec.backfill_count) return range;
+        if (fallback === null) fallback = range;
+    }
+    return fallback;
+}
+
 function recordHasFailure(rec: SyncRecord): boolean {
     return rec.results.some(
         (r) => r.outcome.kind === "failed" || r.outcome.kind === "partial",
@@ -513,6 +531,7 @@ export default function Overview({
                             : rec.season_label && watchedToken
                               ? `${rec.season_label} ${watchedToken}`
                               : rec.season_label || watchedToken;
+                        const backfillRange = recordBackfillRange(rec);
 
                         // Multiple Bangumi subjects: the first stays inline, the
                         // rest collapse into the backfill drawer.
@@ -545,8 +564,14 @@ export default function Overview({
                                             )}
                                             {rec.backfill_count > 0 && (
                                                 <span className="ep-chip dim">
-                                                    {t("ov_recent_sync_plus_eps", {
-                                                        count: String(rec.backfill_count),
+                                                    {t("ov_recent_sync_backfill_eps", {
+                                                        range:
+                                                            backfillRange ??
+                                                            t("ov_recent_sync_plus_eps", {
+                                                                count: String(
+                                                                    rec.backfill_count,
+                                                                ),
+                                                            }).replace(/^\+\s*/, ""),
                                                     })}
                                                 </span>
                                             )}

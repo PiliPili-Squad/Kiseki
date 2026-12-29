@@ -14,6 +14,7 @@ export const uk: typeof zhCN = {
         "Відкрити зіставлення ID Bangumi, щоб додати правило",
     ov_recent_sync_multi_bgm: "{count} записів Bangumi",
     ov_recent_sync_movie: "Фільм",
+    ov_recent_sync_backfill_eps: "Доповнено {range}",
     ov_recent_sync_plus_eps: "+{count} сер.",
     sys_notifications: "Сповіщення",
     sys_sync_notify_mode: "Сповіщення про результати синхронізації",

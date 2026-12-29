@@ -13,6 +13,7 @@ export const ja: typeof zhCN = {
     ov_recent_sync_open_mapping_tip: "Bangumi ID マッピングを開いてルールを追加",
     ov_recent_sync_multi_bgm: "{count} 件の Bangumi 項目",
     ov_recent_sync_movie: "映画",
+    ov_recent_sync_backfill_eps: "補完 {range}",
     ov_recent_sync_plus_eps: "+{count} 話",
     sys_notifications: "通知",
     sys_sync_notify_mode: "同期結果の通知",

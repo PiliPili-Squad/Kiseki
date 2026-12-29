@@ -13,6 +13,7 @@ export const id: typeof zhCN = {
     ov_recent_sync_open_mapping_tip: "Buka pemetaan ID Bangumi untuk menambahkan aturan",
     ov_recent_sync_multi_bgm: "{count} entri Bangumi",
     ov_recent_sync_movie: "Film",
+    ov_recent_sync_backfill_eps: "Diisi ulang {range}",
     ov_recent_sync_plus_eps: "+{count} ep.",
     sys_notifications: "Notifikasi",
     sys_sync_notify_mode: "Notifikasi Hasil Sinkronisasi",

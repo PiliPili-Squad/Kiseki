@@ -13,6 +13,7 @@ export const th: typeof zhCN = {
     ov_recent_sync_open_mapping_tip: "เปิดการจับคู่ ID ของ Bangumi เพื่อเพิ่มกฎ",
     ov_recent_sync_multi_bgm: "{count} รายการ Bangumi",
     ov_recent_sync_movie: "ภาพยนตร์",
+    ov_recent_sync_backfill_eps: "ซิงค์ย้อนหลัง {range}",
     ov_recent_sync_plus_eps: "+{count} ตอน",
     sys_notifications: "การแจ้งเตือน",
     sys_sync_notify_mode: "การแจ้งเตือนผลการซิงค์",

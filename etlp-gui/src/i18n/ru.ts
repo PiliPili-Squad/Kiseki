@@ -14,6 +14,7 @@ export const ru: typeof zhCN = {
         "Открыть сопоставление ID Bangumi для добавления правила",
     ov_recent_sync_multi_bgm: "{count} записей Bangumi",
     ov_recent_sync_movie: "Фильм",
+    ov_recent_sync_backfill_eps: "Дозаполнено {range}",
     ov_recent_sync_plus_eps: "+{count} сер.",
     sys_notifications: "Уведомления",
     sys_sync_notify_mode: "Уведомления о результатах синхронизации",

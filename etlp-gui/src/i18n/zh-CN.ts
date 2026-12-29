@@ -41,6 +41,7 @@ export const zhCN = {
     ov_recent_sync_open_mapping_tip: "前往 Bangumi ID 映射添加规则",
     ov_recent_sync_multi_bgm: "命中 {count} 个 Bangumi 条目",
     ov_recent_sync_movie: "电影",
+    ov_recent_sync_backfill_eps: "回补 {range}",
     ov_recent_sync_plus_eps: "+{count} 集",
 
     // Toasts

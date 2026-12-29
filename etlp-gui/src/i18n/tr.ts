@@ -13,6 +13,7 @@ export const tr: typeof zhCN = {
     ov_recent_sync_open_mapping_tip: "Kural eklemek için Bangumi ID eşlemesini aç",
     ov_recent_sync_multi_bgm: "{count} Bangumi kaydı",
     ov_recent_sync_movie: "Film",
+    ov_recent_sync_backfill_eps: "Tamamlanan {range}",
     ov_recent_sync_plus_eps: "+{count} böl.",
     sys_notifications: "Bildirimler",
     sys_sync_notify_mode: "Eşitleme Sonucu Bildirimleri",

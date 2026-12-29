@@ -13,6 +13,7 @@ export const he: typeof zhCN = {
     ov_recent_sync_open_mapping_tip: "פתח את מיפוי מזהי Bangumi כדי להוסיף כלל",
     ov_recent_sync_multi_bgm: "{count} רשומות Bangumi",
     ov_recent_sync_movie: "סרט",
+    ov_recent_sync_backfill_eps: "הושלמו {range}",
     ov_recent_sync_plus_eps: "+{count} פרקים",
     sys_notifications: "התראות",
     sys_sync_notify_mode: "התראות תוצאת סנכרון",

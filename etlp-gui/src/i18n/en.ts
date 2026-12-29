@@ -45,6 +45,7 @@ export const en: typeof zhCN = {
     ov_recent_sync_open_mapping_tip: "Open Bangumi ID Mapping to add a rule",
     ov_recent_sync_multi_bgm: "{count} Bangumi subjects",
     ov_recent_sync_movie: "Movie",
+    ov_recent_sync_backfill_eps: "Backfilled {range}",
     ov_recent_sync_plus_eps: "+{count} eps",
 
     // Toasts

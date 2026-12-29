@@ -14,6 +14,7 @@ export const es: typeof zhCN = {
         "Abrir el mapeo de ID de Bangumi para añadir una regla",
     ov_recent_sync_multi_bgm: "{count} fichas de Bangumi",
     ov_recent_sync_movie: "Película",
+    ov_recent_sync_backfill_eps: "Rellenado {range}",
     ov_recent_sync_plus_eps: "+{count} ep.",
     sys_notifications: "Notificaciones",
     sys_sync_notify_mode: "Notificaciones de resultados de sincronización",

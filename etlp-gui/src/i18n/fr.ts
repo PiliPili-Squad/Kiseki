@@ -14,6 +14,7 @@ export const fr: typeof zhCN = {
         "Ouvrir le mappage d'ID Bangumi pour ajouter une règle",
     ov_recent_sync_multi_bgm: "{count} fiches Bangumi",
     ov_recent_sync_movie: "Film",
+    ov_recent_sync_backfill_eps: "Complété {range}",
     ov_recent_sync_plus_eps: "+{count} ép.",
     sys_notifications: "Notifications",
     sys_sync_notify_mode: "Notifications de résultat de synchronisation",

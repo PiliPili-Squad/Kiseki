@@ -14,6 +14,7 @@ export const de: typeof zhCN = {
         "Bangumi-ID-Zuordnung öffnen, um eine Regel hinzuzufügen",
     ov_recent_sync_multi_bgm: "{count} Bangumi-Einträge",
     ov_recent_sync_movie: "Film",
+    ov_recent_sync_backfill_eps: "Nachgeholt {range}",
     ov_recent_sync_plus_eps: "+{count} Ep.",
     sys_notifications: "Benachrichtigungen",
     sys_sync_notify_mode: "Sync-Ergebnisbenachrichtigungen",
