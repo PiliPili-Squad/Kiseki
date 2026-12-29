@@ -8,9 +8,9 @@ Companion browser script for [Kiseki](https://github.com/PiliPili-Squad/Kiseki):
 
 - Resolves Bangumi split cours and same-day releases, with Emby history backfill.
 - Syncs Trakt episodes, movies, and progress, with shared Bangumi/Trakt summaries & links.
-- Launches `mpv` immediately while queuing the rest of the season in your chosen release.
+- Launches `mpv` immediately and queues the season by chosen release with preference fallback.
 - Loads all Emby external subtitles with original titles, sticky choices, and Emby chapters.
-- Preserves existing script settings when upgrading from `etlp`, with port setup in the menu.
+- Migrates legacy `etlp` settings automatically; change the local port in the script menu.
 
 ## Quick Start
 

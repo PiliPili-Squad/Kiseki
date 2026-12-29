@@ -8,7 +8,7 @@
 
 - 自动解析 Bangumi 多季拆分条目与同日多更，并支持 Emby 历史已看回补。
 - 支持 Trakt 剧集、电影与续播点同步，并与 Bangumi 统一呈现播后桌面汇总及概览页直达链接。
-- 点播当前集立刻拉起 `mpv`，后台按选定压制/字幕组补全整季队列。
+- 点播当前集立刻拉起 `mpv`，后台按选定版本与偏好回退补全整季队列。
 - 加载全量 Emby 外挂字幕并保留原始标题，切集延续手动切换的字幕轨，并导入 Emby 章节标记。
 - 从旧版 `etlp` 升级时自动迁移原有脚本设置，可在油猴菜单中调整本地服务端口。
 
@@ -28,5 +28,5 @@
 ## 项目地址与反馈
 
 - GitHub 仓库：[PiliPili-Squad/Kiseki](https://github.com/PiliPili-Squad/Kiseki)
-- 番剧未匹配 / 标错季反馈：[Discussions · Sync Mismatch](https://github.com/PiliPili-Squad/Kiseki/discussions/categories/sync-mismatch)
+- Bangumi / Trakt 未匹配或标错季反馈：[Discussions · Sync Mismatch](https://github.com/PiliPili-Squad/Kiseki/discussions/categories/sync-mismatch)
 - 程序故障反馈：[Issues](https://github.com/PiliPili-Squad/Kiseki/issues)
