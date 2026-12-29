@@ -627,18 +627,133 @@ fn notify(app: &tauri::AppHandle, title: &str, body: &str) {
     notify_with_mode(app, title, body, mode);
 }
 
+/// Argument passed when the OS launches Kiseki at login.
+#[cfg(target_os = "windows")]
+const AUTOSTART_LAUNCH_ARG: &str = "--autostart";
+
+/// Format the Windows `Run` registry command line for an executable and args.
+///
+/// The executable path is always wrapped in quotes so install locations with
+/// spaces (e.g. `C:\Program Files\Kiseki\Kiseki.exe`) are parsed correctly by
+/// Windows at logon. `auto-launch` 0.5.0 writes the path unquoted.
+#[cfg(any(target_os = "windows", test))]
+fn windows_autostart_command(exe: &std::path::Path, args: &[&str]) -> String {
+    let exe = format!("\"{}\"", exe.display());
+    if args.is_empty() {
+        exe
+    } else {
+        format!("{exe} {}", args.join(" "))
+    }
+}
+
+/// Enable OS autostart. On Windows the plugin's unquoted `Run` value (and its
+/// Task Manager `StartupApproved` bookkeeping) is overwritten with a correctly
+/// quoted command line. Other platforms keep the plugin behaviour.
+#[cfg(target_os = "windows")]
+pub(crate) fn enable_autostart(app: &tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt as _;
+    app.autolaunch()
+        .enable()
+        .map_err(|e| format!("enable autostart: {e}"))?;
+    let exe = std::env::current_exe()
+        .map_err(|e| format!("resolve current exe: {e}"))?;
+    let app_name = app.package_info().name.clone();
+    write_windows_autostart_run_value(&app_name, &exe, &[AUTOSTART_LAUNCH_ARG])
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn enable_autostart(app: &tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt as _;
+    app.autolaunch()
+        .enable()
+        .map_err(|e| format!("enable autostart: {e}"))
+}
+
+/// Disable OS autostart using the same value name the plugin registered.
+pub(crate) fn disable_autostart(app: &tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt as _;
+    app.autolaunch()
+        .disable()
+        .map_err(|e| format!("disable autostart: {e}"))
+}
+
+/// Query the OS autostart registration directly.
+pub(crate) fn is_autostart_enabled(
+    app: &tauri::AppHandle,
+) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt as _;
+    app.autolaunch()
+        .is_enabled()
+        .map_err(|e| format!("query autostart: {e}"))
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn write_windows_autostart_run_value(
+    app_name: &str,
+    exe: &std::path::Path,
+    args: &[&str],
+) -> Result<(), String> {
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey,
+        RegOpenKeyExW, RegSetValueExW,
+    };
+    use windows::core::{PCWSTR, w};
+
+    let name_wide: Vec<u16> =
+        app_name.encode_utf16().chain(std::iter::once(0)).collect();
+    let command = windows_autostart_command(exe, args);
+    let cmd_wide: Vec<u16> =
+        command.encode_utf16().chain(std::iter::once(0)).collect();
+    let cmd_bytes: Vec<u8> =
+        cmd_wide.iter().flat_map(|u| u.to_ne_bytes()).collect();
+
+    let mut hkey = HKEY::default();
+    // SAFETY: opening HKCU Run key for writing a REG_SZ value.
+    let opened = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            Some(0),
+            KEY_SET_VALUE,
+            &mut hkey,
+        )
+    };
+    if opened.is_err() {
+        return Err(format!("open HKCU Run key: {opened:?}"));
+    }
+    // SAFETY: hkey is valid; the name and UTF-16 command bytes live for the
+    // duration of the call.
+    let status = unsafe {
+        RegSetValueExW(
+            hkey,
+            PCWSTR(name_wide.as_ptr()),
+            Some(0),
+            REG_SZ,
+            Some(&cmd_bytes),
+        )
+    };
+    // SAFETY: closing handle opened above.
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    if status.is_ok() {
+        Ok(())
+    } else {
+        Err(format!("set HKCU Run\\{app_name}: {status:?}"))
+    }
+}
+
 /// On Windows, re-register the autostart entry to keep the exe path and
-/// `--autostart` argument up to date in the registry Run key.
+/// `--autostart` argument up to date in the registry Run key (with quotes).
 ///
 /// `tauri-plugin-autostart` stores the exe path and args in the registry when
 /// `enable()` is called. Re-calling `enable()` keeps the stored path and
 /// args in sync with the current build. No-op on non-Windows builds.
 #[cfg(target_os = "windows")]
 fn refresh_portable_autostart(app: &tauri::AppHandle) {
-    use tauri_plugin_autostart::ManagerExt as _;
-    let launcher = app.autolaunch();
-    if let Ok(true) = launcher.is_enabled()
-        && let Err(e) = launcher.enable()
+    if let Ok(true) = is_autostart_enabled(app)
+        && let Err(e) = enable_autostart(app)
     {
         eprintln!("[etlp] autostart path refresh failed: {e}");
     }
@@ -670,14 +785,11 @@ fn migrate_autostart(app: &tauri::AppHandle, legacy_pref: bool) {
     }
 
     // 1. Carry a saved "on" preference forward to the reliable backend.
-    if legacy_pref {
-        use tauri_plugin_autostart::ManagerExt;
-        let launcher = app.autolaunch();
-        if !launcher.is_enabled().unwrap_or(false)
-            && let Err(e) = launcher.enable()
-        {
-            eprintln!("[etlp] autostart migrate enable failed: {e}");
-        }
+    if legacy_pref
+        && !is_autostart_enabled(app).unwrap_or(false)
+        && let Err(e) = enable_autostart(app)
+    {
+        eprintln!("[etlp] autostart migrate enable failed: {e}");
     }
 
     // 2. Remove any stale login item the AppleScript backend left behind.
@@ -775,15 +887,7 @@ fn migrate_kiseki_autostart(app: &tauri::AppHandle) {
     migrate_kiseki_autostart_in_dir(
         &cfg_dir,
         has_legacy_kiseki_autostart,
-        || {
-            use tauri_plugin_autostart::ManagerExt as _;
-            let launcher = app.autolaunch();
-            if launcher.is_enabled().unwrap_or(false) {
-                Ok(())
-            } else {
-                launcher.enable().map_err(|e| e.to_string())
-            }
-        },
+        || enable_autostart(app),
         remove_legacy_kiseki_autostart,
     );
 }
@@ -1747,6 +1851,14 @@ pub fn run() {
                 show_main_window(app.handle());
             }
 
+            // Background startup update check, independent of WebView lifetime
+            // and silent-start state. Result is stored in GuiState and pushed
+            // to the frontend when a newer release is found.
+            let update_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                commands::run_startup_update_check(update_app).await;
+            });
+
             let server_wanted = read_server_state(app.handle());
             if server_wanted {
                 let app_handle = app.handle().clone();
@@ -1760,19 +1872,17 @@ pub fn run() {
                         }
                         Err(e) => {
                             tracing::error!("service failed to start: {e}");
-                            if silent_start {
-                                let body = if sys_is_chinese() {
-                                    format!("服务启动失败：{e}")
-                                } else {
-                                    format!("Failed to start service: {e}")
-                                };
-                                let notify_handle = app_handle.clone();
-                                drop(tauri::async_runtime::spawn_blocking(
-                                    move || {
-                                        notify(&notify_handle, "Kiseki", &body);
-                                    },
-                                ));
-                            }
+                            let body = if sys_is_chinese() {
+                                format!("服务启动失败：{e}")
+                            } else {
+                                format!("Failed to start service: {e}")
+                            };
+                            let notify_handle = app_handle.clone();
+                            drop(tauri::async_runtime::spawn_blocking(
+                                move || {
+                                    notify(&notify_handle, "Kiseki", &body);
+                                },
+                            ));
                         }
                     }
                 });
@@ -1814,6 +1924,7 @@ pub fn run() {
             commands::default_download_dir,
             commands::get_app_version,
             commands::check_update,
+            commands::get_startup_update,
             commands::download_and_apply_update,
             commands::check_is_portable,
             commands::list_system_fonts,
@@ -1897,6 +2008,22 @@ pub fn run() {
 mod autostart_migration_tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn windows_autostart_command_quotes_exe_path_with_spaces() {
+        let spaced =
+            std::path::Path::new(r"C:\Program Files\Kiseki\Kiseki.exe");
+        assert_eq!(
+            windows_autostart_command(spaced, &["--autostart"]),
+            r#""C:\Program Files\Kiseki\Kiseki.exe" --autostart"#
+        );
+
+        let plain = std::path::Path::new(r"C:\Kiseki\Kiseki.exe");
+        assert_eq!(
+            windows_autostart_command(plain, &[]),
+            r#""C:\Kiseki\Kiseki.exe""#
+        );
+    }
 
     #[test]
     fn portable_config_dir_takes_over_legacy_run_key_and_writes_marker() {

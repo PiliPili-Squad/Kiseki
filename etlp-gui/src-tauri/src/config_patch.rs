@@ -34,6 +34,10 @@ pub fn patch_field(
     value: &serde_json::Value,
 ) -> Result<(), String> {
     let content = if path.exists() {
+        // Refuse to edit a file the app itself cannot parse: a hand-edited
+        // typo elsewhere must be surfaced, never silently rewritten.
+        etlp_config::Config::load_file(path)
+            .map_err(|e| format!("parse config: {e}"))?;
         std::fs::read_to_string(path)
             .map_err(|e| format!("read config: {e}"))?
     } else {
@@ -269,6 +273,29 @@ log_level = \"info\"
         assert!(
             content.contains("silent_start = false"),
             "unrelated [gui] keys must be preserved"
+        );
+    }
+
+    #[test]
+    fn patch_refuses_unparseable_config_and_preserves_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        // Syntactically valid TOML but semantically invalid for `Config`.
+        let broken = "[server]\nlisten_port = \"not-a-number\"\n";
+        std::fs::write(&path, broken).expect("write broken config");
+
+        let err = patch_field(
+            &path,
+            "dev",
+            "log_level",
+            &serde_json::Value::String("info".to_owned()),
+        )
+        .expect_err("unparseable config must be rejected");
+        assert!(err.contains("parse config"), "unexpected error: {err}");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read config"),
+            broken,
+            "broken config must remain untouched"
         );
     }
 

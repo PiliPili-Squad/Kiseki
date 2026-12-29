@@ -23,7 +23,7 @@ player_path = ""
 # Mask sensitive tokens (API keys, hostnames) in log output.
 mix_log = true
 
-log_level = "debug"
+log_level = "info"
 
 # Rotate the log file once it exceeds this size, in megabytes (20–200).
 log_max_size_mb = 50
@@ -47,8 +47,6 @@ completion_percent = 90
 resume_rewind_sec = 0
 redirect_check_host = []
 
-# Disable the playlist when the current episode is the last available one.
-last_ep_disable_playlist = true
 version_prefer = [
   "mawen1250", "LittleBakas!", "ANE", "Fussoir", "Henshin", "ANK-Raws",
   "Beatrice-Raws", "VCB", "ADE", "简繁特效", "Nest", "philosophy-raws",
@@ -73,7 +71,14 @@ subtitle_priority = [
   "喵萌", "桜都", "豌豆", "简繁日", "简日", "双语", "简", "simp",
   "中", "zh-Hans", "chi", "ass", "srt", "sup", "und"
 ]
-skip_certificate_verify = true
+skip_certificate_verify = false
+
+# Extra hostnames accepted by the local HTTP server when bound to loopback
+# (localhost, IP literals, and server_side_href host are always allowed).
+# allowed_hosts = ["nas.local"]
+
+# Shared token required by GET /send_media_file (unset/empty rejects requests).
+# http_server_token = "change-me"
 
 # ── Playlist ────────────────────────────────────────────────────────────────────
 
