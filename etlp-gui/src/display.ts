@@ -190,7 +190,15 @@ function clampNumber(value: unknown, min: number, max: number, fallback: number)
     return Math.min(max, Math.max(min, parsed));
 }
 
+const UI_STYLE_FORCED_RESET_KEY = "kiseki-ui-style-forced-reset-v7";
+
 export function loadDisplay(): DisplaySettings {
+    let forcedResetDone = false;
+    try {
+        forcedResetDone = localStorage.getItem(UI_STYLE_FORCED_RESET_KEY) === "1";
+    } catch {
+        /* storage unavailable */
+    }
     try {
         const raw = localStorage.getItem("etlp-display");
         if (raw) {
@@ -199,7 +207,7 @@ export function loadDisplay(): DisplaySettings {
             // read back — only the fields listed below are picked.
             const parsed = JSON.parse(raw) as Partial<DisplaySettings>;
             const base = defaultDisplay();
-            return {
+            const loaded: DisplaySettings = {
                 theme: parsed.theme ?? base.theme,
                 uiStyle: normalizeUiStyle(parsed.uiStyle),
                 lang: parsed.lang ?? base.lang,
@@ -222,9 +230,36 @@ export function loadDisplay(): DisplaySettings {
                 showTopbarStatus: parsed.showTopbarStatus === true,
                 centerNav: false,
             };
+            if (!forcedResetDone) {
+                // One-time upgrade migration: every existing display record is
+                // reset to the new brand default once, regardless of the old
+                // saved uiStyle. The marker ensures a later manual style choice
+                // is preserved on subsequent launches.
+                loaded.uiStyle = "kiseki";
+                try {
+                    localStorage.setItem("etlp-display", JSON.stringify(loaded));
+                    localStorage.setItem(UI_STYLE_FORCED_RESET_KEY, "1");
+                } catch {
+                    /* storage unavailable: still apply kiseki for this run */
+                }
+            }
+            return loaded;
+        }
+        if (!forcedResetDone) {
+            try {
+                // Fresh installs start on kiseki; mark the migration handled so
+                // a future manual style selection is not force-reset later.
+                localStorage.setItem(UI_STYLE_FORCED_RESET_KEY, "1");
+            } catch {
+                /* ignore */
+            }
         }
     } catch {
-        /* ignore */
+        try {
+            localStorage.setItem(UI_STYLE_FORCED_RESET_KEY, "1");
+        } catch {
+            /* ignore */
+        }
     }
     return defaultDisplay();
 }
