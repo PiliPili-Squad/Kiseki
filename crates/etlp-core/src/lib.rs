@@ -11,7 +11,7 @@ mod media;
 mod playback;
 mod player;
 
-pub use agent::{UA_DOWNLOAD, UA_ETLP, UA_PREFETCH};
+pub use agent::{UA_DOWNLOAD, UA_KISEKI, UA_PREFETCH};
 pub use error::{CoreError, Result};
 pub use media::{
     ChaptersPriority, ExternalSubtitle, IntroMarkers, MediaChapter, Subtitle,

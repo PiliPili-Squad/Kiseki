@@ -831,7 +831,7 @@ const DEFAULT_CONFIG_TOML: &str = "\
 # log_max_files = 7      # number of rotated log files to keep (1–14)
 # kill_process_at_start = true
 # pretty_title = true
-# user_agent = \"etlp\"   # custom User-Agent for normal requests; download/prefetch UAs are fixed
+# user_agent = \"Kiseki\" # custom User-Agent for normal requests; download/prefetch UAs are fixed
 ";
 
 #[cfg(test)]

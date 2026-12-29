@@ -23,7 +23,7 @@ use thiserror::Error;
 // User-Agent constants live in `etlp-core` so the sync layer (and any other
 // crate that does not depend on `etlp-net`) can share them; re-exported here so
 // existing `etlp_net::UA_*` references keep working.
-pub use etlp_core::{UA_DOWNLOAD, UA_ETLP, UA_PREFETCH};
+pub use etlp_core::{UA_DOWNLOAD, UA_KISEKI, UA_PREFETCH};
 
 /// `X-Emby-Client` / `X-Emby-Device-Name` header value sent with every
 /// Emby / Jellyfin progress report.
@@ -64,7 +64,7 @@ mod tests {
     #[test]
     fn ua_constants_reexported_with_version() {
         // Re-exported from etlp-core in `Product/Version` form.
-        assert!(UA_ETLP.starts_with("Kiseki/"));
+        assert!(UA_KISEKI.starts_with("Kiseki/"));
         assert!(UA_PREFETCH.starts_with("Kiseki-prefetch/"));
         assert!(UA_DOWNLOAD.starts_with("Kiseki-download/"));
     }
