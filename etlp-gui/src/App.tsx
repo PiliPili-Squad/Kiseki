@@ -700,7 +700,11 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         let cancelled = false;
         invoke<{ should_show: boolean }>("get_onboarding_state")
             .then((state) => {
-                if (!cancelled && state?.should_show) setShowOnboarding(true);
+                if (cancelled) return;
+                if (state?.should_show) setShowOnboarding(true);
+                // Returning/upgraded users skip onboarding; suppress the
+                // one-time logo coachmark bubble instead of interrupting them.
+                else dismissCoachmark();
             })
             .catch(() => {
                 /* older backend without the command: stay quiet */
@@ -708,7 +712,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         return () => {
             cancelled = true;
         };
-    }, []);
+    }, [dismissCoachmark]);
 
     const handleOnboardingDone = useCallback(
         async (result?: OnboardingResult) => {

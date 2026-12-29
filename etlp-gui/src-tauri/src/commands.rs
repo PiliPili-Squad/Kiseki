@@ -3725,11 +3725,9 @@ pub struct DetectedPlayer {
 
 /// Derive the onboarding gate from a loaded config.
 ///
-/// Old releases never wrote `[gui].onboarding_completed`; after upgrading such
-/// a config deserializes the flag as `false`, so onboarding is presented once
-/// (even when a player path already exists) until the user finishes or skips
-/// it. Fresh installs start with the same `false` default; completing or
-/// skipping writes `true` so subsequent launches stay quiet.
+/// Users upgrading from a previous version already have `player.exe` configured,
+/// so `should_show` is naturally `false` for them even though their
+/// `onboarding_completed` flag is absent.
 fn onboarding_state_from_config(config: &Config) -> OnboardingState {
     let has_player_configured = !config
         .dev
@@ -3740,18 +3738,51 @@ fn onboarding_state_from_config(config: &Config) -> OnboardingState {
         .is_empty();
     let onboarding_completed = config.gui.onboarding_completed;
     OnboardingState {
-        should_show: !onboarding_completed,
+        should_show: !onboarding_completed && !has_player_configured,
         onboarding_completed,
         has_player_configured,
     }
+}
+
+/// Whether the config file on disk explicitly declares `[gui].onboarding_completed`.
+///
+/// Older releases never wrote this key, so an existing `config.toml` that lacks
+/// it belongs to an upgrading user (even when `player_path` is empty because
+/// `mpv` is resolved from `PATH`) and must never trigger first-run onboarding.
+fn config_has_explicit_onboarding_key(path: &Path) -> bool {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let content = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    let Ok(doc) = content.parse::<toml_edit::DocumentMut>() else {
+        return false;
+    };
+    doc.get("gui")
+        .and_then(|gui| gui.get("onboarding_completed"))
+        .is_some()
+}
+
+/// Derive the onboarding gate from a config directory and its loaded config.
+fn resolve_onboarding_state(
+    existing_config: Option<&Path>,
+    config: &Config,
+) -> OnboardingState {
+    let mut state = onboarding_state_from_config(config);
+    if let Some(path) = existing_config
+        && !config_has_explicit_onboarding_key(path)
+    {
+        state.should_show = false;
+    }
+    state
 }
 
 /// Report whether the first-run onboarding should be shown.
 #[tauri::command]
 pub async fn get_onboarding_state() -> Result<OnboardingState, String> {
     let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
+    let existing = etlp_config::existing_config_path(&cfg_dir);
     let config = load_or_default_config(&cfg_dir)?;
-    Ok(onboarding_state_from_config(&config))
+    Ok(resolve_onboarding_state(existing.as_deref(), &config))
 }
 
 /// Mark the first-run onboarding as completed (or skipped).
@@ -8916,7 +8947,7 @@ mod tests {
     // ── First-run onboarding & player detection ──────────────────────────────
 
     #[test]
-    fn onboarding_gate_shows_until_completed_or_skipped() {
+    fn onboarding_gate_protects_existing_users_and_tracks_completion() {
         let mut cfg = etlp_config::Config::with_defaults(
             std::path::PathBuf::from("config.toml"),
         );
@@ -8929,21 +8960,18 @@ mod tests {
         assert!(!fresh.onboarding_completed);
         assert!(!fresh.has_player_configured);
 
-        // Existing upgraded config without the key deserializes the flag as
-        // false and should present the one-time onboarding even when a player
-        // path is already configured.
+        // Existing user that already configured a player is never interrupted.
         cfg.dev.player_path = Some(r"C:\Program Files\mpv\mpv.exe".to_owned());
         let existing = super::onboarding_state_from_config(&cfg);
-        assert!(existing.should_show);
+        assert!(!existing.should_show);
         assert!(existing.has_player_configured);
 
         // A whitespace-only path does not count as configured.
         cfg.dev.player_path = Some("   ".to_owned());
-        let blank = super::onboarding_state_from_config(&cfg);
-        assert!(blank.should_show);
-        assert!(!blank.has_player_configured);
+        assert!(super::onboarding_state_from_config(&cfg).should_show);
 
-        // Completed or skipped onboarding stays hidden regardless of player path.
+        // Completed onboarding stays hidden even without a player path.
+        cfg.dev.player_path = None;
         cfg.gui.onboarding_completed = true;
         let completed = super::onboarding_state_from_config(&cfg);
         assert!(!completed.should_show);
@@ -9129,27 +9157,28 @@ mod tests {
     }
 
     #[test]
-    fn onboarding_shows_for_legacy_config_missing_completion_key_once() {
+    fn onboarding_skips_legacy_config_with_empty_player_path_but_shows_fresh_install()
+     {
         let dir = tempfile::tempdir().expect("tempdir");
-        // Legacy existing config from an older release has a player path but
-        // no `[gui].onboarding_completed` key; after upgrading it must show
-        // the new onboarding once instead of only surfacing a coachmark bubble.
+        // Legacy existing config from an older release: `player = "mpv"` via PATH,
+        // `player_path = ""`, and no `[gui].onboarding_completed` key at all.
         let legacy_path = dir.path().join("config.toml");
         std::fs::write(
             &legacy_path,
-            "[emby]\nplayer = \"mpv\"\n[dev]\nplayer_path = 'C:\\mpv\\mpv.exe'\n[gui]\nsilent_start = false\n",
+            "[emby]\nplayer = \"mpv\"\n[dev]\nplayer_path = \"\"\n[gui]\nsilent_start = false\n",
         )
         .expect("write legacy config");
         let legacy_cfg = etlp_config::Config::load_file(&legacy_path)
             .expect("load legacy config");
-        let legacy_state = super::onboarding_state_from_config(&legacy_cfg);
+        let legacy_state =
+            super::resolve_onboarding_state(Some(&legacy_path), &legacy_cfg);
         assert!(
-            legacy_state.should_show,
-            "upgrading user without onboarding_completed must see onboarding once"
+            !legacy_state.should_show,
+            "upgrading user with legacy config.toml must never see onboarding"
         );
-        assert!(legacy_state.has_player_configured);
 
-        // Fresh install template explicitly declares `onboarding_completed = false`.
+        // Fresh install: no config existed before boot -> template writes
+        // explicit `onboarding_completed = false`.
         let fresh_dir = tempfile::tempdir().expect("tempdir");
         let fresh_path = fresh_dir.path().join("config.toml");
         std::fs::write(
@@ -9159,7 +9188,8 @@ mod tests {
         .expect("write fresh config");
         let fresh_cfg = etlp_config::Config::load_file(&fresh_path)
             .expect("load fresh config");
-        let fresh_state = super::onboarding_state_from_config(&fresh_cfg);
+        let fresh_state =
+            super::resolve_onboarding_state(Some(&fresh_path), &fresh_cfg);
         assert!(
             fresh_state.should_show,
             "fresh install with explicit onboarding_completed = false must show onboarding"

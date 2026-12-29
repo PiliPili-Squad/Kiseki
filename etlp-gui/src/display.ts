@@ -49,15 +49,13 @@ const VALID_MOTION_LEVELS: ReadonlySet<string> = new Set<MotionLevel>([
     "static",
 ]);
 
-function normalizeUiStyle(value: unknown, fallback: UiStyle = "kiseki"): UiStyle {
+function normalizeUiStyle(value: unknown): UiStyle {
     if (value === "glass") return "slate";
     if (typeof value === "string" && VALID_UI_STYLES.has(value)) {
         return value as UiStyle;
     }
-    // Missing/invalid saved values fall back to the caller's choice. Fresh
-    // installs use the brand-native style; pre-existing display records keep
-    // the legacy pre-brand default instead of suddenly switching to kiseki.
-    return fallback;
+    // Missing/invalid saved values land on the brand-native style.
+    return "kiseki";
 }
 
 function normalizeNavStyle(value: unknown): NavStyle {
@@ -203,10 +201,7 @@ export function loadDisplay(): DisplaySettings {
             const base = defaultDisplay();
             return {
                 theme: parsed.theme ?? base.theme,
-                // An existing v0.4.x display record without a valid uiStyle
-                // belongs to an upgrading user and must stay on the legacy
-                // classic look instead of silently switching to kiseki.
-                uiStyle: normalizeUiStyle(parsed.uiStyle, "classic"),
+                uiStyle: normalizeUiStyle(parsed.uiStyle),
                 lang: parsed.lang ?? base.lang,
                 fontSize: parsed.fontSize ?? base.fontSize,
                 zoom: parsed.zoom ?? base.zoom,
