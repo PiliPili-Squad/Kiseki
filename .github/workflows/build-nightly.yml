@@ -43,52 +43,27 @@ jobs:
           fi
           echo "stale=false" >> "$GITHUB_OUTPUT"
 
-      - name: Update nightly tag and release metadata
+      - name: Ensure nightly release exists
         if: steps.guard.outputs.stale != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+          # Keep the previous complete nightly release available while a new
+          # build is running. Only create a placeholder on the very first
+          # nightly build; tag, title, and notes are swapped by `finalize`
+          # after all platform assets have been uploaded.
+          if gh release view nightly --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            exit 0
+          fi
           git tag -f nightly "${GITHUB_SHA}"
           git push -f origin nightly
-
-          SHORT_SHA="${GITHUB_SHA:0:7}"
-          BUILD_TIME="$(date -u '+%Y-%m-%d %H:%M UTC')"
-          PKG_VER="$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')"
-          PREV_TAG="$(git tag --list 'v*.*.*' --sort=-v:refname | head -n 1 || true)"
-
-          {
-            echo "## Nightly Build"
-            echo ""
-            echo "- **Base Version**: \`v${PKG_VER}\`"
-            echo "- **Commit**: \`${SHORT_SHA}\` (\`${GITHUB_SHA}\`)"
-            echo "- **Built At**: ${BUILD_TIME}"
-            echo ""
-            if [ -n "${PREV_TAG}" ]; then
-              COMMITS="$(git log --no-merges --pretty=format:'- %s (%h)' "${PREV_TAG}..HEAD" | head -n 40 || true)"
-              if [ -n "${COMMITS}" ]; then
-                echo "### Changes Since \`${PREV_TAG}\`"
-                echo "${COMMITS}"
-                echo ""
-              fi
-              echo "**Full Diff**: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${SHORT_SHA}"
-            fi
-          } > release_body.md
-
-          if gh release view nightly --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release edit nightly \
-              --repo "${GITHUB_REPOSITORY}" \
-              --title "Nightly (${SHORT_SHA})" \
-              --target "${GITHUB_SHA}" \
-              --prerelease \
-              --notes-file release_body.md
-          else
-            gh release create nightly \
-              --repo "${GITHUB_REPOSITORY}" \
-              --title "Nightly (${SHORT_SHA})" \
-              --target "${GITHUB_SHA}" \
-              --prerelease \
-              --notes-file release_body.md
-          fi
+          gh release create nightly \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Nightly (${GITHUB_SHA:0:7})" \
+            --target "${GITHUB_SHA}" \
+            --prerelease \
+            --notes "Nightly build ${GITHUB_SHA:0:7} is being prepared."
 
   build:
     needs: prepare
@@ -278,6 +253,73 @@ jobs:
           path: dist/nightly/*
           if-no-files-found: ignore
           retention-days: 7
+
+  finalize:
+    needs: [prepare, build]
+    if: github.repository == 'PiliPili-Squad/Kiseki' && needs.prepare.result == 'success' && needs.prepare.outputs.stale != 'true'
+    name: Finalize Nightly Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Update nightly tag and release metadata
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            REMOTE_HEAD="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
+            if [ -n "${REMOTE_HEAD}" ] && [ "${REMOTE_HEAD}" != "${GITHUB_SHA}" ]; then
+              echo "::notice::Skipping stale nightly metadata update (${GITHUB_SHA} != ${REMOTE_HEAD})"
+              exit 0
+            fi
+          fi
+
+          git tag -f nightly "${GITHUB_SHA}"
+          git push -f origin nightly
+
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          BUILD_TIME="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          PKG_VER="$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')"
+          PREV_TAG="$(git tag --list 'v*.*.*' --sort=-v:refname | head -n 1 || true)"
+
+          {
+            echo "## Nightly Build"
+            echo ""
+            echo "- **Base Version**: \`v${PKG_VER}\`"
+            echo "- **Commit**: \`${SHORT_SHA}\` (\`${GITHUB_SHA}\`)"
+            echo "- **Built At**: ${BUILD_TIME}"
+            echo ""
+            if [ -n "${PREV_TAG}" ]; then
+              COMMITS="$(git log --no-merges --pretty=format:'- %s (%h)' "${PREV_TAG}..HEAD" | head -n 40 || true)"
+              if [ -n "${COMMITS}" ]; then
+                echo "### Changes Since \`${PREV_TAG}\`"
+                echo "${COMMITS}"
+                echo ""
+              fi
+              echo "**Full Diff**: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${SHORT_SHA}"
+            fi
+          } > release_body.md
+
+          if gh release view nightly --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release edit nightly \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "Nightly (${SHORT_SHA})" \
+              --target "${GITHUB_SHA}" \
+              --prerelease \
+              --notes-file release_body.md
+          else
+            gh release create nightly \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "Nightly (${SHORT_SHA})" \
+              --target "${GITHUB_SHA}" \
+              --prerelease \
+              --notes-file release_body.md
+          fi
 
   checksums:
     needs: [prepare, build]
