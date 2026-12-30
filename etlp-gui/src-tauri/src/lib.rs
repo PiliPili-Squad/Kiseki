@@ -188,7 +188,7 @@ fn build_tray_menu(
 const EMBEDDED_APP_ICON_PNG: &[u8] =
     include_bytes!("../../public/app-icon.png");
 
-/// Width of the opaque bright rim added to the dedicated notification icon.
+/// Width of the low-alpha white rim added to the dedicated notification icon.
 #[cfg(any(target_os = "windows", test))]
 const TOAST_ICON_BORDER_PX: u32 = 8;
 
@@ -204,8 +204,8 @@ fn toast_icon_border_px(width: u32, height: u32) -> u32 {
 /// alpha-1 white rim prevents that heuristic without adding a visible frame,
 /// while keeping `app-icon.png` untouched for the app/taskbar icons.
 #[cfg(any(target_os = "windows", test))]
-fn build_portable_notification_icon_png()
--> Result<Vec<u8>, Box<dyn std::error::Error>> {
+fn build_notification_icon_png() -> Result<Vec<u8>, Box<dyn std::error::Error>>
+{
     use image::ImageEncoder as _;
 
     const BORDER_RGBA: [u8; 4] = [255, 255, 255, 1];
@@ -242,21 +242,21 @@ fn build_portable_notification_icon_png()
     Ok(out)
 }
 
-/// Materialize the bright-rimmed Kiseki toast icon under a content-hashed name.
+/// Materialize the low-alpha-rim Kiseki toast icon under a content-hashed name.
 ///
 /// A versioned name is required on Windows: the notification platform caches
 /// the AUMID icon by `IconUri`, so hashing the generated toast icon bytes
 /// forces a fresh path whenever the artwork or rim changes.
 #[cfg(any(target_os = "windows", test))]
-fn materialize_portable_notification_icon(
+fn materialize_notification_icon(
     dir: &std::path::Path,
 ) -> Option<std::path::PathBuf> {
     use sha2::{Digest, Sha256};
 
-    let icon_bytes = match build_portable_notification_icon_png() {
+    let icon_bytes = match build_notification_icon_png() {
         Ok(bytes) => bytes,
         Err(e) => {
-            tracing::warn!("failed to build portable notification icon: {e}");
+            tracing::warn!("failed to build notification icon: {e}");
             return None;
         }
     };
@@ -272,7 +272,7 @@ fn materialize_portable_notification_icon(
             .and_then(|()| std::fs::write(&path, &icon_bytes))
     {
         tracing::warn!(
-            "failed to materialize portable notification icon at {}: {e}",
+            "failed to materialize notification icon at {}: {e}",
             path.display()
         );
         return None;
@@ -280,27 +280,26 @@ fn materialize_portable_notification_icon(
     Some(path)
 }
 
-/// On Windows portable builds, lazily ensure `HKCU\Software\Classes\AppUserModelId\{identifier}`
+/// On Windows, lazily ensure `HKCU\Software\Classes\AppUserModelId\{identifier}`
 /// exists with `DisplayName` and optional `IconUri` once per process before the
-/// first desktop notification is sent. `notify()` skips this helper when
+/// first desktop notification is sent. This applies to both portable and
+/// installed builds so the dedicated low-alpha-rim toast icon is used
+/// regardless of how the app was packaged. `notify()` skips this helper when
 /// `sync_notify_mode` is `off`, so `off` mode performs zero registry operations.
 #[cfg(target_os = "windows")]
-fn ensure_portable_aumid(app: &tauri::AppHandle) {
+fn ensure_windows_aumid(app: &tauri::AppHandle) {
     static INIT: std::sync::Once = std::sync::Once::new();
-    if !etlp_server::platform::is_portable() {
-        return;
-    }
     INIT.call_once(|| {
         let cfg = app.config();
         let identifier = cfg.identifier.as_str();
         let display_name = cfg.product_name.as_deref().unwrap_or("Kiseki");
         let icon_uri = etlp_server::platform::data_dir()
-            .and_then(|dir| materialize_portable_notification_icon(&dir))
+            .and_then(|dir| materialize_notification_icon(&dir))
             .map(|path| path.to_string_lossy().into_owned());
         if let Err(e) =
             register_hkcu_aumid(identifier, display_name, icon_uri.as_deref())
         {
-            tracing::warn!("portable AUMID registration failed: {e}");
+            tracing::warn!("windows AUMID registration failed: {e}");
         }
     });
 }
@@ -448,7 +447,7 @@ fn register_hkcu_aumid(
 }
 
 #[cfg(not(target_os = "windows"))]
-fn ensure_portable_aumid(_app: &tauri::AppHandle) {}
+fn ensure_windows_aumid(_app: &tauri::AppHandle) {}
 
 /// Read the active sync notification mode from the running server config,
 /// falling back to the config file on disk or the default (`failure_only`).
@@ -795,7 +794,7 @@ fn notify_formatted_with_mode(
     mode: etlp_config::SyncNotifyMode,
 ) {
     if mode != etlp_config::SyncNotifyMode::Off {
-        ensure_portable_aumid(app);
+        ensure_windows_aumid(app);
     }
     #[cfg(target_os = "windows")]
     {
@@ -842,7 +841,7 @@ fn notify_with_mode(
     mode: etlp_config::SyncNotifyMode,
 ) {
     if mode != etlp_config::SyncNotifyMode::Off {
-        ensure_portable_aumid(app);
+        ensure_windows_aumid(app);
     }
     #[cfg(target_os = "windows")]
     {
@@ -2447,9 +2446,9 @@ mod autostart_migration_tests {
     }
 
     #[test]
-    fn portable_notification_icon_uses_bright_rim_and_content_hash_name() {
+    fn notification_icon_uses_low_alpha_rim_and_content_hash_name() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let first = super::materialize_portable_notification_icon(dir.path())
+        let first = super::materialize_notification_icon(dir.path())
             .expect("icon should materialize in tempdir");
         let name = first
             .file_name()
@@ -2507,7 +2506,7 @@ mod autostart_migration_tests {
         }
         assert!(border_pixels > 0);
         assert_eq!(
-            super::materialize_portable_notification_icon(dir.path()),
+            super::materialize_notification_icon(dir.path()),
             Some(first),
             "content-hashed path must stay stable across calls"
         );

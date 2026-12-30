@@ -1751,33 +1751,56 @@ fn format_bgm_toast_line(
     }
 }
 
+fn normalize_trakt_char(ch: char) -> char {
+    let code = u32::from(ch);
+    if (0xFF01..=0xFF5E).contains(&code) {
+        match char::from_u32(code - 0xFEE0) {
+            Some(mapped) => mapped,
+            None => ch,
+        }
+    } else if ch == '\u{3000}' {
+        ' '
+    } else {
+        ch
+    }
+}
+
 fn normalize_trakt_width(raw: &str) -> String {
-    raw.chars()
-        .map(|ch| {
-            let code = u32::from(ch);
-            if (0xFF01..=0xFF5E).contains(&code) {
-                match char::from_u32(code - 0xFEE0) {
-                    Some(mapped) => mapped,
-                    None => ch,
-                }
-            } else if ch == '\u{3000}' {
-                ' '
-            } else {
-                ch
-            }
-        })
-        .collect()
+    raw.chars().map(normalize_trakt_char).collect()
+}
+
+fn strip_outer_bracket_chars(s: &str) -> Option<&str> {
+    let mut chars = s.chars();
+    let first = chars.next()?;
+    let last = chars.next_back()?;
+    let expected = match first {
+        '(' => ')',
+        '[' => ']',
+        '【' => '】',
+        _ => return None,
+    };
+    if last != expected {
+        return None;
+    }
+    let end = s.len().checked_sub(last.len_utf8())?;
+    if first.len_utf8() >= end {
+        return None;
+    }
+    s.get(first.len_utf8()..end)
 }
 
 /// Canonical season key: ASCII/fullwidth-insensitive, whitespace-insensitive,
-/// case-insensitive, and zero-padding-insensitive (`S1`, `s01`, `Season 1` and
-/// `Ｓ１` all normalize to `s1`).
+/// case-insensitive, zero-padding-insensitive, and bracket-insensitive
+/// (`S1`, `s01`, `Season 1`, `Ｓ１`, `(S1)` all normalize to `s1`).
 fn canonical_trakt_season(raw: &str) -> String {
     let compact: String = normalize_trakt_width(raw)
         .chars()
         .filter(|ch| !ch.is_whitespace())
         .collect::<String>()
         .to_ascii_lowercase();
+    let compact = strip_outer_bracket_chars(&compact)
+        .map(str::to_owned)
+        .unwrap_or(compact);
     if compact.is_empty() {
         return String::new();
     }
@@ -1796,37 +1819,158 @@ fn canonical_trakt_season(raw: &str) -> String {
     format!("s{normalized}")
 }
 
+fn closing_trakt_bracket(open: char) -> Option<char> {
+    match open {
+        '(' => Some(')'),
+        '[' => Some(']'),
+        '【' => Some('】'),
+        _ => None,
+    }
+}
+
+/// If `token` is a trailing bracket-wrapped season designator (for example
+/// `Show(S1)` or `Show（S1）`), return the original prefix before the bracket.
+/// The returned text keeps the source characters and punctuation unchanged.
+fn trailing_bracket_season_prefix(token: &str, target: &str) -> Option<String> {
+    let original_chars: Vec<char> = token.chars().collect();
+    if original_chars.len() < 3 {
+        return None;
+    }
+    let normalized_chars: Vec<char> = original_chars
+        .iter()
+        .map(|&ch| normalize_trakt_char(ch))
+        .collect();
+    let last = *normalized_chars.last()?;
+    let close_index = normalized_chars.len().checked_sub(1)?;
+    let open_needed = match last {
+        ')' => '(',
+        ']' => '[',
+        '】' => '【',
+        _ => return None,
+    };
+    let open_pos =
+        normalized_chars.iter().rposition(|&ch| ch == open_needed)?;
+    if open_pos.saturating_add(1) >= close_index {
+        return None;
+    }
+    let inner_len = close_index.saturating_sub(open_pos).saturating_sub(1);
+    let inner: String = normalized_chars
+        .iter()
+        .skip(open_pos.saturating_add(1))
+        .take(inner_len)
+        .copied()
+        .collect();
+    if canonical_trakt_season(&inner) != target {
+        return None;
+    }
+    let prefix: String =
+        original_chars.iter().take(open_pos).copied().collect();
+    Some(prefix)
+}
+
+/// Match a bracket-wrapped season designator that may span multiple tokens,
+/// such as `(S1)`, `（S1）`, `(Season 1)`, or `【S1】`.
+fn bracket_wrapped_season_end(
+    tokens: &[&str],
+    start: usize,
+    target: &str,
+) -> Option<usize> {
+    let token = *tokens.get(start)?;
+    let first = token.chars().next().map(normalize_trakt_char)?;
+    let close = closing_trakt_bracket(first)?;
+    let mut end = start;
+    while let Some(candidate) = tokens.get(end).copied() {
+        let Some(last_char) = candidate.chars().last() else {
+            end = end.saturating_add(1);
+            continue;
+        };
+        if normalize_trakt_char(last_char) != close {
+            end = end.saturating_add(1);
+            continue;
+        }
+        let inner = if end == start {
+            let mut chars = candidate.chars();
+            let _ = chars.next();
+            let _ = chars.next_back();
+            chars.as_str().to_owned()
+        } else {
+            let mut parts: Vec<&str> = Vec::new();
+            let mut first_chars = token.chars();
+            let _ = first_chars.next();
+            let first_rest = first_chars.as_str();
+            if !first_rest.is_empty() {
+                parts.push(first_rest);
+            }
+            let mut middle = start.saturating_add(1);
+            while middle < end {
+                if let Some(part) = tokens.get(middle).copied()
+                    && !part.is_empty()
+                {
+                    parts.push(part);
+                }
+                middle = middle.saturating_add(1);
+            }
+            let last_len = candidate.chars().last().map_or(0, char::len_utf8);
+            let last_prefix = candidate
+                .get(..candidate.len().saturating_sub(last_len))
+                .unwrap_or("");
+            if !last_prefix.is_empty() {
+                parts.push(last_prefix);
+            }
+            parts.join(" ")
+        };
+        if !inner.is_empty() && canonical_trakt_season(&inner) == target {
+            return Some(end);
+        }
+        end = end.saturating_add(1);
+    }
+    None
+}
+
 fn strip_trakt_season_designators(
     raw: &str,
     target_season: Option<&str>,
 ) -> (String, bool) {
-    let normalized = normalize_trakt_width(raw);
     let Some(target) = target_season.filter(|target| !target.is_empty()) else {
-        return (normalized.trim().to_owned(), false);
+        return (raw.trim().to_owned(), false);
     };
-    let tokens: Vec<&str> = normalized.split_whitespace().collect();
-    let mut kept: Vec<&str> = Vec::with_capacity(tokens.len());
+    let tokens: Vec<&str> = raw.split_whitespace().collect();
+    let mut kept: Vec<String> = Vec::with_capacity(tokens.len());
     let mut removed = false;
     let mut index = 0usize;
-    while let Some(token) = tokens.get(index) {
-        if canonical_trakt_season(token) == target {
+    while let Some(token) = tokens.get(index).copied() {
+        if let Some(end) = bracket_wrapped_season_end(&tokens, index, target) {
             removed = true;
-            index += 1;
+            index = end.saturating_add(1);
             continue;
         }
-        let lower = token.to_ascii_lowercase();
-        if (lower == "season" || lower == "s")
-            && let Some(next) = tokens.get(index + 1)
+        if canonical_trakt_season(token) == target {
+            removed = true;
+            index = index.saturating_add(1);
+            continue;
+        }
+        if let Some(prefix) = trailing_bracket_season_prefix(token, target) {
+            removed = true;
+            if !prefix.is_empty() {
+                kept.push(prefix);
+            }
+            index = index.saturating_add(1);
+            continue;
+        }
+        let normalized_token =
+            normalize_trakt_width(token).to_ascii_lowercase();
+        if (normalized_token == "season" || normalized_token == "s")
+            && let Some(next) = tokens.get(index.saturating_add(1)).copied()
         {
             let combined = format!("{token} {next}");
             if canonical_trakt_season(&combined) == target {
                 removed = true;
-                index += 2;
+                index = index.saturating_add(2);
                 continue;
             }
         }
-        kept.push(token);
-        index += 1;
+        kept.push(token.to_owned());
+        index = index.saturating_add(1);
     }
     (kept.join(" "), removed)
 }
@@ -1860,6 +2004,33 @@ fn clean_trakt_toast_target_title(
     let (fallback, _) =
         strip_trakt_season_designators(fallback_title, target.as_deref());
     fallback
+}
+
+fn split_trakt_show_prefix(text: &str, show: &str) -> Option<String> {
+    let show_tokens: Vec<&str> = show.split_whitespace().collect();
+    if show_tokens.is_empty() {
+        return None;
+    }
+    let text_tokens: Vec<&str> = text.split_whitespace().collect();
+    if text_tokens.len() < show_tokens.len() {
+        return None;
+    }
+    let matches = show_tokens.iter().zip(text_tokens.iter()).all(
+        |(show_token, text_token)| {
+            normalize_trakt_width(show_token)
+                .eq_ignore_ascii_case(&normalize_trakt_width(text_token))
+        },
+    );
+    if !matches {
+        return None;
+    }
+    text_tokens
+        .get(show_tokens.len()..)
+        .map(|rest| rest.join(" "))
+}
+
+fn stripped_has_show_prefix(stripped: &str, show: &str) -> bool {
+    split_trakt_show_prefix(stripped, show).is_some()
 }
 
 /// Build the clean right-column value for non-merged Trakt rows: failures stay
@@ -1897,6 +2068,9 @@ fn clean_trakt_non_merged_value(
         return stripped.to_owned();
     }
     if rec.is_movie {
+        if stripped_has_show_prefix(stripped, &show) {
+            return stripped.to_owned();
+        }
         let movie_token = if chinese { "电影" } else { "Movie" };
         if stripped == movie_token {
             return show;
@@ -1906,26 +2080,36 @@ fn clean_trakt_non_merged_value(
         {
             return format!("{show}{rest}");
         }
+        if matches!(outcome, SyncOutcome::AlreadyWatched { .. }) {
+            return format!("{show} · {stripped}");
+        }
         return stripped.to_owned();
     }
-    let title_prefix = format!("{show} ");
-    if stripped == show
-        || stripped.starts_with(&title_prefix)
-        || stripped.starts_with(&format!("{show} ·"))
-    {
-        return stripped.to_owned();
-    }
-    let season_missing = season_label
+    let (without_season, _) = match season_label
         .map(str::trim)
         .filter(|season| !season.is_empty())
-        .is_some_and(|season| !has_trakt_season_designator(stripped, season));
-    if season_missing
-        && let Some(season) =
-            season_label.map(str::trim).filter(|s| !s.is_empty())
     {
-        return format!("{show} {season} {stripped}");
+        Some(season) => {
+            let target = canonical_trakt_season(season);
+            if target.is_empty() {
+                (stripped.to_owned(), false)
+            } else {
+                strip_trakt_season_designators(stripped, Some(&target))
+            }
+        }
+        None => (stripped.to_owned(), false),
+    };
+    let remainder = split_trakt_show_prefix(&without_season, &show)
+        .unwrap_or_else(|| without_season.trim().to_owned());
+    let mut parts: Vec<String> = vec![show];
+    if let Some(season) = season_label.map(str::trim).filter(|s| !s.is_empty())
+    {
+        parts.push(season.to_owned());
     }
-    format!("{show} {stripped}")
+    if !remainder.is_empty() {
+        parts.push(remainder);
+    }
+    parts.join(" ")
 }
 
 fn format_trakt_toast_line(
@@ -2682,6 +2866,64 @@ mod tests {
             ""
         );
         assert_eq!(clean_trakt_toast_target_title("Show", "", None), "Show");
+        assert_eq!(
+            clean_trakt_toast_target_title("Show (S1)", "Fallback", Some("S1")),
+            "Show"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title(
+                "Show（S1）",
+                "Fallback",
+                Some("S1")
+            ),
+            "Show"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title("Show(S1)", "Fallback", Some("S1")),
+            "Show"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title("Show [S1]", "Fallback", Some("S1")),
+            "Show"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title(
+                "Show【S1】",
+                "Fallback",
+                Some("S1")
+            ),
+            "Show"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title(
+                "Show (Season 1)",
+                "Fallback",
+                Some("S1")
+            ),
+            "Show"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title(
+                "铁旅！邂逅铁道少女 S1",
+                "Fallback",
+                Some("S1")
+            ),
+            "铁旅！邂逅铁道少女"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title(
+                "铁旅！邂逅铁道少女",
+                "Fallback",
+                Some("S1")
+            ),
+            "铁旅！邂逅铁道少女"
+        );
+        assert!(has_trakt_season_designator("Show (S1)", "S1"));
+        assert!(has_trakt_season_designator("Show（S1）", "S1"));
+        assert!(has_trakt_season_designator("Show(S1)", "S1"));
+        assert!(has_trakt_season_designator("Show [S1]", "S1"));
+        assert!(has_trakt_season_designator("Show【S1】", "S1"));
+        assert!(has_trakt_season_designator("铁旅！邂逅铁道少女 S1", "S1"));
     }
 
     #[test]
@@ -2868,6 +3110,402 @@ mod tests {
         let fallback_values: Vec<&str> =
             fallback.rows.iter().map(|row| row.value.as_str()).collect();
         assert_eq!(fallback_values, vec!["ShowA S1 E6", "ShowB S2 E7"]);
+    }
+
+    #[test]
+    fn trakt_clean_rows_preserve_fullwidth_punctuation_and_parenthesized_seasons()
+     {
+        let fullwidth_title = "铁旅！邂逅铁道少女";
+        let single_batch = SyncBatchSummary {
+            timestamp_ms: 7,
+            items: vec![SyncRecord {
+                id: 16,
+                bangumi_diagnostic: None,
+                playback: None,
+                timestamp_ms: 7,
+                title: "铁旅！邂逅铁道少女 S1".to_owned(),
+                series_title: fullwidth_title.to_owned(),
+                season_label: Some("S1".to_owned()),
+                watched_summary: "E1".to_owned(),
+                backfill_count: 0,
+                is_movie: false,
+                results: vec![SyncPlatformResult {
+                    platform: SyncPlatform::Trakt,
+                    outcome: mk_succeeded(
+                        "铁旅！邂逅铁道少女 S1",
+                        &[1],
+                        &[],
+                        false,
+                        None,
+                    ),
+                }],
+            }],
+        };
+        let single =
+            format_notification(&single_batch, SyncNotifyMode::All, true)
+                .expect("expected single notification");
+        assert_eq!(single.body, "Trakt ✓ S1 E1");
+        assert_eq!(
+            single.rows.first().map(|row| row.value.as_str()),
+            Some("铁旅！邂逅铁道少女 S1 E1")
+        );
+
+        let multi_batch = SyncBatchSummary {
+            timestamp_ms: 8,
+            items: vec![
+                SyncRecord {
+                    id: 17,
+                    bangumi_diagnostic: None,
+                    playback: None,
+                    timestamp_ms: 8,
+                    title: "铁旅！邂逅铁道少女 S1".to_owned(),
+                    series_title: fullwidth_title.to_owned(),
+                    season_label: Some("S1".to_owned()),
+                    watched_summary: "E1".to_owned(),
+                    backfill_count: 0,
+                    is_movie: false,
+                    results: vec![SyncPlatformResult {
+                        platform: SyncPlatform::Trakt,
+                        outcome: mk_succeeded(
+                            "铁旅！邂逅铁道少女 S1",
+                            &[1],
+                            &[],
+                            false,
+                            None,
+                        ),
+                    }],
+                },
+                SyncRecord {
+                    id: 18,
+                    bangumi_diagnostic: None,
+                    playback: None,
+                    timestamp_ms: 8,
+                    title: "Another S1".to_owned(),
+                    series_title: "Another".to_owned(),
+                    season_label: Some("S1".to_owned()),
+                    watched_summary: "E1".to_owned(),
+                    backfill_count: 0,
+                    is_movie: false,
+                    results: vec![SyncPlatformResult {
+                        platform: SyncPlatform::Trakt,
+                        outcome: mk_succeeded(
+                            "Another",
+                            &[1],
+                            &[],
+                            false,
+                            None,
+                        ),
+                    }],
+                },
+            ],
+        };
+        let multi =
+            format_notification(&multi_batch, SyncNotifyMode::All, true)
+                .expect("expected multi notification");
+        assert_eq!(
+            multi.body,
+            "Trakt ✓ 铁旅！邂逅铁道少女 S1 E1\nTrakt ✓ Another S1 E1"
+        );
+        let multi_values: Vec<&str> =
+            multi.rows.iter().map(|row| row.value.as_str()).collect();
+        assert_eq!(
+            multi_values,
+            vec!["铁旅！邂逅铁道少女 S1 E1", "Another S1 E1"]
+        );
+
+        for variant in [
+            "Show (S1)",
+            "Show（S1）",
+            "Show(S1)",
+            "Show [S1]",
+            "Show【S1】",
+            "Show (Season 1)",
+        ] {
+            let batch = SyncBatchSummary {
+                timestamp_ms: 9,
+                items: vec![
+                    SyncRecord {
+                        id: 19,
+                        bangumi_diagnostic: None,
+                        playback: None,
+                        timestamp_ms: 9,
+                        title: "Show S1".to_owned(),
+                        series_title: "Show".to_owned(),
+                        season_label: Some("S1".to_owned()),
+                        watched_summary: "E1".to_owned(),
+                        backfill_count: 0,
+                        is_movie: false,
+                        results: vec![SyncPlatformResult {
+                            platform: SyncPlatform::Trakt,
+                            outcome: mk_succeeded(
+                                variant,
+                                &[1],
+                                &[],
+                                false,
+                                None,
+                            ),
+                        }],
+                    },
+                    SyncRecord {
+                        id: 20,
+                        bangumi_diagnostic: None,
+                        playback: None,
+                        timestamp_ms: 9,
+                        title: "Other S1".to_owned(),
+                        series_title: "Other".to_owned(),
+                        season_label: Some("S1".to_owned()),
+                        watched_summary: "E1".to_owned(),
+                        backfill_count: 0,
+                        is_movie: false,
+                        results: vec![SyncPlatformResult {
+                            platform: SyncPlatform::Trakt,
+                            outcome: mk_succeeded(
+                                "Other",
+                                &[1],
+                                &[],
+                                false,
+                                None,
+                            ),
+                        }],
+                    },
+                ],
+            };
+            let notif = format_notification(&batch, SyncNotifyMode::All, true)
+                .expect("expected parenthesized-season notification");
+            assert_eq!(
+                notif.body,
+                format!("Trakt ✓ {variant} E1\nTrakt ✓ Other S1 E1"),
+                "body for variant {variant}"
+            );
+            let values: Vec<&str> =
+                notif.rows.iter().map(|row| row.value.as_str()).collect();
+            assert_eq!(
+                values,
+                vec!["Show S1 E1", "Other S1 E1"],
+                "clean rows for variant {variant}"
+            );
+        }
+    }
+
+    #[test]
+    fn trakt_movie_titles_starting_with_movie_token_are_not_stripped() {
+        let movie_batch = SyncBatchSummary {
+            timestamp_ms: 10,
+            items: vec![SyncRecord {
+                id: 21,
+                bangumi_diagnostic: None,
+                playback: None,
+                timestamp_ms: 10,
+                title: "Movie 43".to_owned(),
+                series_title: "Movie 43".to_owned(),
+                season_label: None,
+                watched_summary: "电影".to_owned(),
+                backfill_count: 0,
+                is_movie: true,
+                results: vec![SyncPlatformResult {
+                    platform: SyncPlatform::Trakt,
+                    outcome: mk_succeeded("Movie 43", &[], &[], true, None),
+                }],
+            }],
+        };
+        let movie_en =
+            format_notification(&movie_batch, SyncNotifyMode::All, false)
+                .expect("expected movie notification");
+        assert_eq!(movie_en.body, "Trakt ✓ Movie");
+        assert_eq!(
+            movie_en.rows.first().map(|row| row.value.as_str()),
+            Some("Movie 43")
+        );
+        let movie_zh =
+            format_notification(&movie_batch, SyncNotifyMode::All, true)
+                .expect("expected Chinese movie notification");
+        assert_eq!(movie_zh.body, "Trakt ✓ 电影");
+        assert_eq!(
+            movie_zh.rows.first().map(|row| row.value.as_str()),
+            Some("Movie 43")
+        );
+
+        let chinese_title_batch = SyncBatchSummary {
+            timestamp_ms: 11,
+            items: vec![SyncRecord {
+                id: 22,
+                bangumi_diagnostic: None,
+                playback: None,
+                timestamp_ms: 11,
+                title: "电影 43".to_owned(),
+                series_title: "电影 43".to_owned(),
+                season_label: None,
+                watched_summary: "电影".to_owned(),
+                backfill_count: 0,
+                is_movie: true,
+                results: vec![SyncPlatformResult {
+                    platform: SyncPlatform::Trakt,
+                    outcome: mk_succeeded("电影 43", &[], &[], true, None),
+                }],
+            }],
+        };
+        let chinese_title_zh = format_notification(
+            &chinese_title_batch,
+            SyncNotifyMode::All,
+            true,
+        )
+        .expect("expected Chinese-title movie notification");
+        assert_eq!(chinese_title_zh.body, "Trakt ✓ 电影");
+        assert_eq!(
+            chinese_title_zh.rows.first().map(|row| row.value.as_str()),
+            Some("电影 43")
+        );
+
+        let mixed_en = SyncBatchSummary {
+            timestamp_ms: 12,
+            items: vec![
+                SyncRecord {
+                    id: 23,
+                    bangumi_diagnostic: None,
+                    playback: None,
+                    timestamp_ms: 12,
+                    title: "Movie 43".to_owned(),
+                    series_title: "Movie 43".to_owned(),
+                    season_label: None,
+                    watched_summary: "电影".to_owned(),
+                    backfill_count: 0,
+                    is_movie: true,
+                    results: vec![SyncPlatformResult {
+                        platform: SyncPlatform::Trakt,
+                        outcome: mk_succeeded("Movie 43", &[], &[], true, None),
+                    }],
+                },
+                SyncRecord {
+                    id: 24,
+                    bangumi_diagnostic: None,
+                    playback: None,
+                    timestamp_ms: 12,
+                    title: "Other S1".to_owned(),
+                    series_title: "Other".to_owned(),
+                    season_label: Some("S1".to_owned()),
+                    watched_summary: "E1".to_owned(),
+                    backfill_count: 0,
+                    is_movie: false,
+                    results: vec![SyncPlatformResult {
+                        platform: SyncPlatform::Trakt,
+                        outcome: mk_succeeded("Other", &[1], &[], false, None),
+                    }],
+                },
+            ],
+        };
+        let mixed_en_notif =
+            format_notification(&mixed_en, SyncNotifyMode::All, false)
+                .expect("expected mixed movie notification");
+        assert!(
+            mixed_en_notif.body.contains("Trakt ✓ Movie 43 Movie"),
+            "unexpected mixed English body: {}",
+            mixed_en_notif.body
+        );
+        let mixed_en_values: Vec<&str> = mixed_en_notif
+            .rows
+            .iter()
+            .map(|row| row.value.as_str())
+            .collect();
+        assert_eq!(mixed_en_values, vec!["Movie 43 Movie", "Other S1 E1"]);
+
+        let mixed_zh = SyncBatchSummary {
+            timestamp_ms: 13,
+            items: vec![
+                SyncRecord {
+                    id: 25,
+                    bangumi_diagnostic: None,
+                    playback: None,
+                    timestamp_ms: 13,
+                    title: "电影 43".to_owned(),
+                    series_title: "电影 43".to_owned(),
+                    season_label: None,
+                    watched_summary: "电影".to_owned(),
+                    backfill_count: 0,
+                    is_movie: true,
+                    results: vec![SyncPlatformResult {
+                        platform: SyncPlatform::Trakt,
+                        outcome: mk_succeeded("电影 43", &[], &[], true, None),
+                    }],
+                },
+                SyncRecord {
+                    id: 26,
+                    bangumi_diagnostic: None,
+                    playback: None,
+                    timestamp_ms: 13,
+                    title: "Other S1".to_owned(),
+                    series_title: "Other".to_owned(),
+                    season_label: Some("S1".to_owned()),
+                    watched_summary: "E1".to_owned(),
+                    backfill_count: 0,
+                    is_movie: false,
+                    results: vec![SyncPlatformResult {
+                        platform: SyncPlatform::Trakt,
+                        outcome: mk_succeeded("Other", &[1], &[], false, None),
+                    }],
+                },
+            ],
+        };
+        let mixed_zh_notif =
+            format_notification(&mixed_zh, SyncNotifyMode::All, true)
+                .expect("expected mixed Chinese movie notification");
+        assert!(
+            mixed_zh_notif.body.contains("Trakt ✓ 电影 43 电影"),
+            "unexpected mixed Chinese body: {}",
+            mixed_zh_notif.body
+        );
+        let mixed_zh_values: Vec<&str> = mixed_zh_notif
+            .rows
+            .iter()
+            .map(|row| row.value.as_str())
+            .collect();
+        assert_eq!(mixed_zh_values, vec!["电影 43 电影", "Other S1 E1"]);
+
+        let already_movie_record = SyncRecord {
+            id: 27,
+            bangumi_diagnostic: None,
+            playback: None,
+            timestamp_ms: 14,
+            title: "疯狂动物城2".to_owned(),
+            series_title: "疯狂动物城2".to_owned(),
+            season_label: None,
+            watched_summary: String::new(),
+            backfill_count: 0,
+            is_movie: true,
+            results: Vec::new(),
+        };
+        let already_movie_outcome = SyncOutcome::AlreadyWatched {
+            target_title: "疯狂动物城2".to_owned(),
+            current_summary: String::new(),
+            episodes_summary: String::new(),
+            url: None,
+        };
+        assert_eq!(
+            clean_trakt_non_merged_value(
+                &already_movie_record,
+                &already_movie_outcome,
+                true,
+                "已看过",
+            ),
+            "疯狂动物城2 · 已看过"
+        );
+        assert_eq!(
+            clean_trakt_non_merged_value(
+                &already_movie_record,
+                &already_movie_outcome,
+                false,
+                "Already watched",
+            ),
+            "疯狂动物城2 · Already watched"
+        );
+        assert_eq!(
+            clean_trakt_non_merged_value(
+                &already_movie_record,
+                &already_movie_outcome,
+                true,
+                "电影 · 已看过",
+            ),
+            "疯狂动物城2 · 已看过"
+        );
     }
 
     #[test]
