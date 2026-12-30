@@ -125,21 +125,39 @@ fn prune(dir: &Path) {
 
 /// Back up the current config, returning the freshly created entry.
 ///
-/// The archive is named after the local time and contains `config.toml`. When
-/// no config exists yet the default template is written first so the backup is
-/// never empty. Old archives beyond [`MAX_BACKUPS`] are pruned afterwards.
+/// The archive is named after the local time and contains `config.toml`. A
+/// missing config must be materialized by the caller (`commands::backup_config`)
+/// through the stateful helper first, so sentinel recording and effective
+/// Trakt Client ID sync (including cancelling an active device-auth poll) are
+/// never bypassed. Old archives beyond [`MAX_BACKUPS`] are pruned afterwards.
+///
+/// The config is archived as raw bytes: non-UTF-8 / corrupt files must be
+/// backed up verbatim and never overwritten by the default template.
 pub fn create_backup() -> Result<BackupEntry, String> {
     let cfg = config_path()?;
-    let content = match std::fs::read_to_string(&cfg) {
-        Ok(c) => c,
-        Err(_) => {
-            crate::commands::write_default_config(&cfg)?;
-            std::fs::read_to_string(&cfg)
-                .map_err(|e| format!("read config: {e}"))?
-        }
-    };
-
+    let content = read_backup_bytes(&cfg)?;
     let dir = backup_dir()?;
+    write_backup_archive(&dir, &content)
+}
+
+/// Read the config bytes for backup without ever creating or modifying the
+/// file; a missing or unreadable config is returned as an error.
+fn read_backup_bytes(cfg: &Path) -> Result<Vec<u8>, String> {
+    std::fs::read(cfg).map_err(|e| format!("read config: {e}"))
+}
+
+/// Testable core of [`create_backup`] operating on explicit config/backup
+/// directories (the backup dir must already exist).
+#[cfg(test)]
+fn create_backup_at(cfg: &Path, dir: &Path) -> Result<BackupEntry, String> {
+    let content = read_backup_bytes(cfg)?;
+    write_backup_archive(dir, &content)
+}
+
+fn write_backup_archive(
+    dir: &Path,
+    content: &[u8],
+) -> Result<BackupEntry, String> {
     let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
     // Disambiguate sub-second repeats so two quick backups never collide.
     let mut name = format!("kiseki-backup-{stamp}.zip");
@@ -150,8 +168,8 @@ pub fn create_backup() -> Result<BackupEntry, String> {
     }
     let path = dir.join(&name);
 
-    write_zip_with_elevation(&path, &content)?;
-    prune(&dir);
+    write_zip_with_elevation(&path, content)?;
+    prune(dir);
 
     let meta =
         std::fs::metadata(&path).map_err(|e| format!("stat backup: {e}"))?;
@@ -164,7 +182,7 @@ pub fn create_backup() -> Result<BackupEntry, String> {
 }
 
 /// Write `content` into a new zip at `path` under the [`CONFIG_ENTRY`] name.
-fn write_zip(path: &Path, content: &str) -> Result<(), String> {
+fn write_zip(path: &Path, content: &[u8]) -> Result<(), String> {
     let file = std::fs::File::create(path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::PermissionDenied {
             "create zip: permission denied".to_owned()
@@ -178,13 +196,13 @@ fn write_zip(path: &Path, content: &str) -> Result<(), String> {
             .compression_method(zip::CompressionMethod::Deflated);
     zip.start_file(CONFIG_ENTRY, opts)
         .map_err(|e| format!("zip entry: {e}"))?;
-    zip.write_all(content.as_bytes())
+    zip.write_all(content)
         .map_err(|e| format!("zip write: {e}"))?;
     zip.finish().map_err(|e| format!("zip finish: {e}"))?;
     Ok(())
 }
 
-fn write_zip_with_elevation(path: &Path, content: &str) -> Result<(), String> {
+fn write_zip_with_elevation(path: &Path, content: &[u8]) -> Result<(), String> {
     match write_zip(path, content) {
         Ok(()) => Ok(()),
         Err(e) if e.contains("permission denied") => {
@@ -273,10 +291,84 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("backup.zip");
         let body = "[emby]\nplayer = \"mpv\"\n";
-        write_zip(&path, body).expect("write zip");
+        write_zip(&path, body.as_bytes()).expect("write zip");
         assert!(path.is_file());
         let read = read_zip(&path).expect("read zip");
         assert_eq!(read, body);
+    }
+
+    #[test]
+    fn create_backup_archives_non_utf8_config_without_overwriting() {
+        let cfg_dir = tempfile::tempdir().expect("cfg dir");
+        let backup_dir = tempfile::tempdir().expect("backup dir");
+        let cfg = cfg_dir.path().join("config.toml");
+        let raw = b"[emby]\nplayer = \"mpv\"\n# \xff\xfe\x80\n";
+        std::fs::write(&cfg, raw).expect("write raw config");
+
+        let entry = create_backup_at(&cfg, backup_dir.path())
+            .expect("backup non-UTF-8 config");
+        assert_eq!(
+            std::fs::read(&cfg).expect("read original"),
+            raw,
+            "backup must not overwrite the original config"
+        );
+        let file = std::fs::File::open(&entry.path).expect("open zip");
+        let mut archive = zip::ZipArchive::new(file).expect("zip archive");
+        let mut archived = Vec::new();
+        archive
+            .by_name(CONFIG_ENTRY)
+            .expect("config entry")
+            .read_to_end(&mut archived)
+            .expect("read archived bytes");
+        assert_eq!(archived, raw);
+        assert!(
+            read_zip(Path::new(&entry.path)).is_err(),
+            "non-UTF-8 backup must not pass TOML restore validation"
+        );
+    }
+
+    #[test]
+    fn create_backup_read_error_does_not_touch_config_or_backup_dir() {
+        let cfg_dir = tempfile::tempdir().expect("cfg dir");
+        let backup_dir = tempfile::tempdir().expect("backup dir");
+        let err = create_backup_at(cfg_dir.path(), backup_dir.path())
+            .expect_err("directory path is not a readable config file");
+        assert!(!err.is_empty());
+        assert!(cfg_dir.path().is_dir());
+        assert_eq!(
+            std::fs::read_dir(cfg_dir.path())
+                .expect("read cfg dir")
+                .count(),
+            0,
+            "unreadable config must not be replaced with a default"
+        );
+        assert_eq!(
+            std::fs::read_dir(backup_dir.path())
+                .expect("read backup dir")
+                .count(),
+            0,
+            "failed read must not write an archive"
+        );
+    }
+
+    #[test]
+    fn create_backup_missing_config_fails_without_creating_file() {
+        let cfg_dir = tempfile::tempdir().expect("cfg dir");
+        let backup_dir = tempfile::tempdir().expect("backup dir");
+        let cfg = cfg_dir.path().join("config.toml");
+        let err = create_backup_at(&cfg, backup_dir.path())
+            .expect_err("missing config must not be silently materialized");
+        assert!(!err.is_empty());
+        assert!(
+            !cfg.exists(),
+            "archiver must not write a default config on its own"
+        );
+        assert_eq!(
+            std::fs::read_dir(backup_dir.path())
+                .expect("read backup dir")
+                .count(),
+            0
+        );
     }
 
     #[test]
@@ -300,8 +392,8 @@ mod tests {
         let current = dir.path().join("kiseki-backup-2026-06-20_15-30-45.zip");
         let legacy_body = "[emby]\nplayer = \"vlc\"\n";
         let current_body = "[emby]\nplayer = \"mpv\"\n";
-        write_zip(&legacy, legacy_body).expect("write legacy");
-        write_zip(&current, current_body).expect("write current");
+        write_zip(&legacy, legacy_body.as_bytes()).expect("write legacy");
+        write_zip(&current, current_body.as_bytes()).expect("write current");
 
         assert_eq!(read_zip(&legacy).expect("read legacy"), legacy_body);
         assert_eq!(read_zip(&current).expect("read current"), current_body);

@@ -1307,9 +1307,7 @@ async fn start_server_locked(state: &GuiState) -> Result<u16, String> {
     let config = match load_or_create_config_with_state(state, &cfg_dir).await {
         Ok((config, cleanup)) => {
             if let Some(e) = cleanup {
-                warn!(
-                    "trakt credential reconciliation failed at startup: {e}"
-                );
+                warn!("trakt credential reconciliation failed at startup: {e}");
             }
             config
         }
@@ -2772,8 +2770,9 @@ fn write_trakt_baseline_marker(
                 NEXT_MARKER_TMP
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed,)
             ));
-            etlp_config::write_config_str(&tmp, content)
-                .map_err(|e| format!("write temporary Trakt baseline marker: {e}"))?;
+            etlp_config::write_config_str(&tmp, content).map_err(|e| {
+                format!("write temporary Trakt baseline marker: {e}")
+            })?;
             let result = crate::elevated_fs::copy_file(&tmp, &path);
             let _ = std::fs::remove_file(&tmp);
             result.map_err(|e| {
@@ -2952,8 +2951,7 @@ async fn reconcile_trakt_token_at_with_baseline(
                         .is_none()
                 {
                     match etlp_sync::trakt::bind_token_client_id(
-                        token_path,
-                        &bind_to,
+                        token_path, &bind_to,
                     )
                     .await
                     {
@@ -3027,8 +3025,7 @@ async fn reconcile_trakt_token_at_with_baseline(
                                 "trakt legacy token became bound to a different client_id; invalidating"
                             );
                             return invalidate_trakt_credentials(
-                                state,
-                                token_path,
+                                state, token_path,
                             )
                             .await;
                         }
@@ -3037,7 +3034,9 @@ async fn reconcile_trakt_token_at_with_baseline(
                         );
                     }
                     Err(e) => {
-                        warn!("cannot bind legacy trakt token to client_id: {e}")
+                        warn!(
+                            "cannot bind legacy trakt token to client_id: {e}"
+                        )
                     }
                 }
                 Ok(())
@@ -5399,10 +5398,43 @@ pub async fn list_config_backups()
 pub async fn backup_config(
     state: State<'_, GuiState>,
 ) -> Result<crate::backup::BackupEntry, String> {
+    let _cfg_guard = state.config_lock.lock().await;
     let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
-    // Reading/backup paths continue after non-fatal credential cleanup errors
-    // (a warn is logged) so a locked token cannot block backups.
-    let _config = load_config_for_read(&state, &cfg_dir).await?;
+    // Never parse the existing config here: backup is a recovery path for
+    // corrupt files and must archive the raw bytes. Only a missing config is
+    // materialized statefully so its sentinel/poll reconciliation still runs.
+    if etlp_config::existing_config_path(&cfg_dir).is_none() {
+        match load_or_create_config_with_state(&state, &cfg_dir).await {
+            Ok((_config, cleanup)) => {
+                if let Some(e) = cleanup {
+                    warn!(
+                        "trakt credential cleanup failed (continuing with backup): {e}"
+                    );
+                }
+            }
+            Err(e) => {
+                warn!(
+                    "stateful config materialization before backup failed: {e}"
+                );
+                // The stateful helper can fail before publishing defaults
+                // (e.g. data dir unavailable). Materialize the default here
+                // while still syncing the effective Client ID so any active
+                // device-auth poll for the previous ID is cancelled.
+                if etlp_config::existing_config_path(&cfg_dir).is_none() {
+                    let path = cfg_dir.join("config.toml");
+                    write_default_config(&path)?;
+                    // `write_default_config` may seed from the user's
+                    // ~/Downloads/config.toml template, so read the file that
+                    // was actually published instead of assuming built-in
+                    // defaults; fall back only if that read/parse fails.
+                    let defaults = load_or_default_config(&cfg_dir)
+                        .unwrap_or_else(|_| Config::with_defaults(path));
+                    let next = effective_trakt_client_id(&defaults);
+                    let _ = sync_trakt_effective_client_id(&state, &next);
+                }
+            }
+        }
+    }
     let entry =
         tauri::async_runtime::spawn_blocking(crate::backup::create_backup)
             .await
@@ -5420,6 +5452,9 @@ pub async fn restore_config(
     state: State<'_, GuiState>,
     path: String,
 ) -> Result<(), String> {
+    // Serialize the backup restore + marker/token reconciliation + reload with
+    // every other config writer and Trakt device-auth entry point.
+    let _cfg_guard = state.config_lock.lock().await;
     let path_clone = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         crate::backup::restore_backup(&path_clone)
@@ -5429,19 +5464,19 @@ pub async fn restore_config(
     debug!(path = %path, "config restored from backup");
     // A restored config may carry a different Trakt Client ID, which makes
     // the cached token unusable. Reconcile before reloading the server, and
-    // surface a cleanup failure instead of leaving a stale token behind.
+    // surface a cleanup failure instead of leaving a stale token behind. The
+    // unknown-baseline marker is intentionally left to reconciliation: it is
+    // only cleared after token invalidation succeeds, and only when the
+    // effective Client ID actually differs from the recorded baseline.
     let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
-    let clear_error = clear_trakt_unknown_baseline(&cfg_dir).err();
     let restored = load_or_default_config(&cfg_dir)?;
-    let reconcile_result = combine_cleanup_error(
-        clear_error,
-        reconcile_trakt_client_id(&state, &restored).await,
-    );
+    let reconcile_result = reconcile_trakt_client_id(&state, &restored).await;
     if let Err(e) = &reconcile_result {
         warn!("trakt credential reconciliation failed after restore: {e}");
     }
-    // Push the restored config into a running server, if any.
-    let apply_result = reload_config(state)
+    // Push the restored config into a running server, if any. The config lock
+    // is already held, so use the locked helper.
+    let apply_result = reload_config_locked(&state)
         .await
         .map_err(|e| format!("apply restored config: {e}"));
     match (reconcile_result, apply_result) {
@@ -5475,21 +5510,22 @@ pub async fn reveal_config_backup(
 /// Reset the config to the bundled default, then reload the server.
 #[tauri::command]
 pub async fn reset_config(state: State<'_, GuiState>) -> Result<(), String> {
+    // Serialize the default-config write + marker/token reconciliation +
+    // reload with every other config writer and Trakt device-auth entry point.
+    let _cfg_guard = state.config_lock.lock().await;
     crate::backup::reset_config()?;
     debug!("config reset to default");
     // Resetting drops any personal Trakt Client ID; drop its cached token too
-    // and surface cleanup failures before refreshing the running server.
+    // and surface cleanup failures before refreshing the running server. The
+    // unknown-baseline marker is cleared by reconciliation only after token
+    // invalidation succeeds.
     let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
-    let clear_error = clear_trakt_unknown_baseline(&cfg_dir).err();
     let fresh = load_or_default_config(&cfg_dir)?;
-    let reconcile_result = combine_cleanup_error(
-        clear_error,
-        reconcile_trakt_client_id(&state, &fresh).await,
-    );
+    let reconcile_result = reconcile_trakt_client_id(&state, &fresh).await;
     if let Err(e) = &reconcile_result {
         warn!("trakt credential reconciliation failed after reset: {e}");
     }
-    let _ = reload_config(state).await;
+    let _ = reload_config_locked(&state).await;
     reconcile_result
 }
 
@@ -10130,7 +10166,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn config_materialization_helper_reconciles_legacy_token_without_host_dirs() {
+    async fn config_materialization_helper_reconciles_legacy_token_without_host_dirs()
+     {
         let cfg_dir = tempfile::tempdir().expect("cfg dir");
         let data_dir = tempfile::tempdir().expect("data dir");
         std::fs::write(
@@ -10331,7 +10368,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn changed_unknown_baseline_keeps_marker_when_token_invalidation_fails() {
+    async fn changed_unknown_baseline_keeps_marker_when_token_invalidation_fails()
+     {
         let cfg_dir = tempfile::tempdir().expect("cfg dir");
         let data_dir = tempfile::tempdir().expect("data dir");
         let token_path =
