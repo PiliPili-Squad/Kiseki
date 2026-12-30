@@ -184,30 +184,92 @@ fn build_tray_menu(
         .build()
 }
 
-/// Materialize the embedded Kiseki app icon under a content-hashed filename.
+#[cfg(any(target_os = "windows", test))]
+const EMBEDDED_APP_ICON_PNG: &[u8] =
+    include_bytes!("../../public/app-icon.png");
+
+/// Width of the opaque bright rim added to the dedicated notification icon.
+#[cfg(any(target_os = "windows", test))]
+const TOAST_ICON_BORDER_PX: u32 = 8;
+
+#[cfg(any(target_os = "windows", test))]
+fn toast_icon_border_px(width: u32, height: u32) -> u32 {
+    TOAST_ICON_BORDER_PX.min(width / 8).min(height / 8)
+}
+
+/// Build the dedicated notification icon from the bundled app icon.
+///
+/// Windows 11 inspects border-pixel brightness and auto-inverts dark toast
+/// attribution icons (which made the nearly-black Kiseki tile appear white).
+/// Painting an opaque white rim prevents that heuristic while keeping the
+/// original `app-icon.png` untouched for the app/taskbar icons.
+#[cfg(any(target_os = "windows", test))]
+fn build_portable_notification_icon_png()
+-> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    use image::ImageEncoder as _;
+
+    const BORDER_RGBA: [u8; 4] = [255, 255, 255, 255];
+    let mut icon = image::load_from_memory_with_format(
+        EMBEDDED_APP_ICON_PNG,
+        image::ImageFormat::Png,
+    )?
+    .to_rgba8();
+    let (width, height) = icon.dimensions();
+    let border = toast_icon_border_px(width, height);
+    if border > 0 {
+        let right_start = width.saturating_sub(border);
+        let bottom_start = height.saturating_sub(border);
+        for y in 0..height {
+            for x in 0..width {
+                if x < border
+                    || y < border
+                    || x >= right_start
+                    || y >= bottom_start
+                {
+                    icon.put_pixel(x, y, image::Rgba(BORDER_RGBA));
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let encoder = image::codecs::png::PngEncoder::new(&mut out);
+    encoder.write_image(
+        icon.as_raw(),
+        width,
+        height,
+        image::ExtendedColorType::Rgba8,
+    )?;
+    Ok(out)
+}
+
+/// Materialize the bright-rimmed Kiseki toast icon under a content-hashed name.
 ///
 /// A versioned name is required on Windows: the notification platform caches
-/// the AUMID icon, so overwriting the same `app_icon.png` path left upgrading
-/// users with the old pre-brand light icon in their toasts/notification center.
-/// Changing `IconUri` whenever the embedded bytes change forces a refresh.
-#[cfg(target_os = "windows")]
+/// the AUMID icon by `IconUri`, so hashing the generated toast icon bytes
+/// forces a fresh path whenever the artwork or rim changes.
+#[cfg(any(target_os = "windows", test))]
 fn materialize_portable_notification_icon(
     dir: &std::path::Path,
 ) -> Option<std::path::PathBuf> {
     use sha2::{Digest, Sha256};
 
-    const EMBEDDED_APP_ICON: &[u8] =
-        include_bytes!("../../public/app-icon.png");
-    let digest = Sha256::digest(EMBEDDED_APP_ICON);
+    let icon_bytes = match build_portable_notification_icon_png() {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            tracing::warn!("failed to build portable notification icon: {e}");
+            return None;
+        }
+    };
+    let digest = Sha256::digest(&icon_bytes);
     let mut suffix = String::with_capacity(16);
     for byte in digest.iter().take(8) {
         use std::fmt::Write as _;
         let _ = write!(suffix, "{byte:02x}");
     }
-    let path = dir.join(format!("app_icon_{suffix}.png"));
+    let path = dir.join(format!("toast_icon_{suffix}.png"));
     if !path.exists()
         && let Err(e) = std::fs::create_dir_all(dir)
-            .and_then(|()| std::fs::write(&path, EMBEDDED_APP_ICON))
+            .and_then(|()| std::fs::write(&path, &icon_bytes))
     {
         tracing::warn!(
             "failed to materialize portable notification icon at {}: {e}",
@@ -2384,9 +2446,8 @@ mod autostart_migration_tests {
         );
     }
 
-    #[cfg(target_os = "windows")]
     #[test]
-    fn portable_notification_icon_uses_content_hash_name() {
+    fn portable_notification_icon_uses_bright_rim_and_content_hash_name() {
         let dir = tempfile::tempdir().expect("tempdir");
         let first = super::materialize_portable_notification_icon(dir.path())
             .expect("icon should materialize in tempdir");
@@ -2395,7 +2456,7 @@ mod autostart_migration_tests {
             .and_then(|name| name.to_str())
             .unwrap_or_default();
         assert!(
-            name.starts_with("app_icon_") && name.ends_with(".png"),
+            name.starts_with("toast_icon_") && name.ends_with(".png"),
             "unexpected icon file name: {name}"
         );
         assert_ne!(
@@ -2403,10 +2464,48 @@ mod autostart_migration_tests {
             "notification icon must use a versioned path so Windows refreshes cached AUMID icons"
         );
         let bytes = std::fs::read(&first).expect("read icon");
-        assert_eq!(
-            bytes,
-            include_bytes!("../../public/app-icon.png").as_slice()
+        let app_icon = include_bytes!("../../public/app-icon.png").as_slice();
+        assert_ne!(
+            bytes.as_slice(),
+            app_icon,
+            "toast icon must be a dedicated bright-rimmed variant"
         );
+        let (rgba, width, height) =
+            super::decode_png_icon(&bytes).expect("decode toast icon");
+        let (app_rgba, app_width, app_height) =
+            super::decode_png_icon(app_icon).expect("decode app icon");
+        assert_eq!((width, height), (app_width, app_height));
+        let border = super::toast_icon_border_px(width, height);
+        assert_eq!(border, super::TOAST_ICON_BORDER_PX);
+        let mut border_pixels = 0usize;
+        for (idx, (toast_pixel, app_pixel)) in rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(app_rgba.as_chunks::<4>().0.iter())
+            .enumerate()
+        {
+            let x = (idx as u32) % width;
+            let y = (idx as u32) / width;
+            let is_border = x < border
+                || y < border
+                || x >= width - border
+                || y >= height - border;
+            if is_border {
+                assert_eq!(
+                    *toast_pixel,
+                    [255u8, 255, 255, 255],
+                    "border pixel ({x}, {y}) must be opaque white"
+                );
+                border_pixels += 1;
+            } else {
+                assert_eq!(
+                    toast_pixel, app_pixel,
+                    "interior artwork must stay unchanged at ({x}, {y})"
+                );
+            }
+        }
+        assert!(border_pixels > 0);
         assert_eq!(
             super::materialize_portable_notification_icon(dir.path()),
             Some(first),

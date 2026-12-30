@@ -1401,11 +1401,12 @@ pub fn format_notification(
 
     let mut trakt_entries: Vec<ToastLineEntry> = Vec::new();
     if can_merge_trakt {
-        let mut parts: Vec<String> = Vec::new();
+        let mut entries: Vec<(String, String)> = Vec::new();
         let mut min_prio = 3u8;
         for (rec, outcome) in &trakt_raw {
             min_prio = min_prio.min(outcome.display_priority());
             if let SyncOutcome::Succeeded {
+                target_title,
                 current_summary,
                 backfill_summary,
                 backfill_count,
@@ -1443,28 +1444,42 @@ pub fn format_notification(
                     seg.push_str(&bf);
                 }
                 if !seg.is_empty() {
-                    parts.push(seg);
+                    let show = clean_trakt_toast_target_title(
+                        target_title,
+                        rec.base_title(),
+                        rec.season_label.as_deref(),
+                    );
+                    entries.push((show, seg));
                 }
             }
         }
-        if !parts.is_empty() {
-            let joined = parts.join(" · ");
-            let has_trakt_bf =
-                trakt_raw.iter().any(|(_, o)| o.backfill_count() > 0);
-            // When single-show, single-season, no backfill, and the exact
-            // season+episode is already stated in the title, avoid repeating
-            // `S1 E37` verbatim in the clean N3 row.
-            let clean_value =
-                if parts.len() == 1 && !has_trakt_bf && title.contains(&joined)
-                {
-                    if chinese {
-                        "已同步".to_owned()
-                    } else {
-                        "Synced".to_owned()
-                    }
-                } else {
-                    joined.clone()
-                };
+        if !entries.is_empty() {
+            let joined = entries
+                .iter()
+                .map(|(_, seg)| seg.as_str())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let first_show = entries
+                .first()
+                .map(|(show, _)| show.as_str())
+                .unwrap_or_default();
+            let clean_value = if !first_show.is_empty()
+                && entries.iter().all(|(show, _)| show == first_show)
+            {
+                format!("{first_show} {joined}")
+            } else {
+                entries
+                    .iter()
+                    .map(|(show, seg)| {
+                        if show.is_empty() {
+                            seg.clone()
+                        } else {
+                            format!("{show} {seg}")
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            };
             trakt_entries.push(ToastLineEntry {
                 line: format!("Trakt ✓ {joined}"),
                 clean_value,
@@ -1479,12 +1494,7 @@ pub fn format_notification(
                 format_trakt_toast_line(rec, outcome, single_show, chinese)
             {
                 let stripped = strip_toast_prefix_and_symbols(&line, "Trakt");
-                let clean_value = if stripped.is_empty()
-                    || (matches!(outcome, SyncOutcome::Succeeded { .. })
-                        && outcome.backfill_count() == 0
-                        && single_show
-                        && title.contains(&stripped))
-                {
+                let clean_value = if stripped.is_empty() {
                     if chinese {
                         "已同步".to_owned()
                     } else {
@@ -1745,6 +1755,35 @@ fn format_bgm_toast_line(
             }
         }
     }
+}
+
+/// Normalize a Trakt target title for clean N3 rows, dropping a season token
+/// already embedded in the title because the season is appended separately.
+fn clean_trakt_toast_target_title(
+    target_title: &str,
+    fallback_title: &str,
+    season_label: Option<&str>,
+) -> String {
+    let raw = target_title.trim();
+    let raw = if raw.is_empty() {
+        fallback_title.trim()
+    } else {
+        raw
+    };
+    if raw.is_empty() {
+        return String::new();
+    }
+    if let Some(season) = season_label.map(str::trim).filter(|s| !s.is_empty())
+    {
+        let tokens: Vec<&str> = raw
+            .split_whitespace()
+            .filter(|token| *token != season)
+            .collect();
+        if !tokens.is_empty() {
+            return tokens.join(" ");
+        }
+    }
+    raw.to_owned()
 }
 
 fn format_trakt_toast_line(
@@ -2344,19 +2383,104 @@ mod tests {
                 },
             ],
         };
-        let n = format_notification(&batch, SyncNotifyMode::All, true);
+        let n = format_notification(&batch, SyncNotifyMode::All, true)
+            .expect("expected notification");
+        assert_eq!(n.title, "进击的巨人 · S1 E25 / S2 E1 / S3 E2");
         assert_eq!(
-            n.map(|x| (x.title, x.body)),
-            Some((
-                "进击的巨人 · S1 E25 / S2 E1 / S3 E2".to_owned(),
-                concat!(
-                    "BGM ✓ 进击的巨人 E25 +4集\n",
-                    "BGM ✓ 进击的巨人 第二季 E1\n",
-                    "BGM ✓ 进击的巨人 第三季 E2 +E1\n",
-                    "Trakt ✓ S1 E25 +4集 · S2 E1 · S3 E2 +E1"
-                )
-                .to_owned(),
-            ))
+            n.body,
+            concat!(
+                "BGM ✓ 进击的巨人 E25 +4集\n",
+                "BGM ✓ 进击的巨人 第二季 E1\n",
+                "BGM ✓ 进击的巨人 第三季 E2 +E1\n",
+                "Trakt ✓ S1 E25 +4集 · S2 E1 · S3 E2 +E1"
+            )
+        );
+        assert_eq!(
+            n.rows.get(3).map(|row| row.value.as_str()),
+            Some("进击的巨人 S1 E25 +4集 · S2 E1 · S3 E2 +E1"),
+            "merged clean row keeps the Trakt show title once across seasons"
+        );
+    }
+
+    #[test]
+    fn trakt_clean_rows_show_target_title_and_season_episode() {
+        let batch = SyncBatchSummary {
+            timestamp_ms: 1,
+            items: vec![SyncRecord {
+                id: 7,
+                bangumi_diagnostic: None,
+                playback: None,
+                timestamp_ms: 1,
+                title: "冷淡的佐藤同学只对我撒娇 S1".to_owned(),
+                series_title: "冷淡的佐藤同学只对我撒娇".to_owned(),
+                season_label: Some("S1".to_owned()),
+                watched_summary: "E6".to_owned(),
+                backfill_count: 0,
+                is_movie: false,
+                results: vec![SyncPlatformResult {
+                    platform: SyncPlatform::Trakt,
+                    outcome: mk_succeeded(
+                        "冷淡的佐藤同学只对我撒娇",
+                        &[6],
+                        &[],
+                        false,
+                        None,
+                    ),
+                }],
+            }],
+        };
+        let zh = format_notification(&batch, SyncNotifyMode::All, true)
+            .expect("expected notification");
+        assert_eq!(zh.title, "冷淡的佐藤同学只对我撒娇 · S1 E6");
+        assert_eq!(zh.body, "Trakt ✓ S1 E6");
+        assert_eq!(zh.rows.len(), 1);
+        assert_eq!(
+            zh.rows.first().map(|row| row.label.as_str()),
+            Some("Trakt")
+        );
+        assert_eq!(
+            zh.rows.first().map(|row| row.value.as_str()),
+            Some("冷淡的佐藤同学只对我撒娇 S1 E6")
+        );
+        let en = format_notification(&batch, SyncNotifyMode::All, false)
+            .expect("expected notification");
+        assert_eq!(
+            en.rows.first().map(|row| row.value.as_str()),
+            Some("冷淡的佐藤同学只对我撒娇 S1 E6")
+        );
+
+        // A Trakt target_title that already embeds the season must not repeat it.
+        let embedded = SyncBatchSummary {
+            timestamp_ms: 2,
+            items: vec![SyncRecord {
+                id: 8,
+                bangumi_diagnostic: None,
+                playback: None,
+                timestamp_ms: 2,
+                title: "冷淡的佐藤同学只对我撒娇 S1".to_owned(),
+                series_title: "冷淡的佐藤同学只对我撒娇".to_owned(),
+                season_label: Some("S1".to_owned()),
+                watched_summary: "E6".to_owned(),
+                backfill_count: 0,
+                is_movie: false,
+                results: vec![SyncPlatformResult {
+                    platform: SyncPlatform::Trakt,
+                    outcome: mk_succeeded(
+                        "冷淡的佐藤同学只对我撒娇 S1",
+                        &[6],
+                        &[],
+                        false,
+                        None,
+                    ),
+                }],
+            }],
+        };
+        let embedded_notif =
+            format_notification(&embedded, SyncNotifyMode::All, true)
+                .expect("expected notification");
+        assert_eq!(
+            embedded_notif.rows.first().map(|row| row.value.as_str()),
+            Some("冷淡的佐藤同学只对我撒娇 S1 E6")
         );
     }
 
@@ -3586,7 +3710,10 @@ mod tests {
         let labels: Vec<&str> =
             notif.rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(labels, vec!["Bangumi", "", "", "Trakt"]);
-        assert_eq!(notif.rows.get(3).map(|r| r.value.as_str()), Some("已同步"));
+        assert_eq!(
+            notif.rows.get(3).map(|r| r.value.as_str()),
+            Some("Frieren S1 E10")
+        );
         assert_eq!(notif.dedup_group, "kiseki-sync");
         assert!(notif.dedup_tag.len() <= 16);
         for row in &notif.rows {

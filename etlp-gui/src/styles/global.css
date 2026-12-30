@@ -1148,7 +1148,7 @@ body.platform-unknown .right-area {
     transition: color 0.16s ease;
 }
 
-.tl-row.has-link:hover .tl-time,
+.tl-row.has-link:has(.tl-node-btn:hover) .tl-time,
 .tl-row.has-link:focus-within .tl-time {
     color: var(--text-1);
 }
@@ -1219,7 +1219,7 @@ body.platform-unknown .right-area {
         transform 0.22s var(--ease-out);
 }
 
-.tl-row.has-link:hover .tl-node-btn::before,
+.tl-row.has-link .tl-node-btn:hover::before,
 .tl-row.has-link:focus-within .tl-node-btn::before {
     opacity: 1;
     transform: scale(1.06);
@@ -1258,13 +1258,13 @@ body.platform-unknown .right-area {
     opacity: 0.94;
 }
 
-.tl-row.has-link:hover .t-node:not(.err),
+.tl-row.has-link .tl-node-btn:hover .t-node:not(.err),
 .tl-row.has-link:focus-within .t-node:not(.err) {
     transform: scale(1.24);
     opacity: 1;
 }
 
-.tl-row.has-link:hover .t-node.err,
+.tl-row.has-link .tl-node-btn:hover .t-node.err,
 .tl-row.has-link:focus-within .t-node.err {
     transform: rotate(45deg) scale(1.22);
     opacity: 1;
@@ -1306,11 +1306,11 @@ body.platform-unknown .right-area {
     animation: tipFadeIn 0.14s ease;
 }
 
-.tl-tip-host {
-    opacity: 0.62;
-    margin-inline-start: 6px;
-    font-family: var(--font-mono);
-    font-size: 10.5px;
+/* Dark themes flip --ink to a light color; keep the tooltip surface dark with
+   light text (derived from each dark style's own rail/text tokens). */
+:root[data-mode="dark"] .tl-tip {
+    color: var(--text-1);
+    background: color-mix(in srgb, var(--bg-rail) 88%, var(--text-1) 12%);
 }
 
 .tl-main {

@@ -75,7 +75,6 @@ interface PlaybackMeta {
     season_number?: number | null;
     index?: number | null;
     item_type?: string | null;
-    host_label?: string | null;
     web_url?: string | null;
 }
 
@@ -358,7 +357,6 @@ interface DrawerEntry {
 interface TimelineTipAnchor {
     row: HTMLDivElement;
     primary: string;
-    host: string;
 }
 
 /**
@@ -370,11 +368,9 @@ interface TimelineTipAnchor {
 function TimelineTooltip({
     anchor,
     primary,
-    host,
 }: {
     anchor: HTMLDivElement;
     primary: string;
-    host: string;
 }) {
     const tipRef = useRef<HTMLDivElement>(null);
     const [coords, setCoords] = useState<{
@@ -451,7 +447,6 @@ function TimelineTooltip({
             }
         >
             <span>{primary}</span>
-            {host && <span className="tl-tip-host">{host}</span>}
         </div>,
         document.body,
     );
@@ -484,23 +479,17 @@ export default function Overview({
     const visibleCountRef = useRef(PAGE_STEP);
     const lastConfigErrorRef = useRef<string | null>(null);
 
-    const showHoverTip = useCallback(
-        (row: HTMLDivElement, primary: string, host: string) => {
-            setHoverTip({ row, primary, host });
-        },
-        [],
-    );
+    const showHoverTip = useCallback((row: HTMLDivElement, primary: string) => {
+        setHoverTip({ row, primary });
+    }, []);
 
     const hideHoverTip = useCallback((row: HTMLDivElement) => {
         setHoverTip((prev) => (prev?.row === row ? null : prev));
     }, []);
 
-    const showFocusTip = useCallback(
-        (row: HTMLDivElement, primary: string, host: string) => {
-            setFocusTip({ row, primary, host });
-        },
-        [],
-    );
+    const showFocusTip = useCallback((row: HTMLDivElement, primary: string) => {
+        setFocusTip({ row, primary });
+    }, []);
 
     const hideFocusTip = useCallback((row: HTMLDivElement) => {
         setFocusTip((prev) => (prev?.row === row ? null : prev));
@@ -870,7 +859,6 @@ export default function Overview({
                         const srvName = rec.playback
                             ? serverDisplayName(rec.playback.server)
                             : "";
-                        const hostLabel = rec.playback?.host_label?.trim() || "";
                         const tipPrimary = [baseTitle, epChip, clock, srvName]
                             .filter(Boolean)
                             .join(" · ");
@@ -1029,12 +1017,7 @@ export default function Overview({
                                 tabIndex={hasLink ? undefined : 0}
                                 onMouseEnter={
                                     hasLink
-                                        ? (e) =>
-                                              showHoverTip(
-                                                  e.currentTarget,
-                                                  tipPrimary,
-                                                  hostLabel,
-                                              )
+                                        ? (e) => showHoverTip(e.currentTarget, tipPrimary)
                                         : undefined
                                 }
                                 onMouseLeave={
@@ -1044,12 +1027,7 @@ export default function Overview({
                                 }
                                 onFocus={
                                     hasLink
-                                        ? (e) =>
-                                              showFocusTip(
-                                                  e.currentTarget,
-                                                  tipPrimary,
-                                                  hostLabel,
-                                              )
+                                        ? (e) => showFocusTip(e.currentTarget, tipPrimary)
                                         : undefined
                                 }
                                 onBlur={
@@ -1667,11 +1645,7 @@ export default function Overview({
                 </div>
             )}
             {activeTip && (
-                <TimelineTooltip
-                    anchor={activeTip.row}
-                    primary={activeTip.primary}
-                    host={activeTip.host}
-                />
+                <TimelineTooltip anchor={activeTip.row} primary={activeTip.primary} />
             )}
         </div>
     );
