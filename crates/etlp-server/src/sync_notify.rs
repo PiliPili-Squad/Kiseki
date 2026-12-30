@@ -315,10 +315,57 @@ fn percent_encode_query_component(raw: &str) -> String {
     out
 }
 
+/// Whether `segment` is a WHATWG double-dot path segment (`..`, `.%2e`,
+/// `%2e.`, or `%2e%2e`, matched ASCII case-insensitively).
+fn is_whatwg_double_dot_segment(segment: &str) -> bool {
+    segment.to_ascii_lowercase().replace("%2e", ".") == ".."
+}
+
+/// Split a media-server `netloc` into a credential-free `host[:port]` and a
+/// validated base path prefix (empty when absent, leading/trailing `/` stripped).
+///
+/// Rejects `?`/`#`, backslashes, whitespace/control characters, and WHATWG
+/// double-dot path segments so reverse-proxy subpaths stay inside the
+/// configured base.
+fn split_netloc_for_web_url(netloc: &str) -> Option<(String, String)> {
+    let trimmed = netloc.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('\\')
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+    {
+        return None;
+    }
+    let (authority, raw_path) = match trimmed.split_once('/') {
+        Some((authority, rest)) => (authority, Some(rest)),
+        None => (trimmed, None),
+    };
+    let host = sanitize_host_label(authority)?;
+    let base_path = match raw_path {
+        None => String::new(),
+        Some(raw) => {
+            if raw.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                return None;
+            }
+            let path = raw.trim_matches('/');
+            if path.is_empty() {
+                String::new()
+            } else {
+                if path.split('/').any(is_whatwg_double_dot_segment) {
+                    return None;
+                }
+                format!("/{path}")
+            }
+        }
+    };
+    Some((host, base_path))
+}
+
 /// Construct a safe, external-browser item URL for Emby or Jellyfin.
 ///
 /// Only accepts `http`/`https` schemes, strips any userinfo from `netloc`,
-/// and returns `None` for Plex or missing/malformed inputs.
+/// preserves a validated reverse-proxy base path, and returns `None` for
+/// Plex or missing/malformed inputs.
 #[must_use]
 pub fn build_playback_web_url(
     server: &str,
@@ -330,7 +377,7 @@ pub fn build_playback_web_url(
     if scheme_lc != "http" && scheme_lc != "https" {
         return None;
     }
-    let host = sanitize_host_label(netloc)?;
+    let (host, base_path) = split_netloc_for_web_url(netloc)?;
     let id = item_id.trim();
     if id.is_empty() || id.chars().any(char::is_control) {
         return None;
@@ -338,11 +385,11 @@ pub fn build_playback_web_url(
     let encoded = percent_encode_query_component(id);
     if server.eq_ignore_ascii_case("emby") {
         Some(format!(
-            "{scheme_lc}://{host}/web/index.html#!/item?id={encoded}"
+            "{scheme_lc}://{host}{base_path}/web/index.html#!/item?id={encoded}"
         ))
     } else if server.eq_ignore_ascii_case("jellyfin") {
         Some(format!(
-            "{scheme_lc}://{host}/web/index.html#!/details?id={encoded}"
+            "{scheme_lc}://{host}{base_path}/web/index.html#!/details?id={encoded}"
         ))
     } else {
         None
@@ -1037,7 +1084,10 @@ fn strip_toast_prefix_and_symbols(line: &str, prefix: &str) -> String {
     let rest = rest.trim_start_matches(['✓', '✗', '✕', '⚠']).trim_start();
     // Drop verbose parenthesized mapping hint suffix in clean Toast rows;
     // the Overview page already provides the inline mapping action.
-    rest.replace("（可加 ID 映射）", "").trim().to_owned()
+    rest.replace("（可加 ID 映射）", "")
+        .replace(" (add an ID mapping)", "")
+        .trim()
+        .to_owned()
 }
 
 /// Compute a short, deterministic WinRT `Tag` (≤ 16 ASCII chars) scoped to the
@@ -3271,6 +3321,11 @@ mod tests {
             "body was: {}",
             en.body
         );
+        assert_eq!(
+            en.rows.first().map(|r| r.value.as_str()),
+            Some("No matching item"),
+            "clean English Toast row should drop the mapping hint suffix"
+        );
         assert!(
             en.body
                 .contains("Request timed out / Authentication expired"),
@@ -3327,6 +3382,71 @@ mod tests {
                     .to_owned()
             )
         );
+        assert_eq!(
+            super::build_playback_web_url(
+                "jellyfin",
+                "https",
+                "media.example.com/jellyfin",
+                "abc"
+            ),
+            Some(
+                "https://media.example.com/jellyfin/web/index.html#!/details?id=abc"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            super::build_playback_web_url(
+                "emby",
+                "https",
+                "user:pass@media.example.com:8096/emby/",
+                "48219"
+            ),
+            Some(
+                "https://media.example.com:8096/emby/web/index.html#!/item?id=48219"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            super::build_playback_web_url(
+                "jellyfin",
+                "https",
+                "media.example.com//jellyfin/",
+                "abc"
+            ),
+            Some(
+                "https://media.example.com/jellyfin/web/index.html#!/details?id=abc"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            super::build_playback_web_url(
+                "jellyfin",
+                "https",
+                "media.example.com/jellyfin%20base",
+                "abc"
+            ),
+            Some(
+                "https://media.example.com/jellyfin%20base/web/index.html#!/details?id=abc"
+                    .to_owned()
+            )
+        );
+        for bad in [
+            "media.example.com/jellyfin/../escape",
+            "media.example.com/jellyfin/%2e%2e/escape",
+            "media.example.com/jellyfin/.%2e/x",
+            "media.example.com/jellyfin/%2e./x",
+            "media.example.com/jellyfin/%2E%2E/x",
+            r"media.example.com\jellyfin",
+            "media.example.com/jelly fin",
+            "media.example.com/jellyfin?x=1",
+            "media.example.com/jellyfin#frag",
+        ] {
+            assert_eq!(
+                super::build_playback_web_url("jellyfin", "https", bad, "1"),
+                None,
+                "unsafe base path should be rejected: {bad}"
+            );
+        }
         assert_eq!(
             super::build_playback_web_url(
                 "jellyfin",

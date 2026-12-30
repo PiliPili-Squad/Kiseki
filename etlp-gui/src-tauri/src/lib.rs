@@ -529,7 +529,7 @@ fn remove_active_toast(
     removed
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 fn escape_toast_xml(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -554,6 +554,7 @@ fn escape_toast_xml(s: &str) -> String {
 /// `appLogoOverride` app icon, no redundant action buttons, and a muted
 /// `attribution` footer) when structured rows are present, or falls back to
 /// plain `<text>` lines for ad-hoc notifications.
+#[cfg(any(target_os = "windows", test))]
 fn build_windows_toast_xml(
     title: &str,
     body: &str,

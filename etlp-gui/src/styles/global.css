@@ -919,6 +919,7 @@ body.platform-macos .topbar {
 
 .k-logo-box.is-stopped .k-star-g {
     opacity: 0.16;
+    transform: scale(0.78);
 }
 
 .k-logo-box.is-stopped::after {
@@ -1100,7 +1101,8 @@ body.platform-unknown .right-area {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 12px;
+    /* Reserve tooltip height so the first row tooltip clears the date header. */
+    margin-bottom: 28px;
 }
 
 .day-tag {
@@ -1268,15 +1270,28 @@ body.platform-unknown .right-area {
     opacity: 1;
 }
 
-/* Non-occluding hover/focus tooltip above the clickable row */
+/* Non-occluding hover/focus tooltip above the clickable row.
+   Rendered in a body portal with fixed coordinates so the scroll viewport
+   never clips it and the topbar stacking context cannot cover it. */
+@keyframes tipFadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(3px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
 .tl-tip {
-    position: absolute;
-    left: 78px;
-    bottom: calc(100% + 2px);
+    position: fixed;
+    top: 0;
+    inset-inline-start: 78px;
     z-index: 20;
     pointer-events: none;
     white-space: nowrap;
-    max-width: calc(100% - 86px);
+    max-width: calc(100vw - 86px);
     overflow: hidden;
     text-overflow: ellipsis;
     padding: 3px 8px;
@@ -1286,24 +1301,16 @@ body.platform-unknown .right-area {
     background: var(--ink);
     border: 1px solid var(--line-strong);
     box-shadow: var(--shadow-md);
-    opacity: 0;
-    transform: translateY(3px);
-    transition:
-        opacity 0.14s ease,
-        transform 0.16s var(--ease-out);
+    opacity: 1;
+    transform: translateY(0);
+    animation: tipFadeIn 0.14s ease;
 }
 
 .tl-tip-host {
     opacity: 0.62;
-    margin-left: 6px;
+    margin-inline-start: 6px;
     font-family: var(--font-mono);
     font-size: 10.5px;
-}
-
-.tl-row.has-link:hover .tl-tip,
-.tl-row.has-link:focus-within .tl-tip {
-    opacity: 1;
-    transform: translateY(0);
 }
 
 .tl-main {
@@ -1353,7 +1360,7 @@ body.platform-unknown .right-area {
     padding: 0;
     font-family: inherit;
     cursor: pointer;
-    text-align: left;
+    text-align: start;
     border-radius: 3px;
 }
 
@@ -4310,6 +4317,12 @@ body.platform-unknown .right-area {
     transition: none !important;
 }
 
+[data-orbit="static"] .k-logo-box.just-started .k-star-g,
+[data-orbit="static"] .k-logo-box.just-started .k-shimmer-a,
+[data-orbit="static"] .k-logo-box.just-started .k-shimmer-b {
+    filter: none !important;
+}
+
 /* ── Reduced motion ─────────────────────────────────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
@@ -4338,9 +4351,16 @@ body.platform-unknown .right-area {
     .coachmark,
     .modal-overlay,
     .onboarding-overlay,
+    .tl-tip,
     .toast,
     .update-progress-track.indeterminate .update-progress-fill {
         animation: none !important;
+    }
+
+    .k-logo-box.just-started .k-star-g,
+    .k-logo-box.just-started .k-shimmer-a,
+    .k-logo-box.just-started .k-shimmer-b {
+        filter: none !important;
     }
 
     .k-logo-box,

@@ -1,4 +1,12 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import {
+    useState,
+    useEffect,
+    useCallback,
+    useRef,
+    useMemo,
+    useLayoutEffect,
+} from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useI18n, useLocale } from "../i18n";
@@ -347,6 +355,108 @@ interface DrawerEntry {
     searchUrl?: string | null;
 }
 
+interface TimelineTipAnchor {
+    row: HTMLDivElement;
+    primary: string;
+    host: string;
+}
+
+/**
+ * Fixed-position timeline tooltip rendered in a body portal. Measured against
+ * the row and its scroll viewport so it stays above the row without being
+ * clipped or entering the topbar; hidden when the row is out of view or has
+ * insufficient space above it. Uses logical inline coordinates for RTL.
+ */
+function TimelineTooltip({
+    anchor,
+    primary,
+    host,
+}: {
+    anchor: HTMLDivElement;
+    primary: string;
+    host: string;
+}) {
+    const tipRef = useRef<HTMLDivElement>(null);
+    const [coords, setCoords] = useState<{
+        anchor: HTMLDivElement;
+        top: number;
+        start: number;
+        maxWidth: number;
+    } | null>(null);
+
+    useLayoutEffect(() => {
+        const measure = () => {
+            const tip = tipRef.current;
+            if (!tip || !anchor.isConnected) {
+                setCoords(null);
+                return;
+            }
+            const rowRect = anchor.getBoundingClientRect();
+            const viewport = anchor.closest<HTMLElement>(".viewport");
+            const bounds = viewport
+                ? viewport.getBoundingClientRect()
+                : { top: 0, bottom: window.innerHeight };
+            const tipHeight = tip.getBoundingClientRect().height;
+            const top = rowRect.top - 2 - tipHeight;
+            if (
+                rowRect.bottom <= bounds.top ||
+                rowRect.top >= bounds.bottom ||
+                top < bounds.top
+            ) {
+                setCoords(null);
+                return;
+            }
+            const rtl = window.getComputedStyle(anchor).direction === "rtl";
+            const start = rtl
+                ? window.innerWidth - rowRect.right + 78
+                : rowRect.left + 78;
+            const maxWidth = Math.min(
+                Math.max(40, rowRect.width - 86),
+                Math.max(40, window.innerWidth - 16),
+            );
+            setCoords((prev) =>
+                prev &&
+                prev.anchor === anchor &&
+                prev.top === top &&
+                prev.start === start &&
+                prev.maxWidth === maxWidth
+                    ? prev
+                    : { anchor, top, start, maxWidth },
+            );
+        };
+        measure();
+        window.addEventListener("resize", measure);
+        window.addEventListener("scroll", measure, true);
+        return () => {
+            window.removeEventListener("resize", measure);
+            window.removeEventListener("scroll", measure, true);
+        };
+    }, [anchor]);
+
+    const placed = coords && coords.anchor === anchor ? coords : null;
+
+    return createPortal(
+        <div
+            ref={tipRef}
+            className="tl-tip"
+            aria-hidden="true"
+            style={
+                placed
+                    ? {
+                          top: placed.top,
+                          insetInlineStart: placed.start,
+                          maxWidth: placed.maxWidth,
+                      }
+                    : { top: 0, insetInlineStart: 0, visibility: "hidden" }
+            }
+        >
+            <span>{primary}</span>
+            {host && <span className="tl-tip-host">{host}</span>}
+        </div>,
+        document.body,
+    );
+}
+
 export default function Overview({
     addToast,
     status,
@@ -366,10 +476,40 @@ export default function Overview({
     const [initialLoaded, setInitialLoaded] = useState(false);
     const [expanded, setExpanded] = useState<Record<number, boolean>>({});
     const [copyingId, setCopyingId] = useState<number | null>(null);
+    const [hoverTip, setHoverTip] = useState<TimelineTipAnchor | null>(null);
+    const [focusTip, setFocusTip] = useState<TimelineTipAnchor | null>(null);
+    const activeTip = hoverTip ?? focusTip;
     const syncsEpochRef = useRef(0);
     const syncsSigRef = useRef("");
     const visibleCountRef = useRef(PAGE_STEP);
     const lastConfigErrorRef = useRef<string | null>(null);
+
+    const showHoverTip = useCallback(
+        (row: HTMLDivElement, primary: string, host: string) => {
+            setHoverTip({ row, primary, host });
+        },
+        [],
+    );
+
+    const hideHoverTip = useCallback((row: HTMLDivElement) => {
+        setHoverTip((prev) => (prev?.row === row ? null : prev));
+    }, []);
+
+    const showFocusTip = useCallback(
+        (row: HTMLDivElement, primary: string, host: string) => {
+            setFocusTip({ row, primary, host });
+        },
+        [],
+    );
+
+    const hideFocusTip = useCallback((row: HTMLDivElement) => {
+        setFocusTip((prev) => (prev?.row === row ? null : prev));
+    }, []);
+
+    const clearRowTips = useCallback(() => {
+        setHoverTip(null);
+        setFocusTip(null);
+    }, []);
 
     const refreshConfig = useCallback(async () => {
         try {
@@ -403,12 +543,13 @@ export default function Overview({
             const sig = `${page.total}|${syncsSignature(page.records)}`;
             if (sig === syncsSigRef.current) return;
             syncsSigRef.current = sig;
+            clearRowTips();
             setRecentSyncs(page.records);
             setTotalSyncs(page.total);
         } catch {
             /* ignore */
         }
-    }, []);
+    }, [clearRowTips]);
 
     useEffect(() => {
         if (!documentVisible) return;
@@ -440,12 +581,13 @@ export default function Overview({
             syncsEpochRef.current += 1;
             syncsSigRef.current = "";
             visibleCountRef.current = PAGE_STEP;
+            clearRowTips();
             setRecentSyncs([]);
             setTotalSyncs(0);
         } catch (e) {
             addToast(`${t("ov_recent_sync_clear_failed")}: ${String(e)}`, true);
         }
-    }, [addToast, t]);
+    }, [addToast, t, clearRowTips]);
 
     const handleLoadMore = useCallback(async () => {
         const nextLimit = visibleCountRef.current + PAGE_STEP;
@@ -460,12 +602,13 @@ export default function Overview({
             syncsEpochRef.current += 1;
             visibleCountRef.current = nextLimit;
             syncsSigRef.current = `${page.total}|${syncsSignature(page.records)}`;
+            clearRowTips();
             setRecentSyncs(page.records);
             setTotalSyncs(page.total);
         } catch {
             /* ignore */
         }
-    }, []);
+    }, [clearRowTips]);
 
     const handleOpenUrl = useCallback(
         async (url: string) => {
@@ -884,17 +1027,43 @@ export default function Overview({
                                 }${isLocalOnly ? " is-local-only" : ""}`}
                                 key={rec.id}
                                 tabIndex={hasLink ? undefined : 0}
+                                onMouseEnter={
+                                    hasLink
+                                        ? (e) =>
+                                              showHoverTip(
+                                                  e.currentTarget,
+                                                  tipPrimary,
+                                                  hostLabel,
+                                              )
+                                        : undefined
+                                }
+                                onMouseLeave={
+                                    hasLink
+                                        ? (e) => hideHoverTip(e.currentTarget)
+                                        : undefined
+                                }
+                                onFocus={
+                                    hasLink
+                                        ? (e) =>
+                                              showFocusTip(
+                                                  e.currentTarget,
+                                                  tipPrimary,
+                                                  hostLabel,
+                                              )
+                                        : undefined
+                                }
+                                onBlur={
+                                    hasLink
+                                        ? (e) => {
+                                              const row = e.currentTarget;
+                                              const next = e.relatedTarget as Node | null;
+                                              if (!next || !row.contains(next)) {
+                                                  hideFocusTip(row);
+                                              }
+                                          }
+                                        : undefined
+                                }
                             >
-                                {hasLink && (
-                                    <div className="tl-tip" role="tooltip">
-                                        <span>{tipPrimary}</span>
-                                        {hostLabel && (
-                                            <span className="tl-tip-host">
-                                                {hostLabel}
-                                            </span>
-                                        )}
-                                    </div>
-                                )}
                                 <div className="tl-time">{clock}</div>
                                 <div className="tl-axis">
                                     {hasLink ? (
@@ -1496,6 +1665,13 @@ export default function Overview({
                         {`${t("ov_load_more")} (${totalSyncs - recentSyncs.length})`}
                     </button>
                 </div>
+            )}
+            {activeTip && (
+                <TimelineTooltip
+                    anchor={activeTip.row}
+                    primary={activeTip.primary}
+                    host={activeTip.host}
+                />
             )}
         </div>
     );
