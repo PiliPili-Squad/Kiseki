@@ -242,3 +242,9 @@ Var KisekiLegacyInstallDir
     Pop $R0
   ${EndIf}
 !macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  ; Clean up the HKCU AUMID registration created lazily for Windows toast icons
+  ; (a portable copy sharing this identifier recreates it on next notification).
+  DeleteRegKey HKCU "Software\Classes\AppUserModelId\com.pilipili.kiseki"
+!macroend

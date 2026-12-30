@@ -266,7 +266,8 @@ fn materialize_notification_icon(
         use std::fmt::Write as _;
         let _ = write!(suffix, "{byte:02x}");
     }
-    let path = dir.join(format!("toast_icon_{suffix}.png"));
+    let file_name = format!("toast_icon_{suffix}.png");
+    let path = dir.join(&file_name);
     if !path.exists()
         && let Err(e) = std::fs::create_dir_all(dir)
             .and_then(|()| std::fs::write(&path, &icon_bytes))
@@ -276,6 +277,21 @@ fn materialize_notification_icon(
             path.display()
         );
         return None;
+    }
+    // Best-effort cleanup of stale content-hashed toast icons from prior builds.
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else {
+                continue;
+            };
+            if name_str != file_name
+                && name_str.starts_with("toast_icon_")
+                && name_str.ends_with(".png")
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
     }
     Some(path)
 }
@@ -2448,8 +2464,14 @@ mod autostart_migration_tests {
     #[test]
     fn notification_icon_uses_low_alpha_rim_and_content_hash_name() {
         let dir = tempfile::tempdir().expect("tempdir");
+        let stale = dir.path().join("toast_icon_0000000000000000.png");
+        let unrelated = dir.path().join("other.png");
+        std::fs::write(&stale, b"stale").expect("write stale icon");
+        std::fs::write(&unrelated, b"keep").expect("write unrelated file");
         let first = super::materialize_notification_icon(dir.path())
             .expect("icon should materialize in tempdir");
+        assert!(!stale.exists(), "stale toast_icon_*.png must be cleaned up");
+        assert!(unrelated.exists(), "unrelated files must be preserved");
         let name = first
             .file_name()
             .and_then(|name| name.to_str())
