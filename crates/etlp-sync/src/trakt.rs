@@ -482,6 +482,24 @@ pub struct TraktApi {
     token: Option<TraktToken>,
 }
 
+/// Compute the progressive polling sleep duration (in seconds) for the Trakt
+/// device-code flow.
+///
+/// Returns `0` when `base_interval_secs == 0` so unit tests stay instantaneous.
+/// Otherwise the delay never drops below the server-supplied interval and backs
+/// off after 60s and 180s.
+fn device_poll_sleep_secs(base_interval_secs: u64, elapsed_secs: u64) -> u64 {
+    if base_interval_secs == 0 {
+        0
+    } else if elapsed_secs < 60 {
+        base_interval_secs
+    } else if elapsed_secs < 180 {
+        base_interval_secs.max(10)
+    } else {
+        base_interval_secs.max(15)
+    }
+}
+
 impl TraktApi {
     /// The official Trakt.tv REST API base URL (data & sync endpoints).
     pub const DEFAULT_BASE_URL: &'static str = "https://api.trakt.tv";
@@ -766,7 +784,7 @@ impl TraktApi {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs()
-            + expires_in;
+            .saturating_add(expires_in);
 
         let mut payload = serde_json::Map::new();
         payload.insert("code".into(), serde_json::json!(device_code));
@@ -776,6 +794,7 @@ impl TraktApi {
         }
         let body = serde_json::Value::Object(payload);
 
+        let started_at = tokio::time::Instant::now();
         loop {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -825,19 +844,40 @@ impl TraktApi {
                             body: text,
                         });
                     }
-                    info!("trakt: device flow pending: {}", text);
+                    debug!("trakt: device flow pending: {}", text);
                     if interval_secs > 0 {
-                        tokio::time::sleep(Duration::from_secs(interval_secs))
-                            .await;
+                        let elapsed_secs = started_at.elapsed().as_secs();
+                        let now_after = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs();
+                        let remaining = deadline.saturating_sub(now_after);
+                        let sleep_secs =
+                            device_poll_sleep_secs(interval_secs, elapsed_secs)
+                                .min(remaining);
+                        if sleep_secs > 0 {
+                            tokio::time::sleep(Duration::from_secs(sleep_secs))
+                                .await;
+                        }
                     }
                 }
                 429 => {
                     // slow_down: back off an extra second
                     if interval_secs > 0 {
-                        tokio::time::sleep(Duration::from_secs(
-                            interval_secs + 1,
-                        ))
-                        .await;
+                        let elapsed_secs = started_at.elapsed().as_secs();
+                        let now_after = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs();
+                        let remaining = deadline.saturating_sub(now_after);
+                        let sleep_secs =
+                            device_poll_sleep_secs(interval_secs, elapsed_secs)
+                                .saturating_add(1)
+                                .min(remaining);
+                        if sleep_secs > 0 {
+                            tokio::time::sleep(Duration::from_secs(sleep_secs))
+                                .await;
+                        }
                     }
                 }
                 status => {
@@ -2346,6 +2386,27 @@ mod tests {
         let api = make_api(&server).await;
         let err = api.request_device_code().await.unwrap_err();
         assert!(matches!(err, SyncError::Api { status: 403, .. }));
+    }
+
+    #[test]
+    fn device_poll_sleep_secs_applies_progressive_backoff() {
+        // Zero interval keeps mock tests instantaneous regardless of elapsed.
+        assert_eq!(super::device_poll_sleep_secs(0, 0), 0);
+        assert_eq!(super::device_poll_sleep_secs(0, 120), 0);
+        assert_eq!(super::device_poll_sleep_secs(0, 300), 0);
+
+        // base=5 backs off at 60s and 180s.
+        assert_eq!(super::device_poll_sleep_secs(5, 0), 5);
+        assert_eq!(super::device_poll_sleep_secs(5, 59), 5);
+        assert_eq!(super::device_poll_sleep_secs(5, 60), 10);
+        assert_eq!(super::device_poll_sleep_secs(5, 179), 10);
+        assert_eq!(super::device_poll_sleep_secs(5, 180), 15);
+        assert_eq!(super::device_poll_sleep_secs(5, 600), 15);
+
+        // Server interval > backoff threshold is never shortened.
+        assert_eq!(super::device_poll_sleep_secs(20, 0), 20);
+        assert_eq!(super::device_poll_sleep_secs(20, 60), 20);
+        assert_eq!(super::device_poll_sleep_secs(20, 180), 20);
     }
 
     // ── poll_device_token ─────────────────────────────────────────────────────

@@ -25,12 +25,15 @@ import {
     KisekiStaticLogo,
     type LogoAnim,
 } from "./components/KisekiLogo";
+import { BangumiIcon, TraktIcon } from "./components/PlatformIcons";
 import Onboarding, { type OnboardingResult } from "./components/Onboarding";
 import {
     type DisplaySettings,
     loadDisplay,
     applyDisplay,
     displayZoomFactor,
+    prefersReducedMotion,
+    resolveThemeMode,
 } from "./display";
 import Overview from "./pages/Overview";
 import Settings, { type SectionTab } from "./pages/Settings";
@@ -124,7 +127,7 @@ function WindowControls() {
         };
 
     return (
-        <div className="right-area" data-tauri-drag-region aria-label="Window controls">
+        <div className="right-area" aria-label="Window controls">
             <button
                 type="button"
                 className="win-btn"
@@ -442,10 +445,6 @@ export interface UpdateInstallState {
     startInstall: (version: string, channel?: string | null) => Promise<void>;
 }
 
-interface CustomIconInfo {
-    data_url: string;
-}
-
 // Stores the version the user dismissed so the banner stays hidden until a
 // newer release appears.
 const UPDATE_DISMISS_KEY = "etlp-update-dismissed";
@@ -568,10 +567,24 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     const installToastedRef = useRef(false);
     const downloadingUpdateRef = useRef(false);
     const [windowFocused, setWindowFocused] = useState(true);
-    const [customIconUrl, setCustomIconUrl] = useState<string | null>(null);
+    const [reducedMotion, setReducedMotion] = useState(() => prefersReducedMotion());
     const toastIdRef = useRef(0);
-    const brandName = display.customBrandName.trim() || t("app_name");
-    const appIconUrl = customIconUrl ?? null;
+    const brandName = t("app_name");
+    const viewportRef = useRef<HTMLElement>(null);
+    const lastNavDragAtRef = useRef(0);
+    const staticMotion = display.motionLevel === "static" || reducedMotion;
+
+    useEffect(() => {
+        let mq: MediaQueryList | null = null;
+        try {
+            mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+        } catch {
+            return;
+        }
+        const onChange = () => setReducedMotion(mq?.matches ?? false);
+        mq.addEventListener("change", onChange);
+        return () => mq?.removeEventListener("change", onChange);
+    }, []);
 
     // ── Local service status (drives the brand button + topbar readout) ───────
     const [status, setStatus] = useState<ServerStatus>({
@@ -702,9 +715,6 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             .then((state) => {
                 if (cancelled) return;
                 if (state?.should_show) setShowOnboarding(true);
-                // Returning/upgraded users skip onboarding; suppress the
-                // one-time logo coachmark bubble instead of interrupting them.
-                else dismissCoachmark();
             })
             .catch(() => {
                 /* older backend without the command: stay quiet */
@@ -712,29 +722,22 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         return () => {
             cancelled = true;
         };
-    }, [dismissCoachmark]);
+    }, []);
 
-    const handleOnboardingDone = useCallback(
-        async (result?: OnboardingResult) => {
-            setShowOnboarding(false);
-            // The onboarding flow already introduces the app; suppress the
-            // separate one-time logo coachmark bubble so upgrades do not stack
-            // two competing prompts.
-            dismissCoachmark();
-            try {
-                await invoke("complete_onboarding");
-            } catch {
-                /* ignore */
-            }
-            // Onboarding writes player / sync settings directly through IPC.
-            setConfigRev((n) => n + 1);
-            if (result?.openBangumi) {
-                setSection("sync");
-                setSubs((prev) => ({ ...prev, sync: "bangumi" }));
-            }
-        },
-        [dismissCoachmark],
-    );
+    const handleOnboardingDone = useCallback(async (result?: OnboardingResult) => {
+        setShowOnboarding(false);
+        try {
+            await invoke("complete_onboarding");
+        } catch {
+            /* ignore */
+        }
+        // Onboarding writes player / sync settings directly through IPC.
+        setConfigRev((n) => n + 1);
+        if (result?.openBangumi) {
+            setSection("sync");
+            setSubs((prev) => ({ ...prev, sync: "bangumi" }));
+        }
+    }, []);
 
     // ── Startup update result ──────────────────────────────────────────────────
     // The scheduled startup check runs in the Rust backend (independent of this
@@ -877,18 +880,6 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         startInstall: startInstallUpdate,
     };
 
-    useEffect(() => {
-        let cancelled = false;
-        invoke<CustomIconInfo | null>("get_custom_app_icon")
-            .then((info) => {
-                if (!cancelled) setCustomIconUrl(info?.data_url ?? null);
-            })
-            .catch(() => {});
-        return () => {
-            cancelled = true;
-        };
-    }, []);
-
     const dismissUpdate = useCallback(() => {
         setUpdate((u) => {
             if (u) localStorage.setItem(UPDATE_DISMISS_KEY, u.latest);
@@ -979,10 +970,21 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     const handleSubChange = useCallback(
         (sub: string) => {
             if (section === "overview") return;
+            if (sub === activeSub) {
+                viewportRef.current?.scrollTo({
+                    top: 0,
+                    behavior:
+                        prefersReducedMotion() || display.motionLevel === "static"
+                            ? "auto"
+                            : "smooth",
+                });
+                return;
+            }
             setSubs((prev) => ({ ...prev, [section]: sub }));
             if (!(section === "sync" && sub === "bangumi")) setMappingJump(null);
+            viewportRef.current?.scrollTo({ top: 0, behavior: "auto" });
         },
-        [section],
+        [section, activeSub, display.motionLevel],
     );
 
     const handleOpenBangumiMapping = useCallback((prefill?: string) => {
@@ -1048,28 +1050,24 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             const active = container.querySelector<HTMLElement>(".is-active-tab");
             if (!active) return;
             const apply = () => {
-                const baseWidth = container.clientWidth;
-                if (!baseWidth || !active.offsetWidth) return;
-                // The indicator spans the whole tab strip and is sized with
-                // scaleX (transform only): no width transition triggers layout
-                // on every animation frame.
-                const scale = active.offsetWidth / baseWidth;
-                slider.style.transform = `translateX(${active.offsetLeft}px) scaleX(${scale})`;
-                if (slider.classList.contains("nav-slider")) {
-                    // `scaleX` compresses horizontal corner radii too; widen
-                    // the local horizontal radius so the rendered pill keeps
-                    // its CSS 5.5px radius instead of turning pointy.
-                    slider.style.borderRadius = `${(5.5 / scale).toFixed(3)}px / 5.5px`;
-                }
+                const width = active.offsetWidth;
+                if (!width) return false;
+                // Size directly by target width + translateX instead of full-width
+                // `scaleX` + oversized corner-radius compensation, preventing
+                // WebView2 DirectComposition origin artifacts at x = 0 above 轨迹.
+                slider.style.width = `${width}px`;
+                slider.style.transform = `translateX(${active.offsetLeft}px)`;
+                slider.style.opacity = "1";
+                return true;
             };
             if (slider.dataset.ready !== "1") {
-                // First placement must not animate in from x = 0.
                 slider.style.transition = "none";
-                apply();
-                slider.dataset.ready = "1";
-                requestAnimationFrame(() => {
-                    slider.style.transition = "";
-                });
+                if (apply()) {
+                    slider.dataset.ready = "1";
+                    requestAnimationFrame(() => {
+                        slider.style.transition = "";
+                    });
+                }
                 return;
             }
             apply();
@@ -1110,11 +1108,58 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         if (navShellRef.current) obs.observe(navShellRef.current);
         if (subTabsRef.current) obs.observe(subTabsRef.current);
         window.addEventListener("resize", handler);
+        let cancelled = false;
+        void document.fonts?.ready.then(() => {
+            if (!cancelled) handler();
+        });
         return () => {
+            cancelled = true;
             obs.disconnect();
             window.removeEventListener("resize", handler);
         };
     }, [section, syncNav, syncSub]);
+
+    // Unified single-channel topbar drag controller (replaces conflicting
+    // `data-tauri-drag-region` + `onMouseDown` double-triggers). Blank chrome
+    // drags immediately; primary nav tabs drag once pointer moves >= 4px.
+    const handleTopbarMouseDown = useCallback((event: MouseEvent<HTMLElement>) => {
+        if (event.button !== 0 || event.detail > 1) return;
+        const target = event.target as HTMLElement | null;
+        if (
+            target?.closest(
+                ".win-btn, .window-controls, .brand-btn, .coachmark, a, input, select",
+            )
+        ) {
+            return;
+        }
+        if (target?.closest(".nav-shell")) {
+            const startX = event.clientX;
+            const startY = event.clientY;
+            const cleanup = () => {
+                window.removeEventListener("mousemove", onMove);
+                window.removeEventListener("mouseup", cleanup);
+                window.removeEventListener("blur", cleanup);
+            };
+            const onMove = (moveEvt: globalThis.MouseEvent) => {
+                if ((moveEvt.buttons & 1) === 0) {
+                    cleanup();
+                    return;
+                }
+                const dx = moveEvt.clientX - startX;
+                const dy = moveEvt.clientY - startY;
+                if (dx * dx + dy * dy >= 16) {
+                    lastNavDragAtRef.current = Date.now();
+                    cleanup();
+                    void getCurrentWindow().startDragging();
+                }
+            };
+            window.addEventListener("mousemove", onMove);
+            window.addEventListener("mouseup", cleanup);
+            window.addEventListener("blur", cleanup);
+            return;
+        }
+        void getCurrentWindow().startDragging();
+    }, []);
 
     // ── Render ─────────────────────────────────────────────────────────────────
     const isWindows = platform === "windows";
@@ -1219,32 +1264,21 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
 
             <header
                 className="topbar"
-                data-tauri-drag-region
-                onMouseDown={(event) => {
-                    // Explicit Tauri v2 drag start on primary single-click over
-                    // any non-interactive topbar chrome (e.g. empty brand/right
-                    // space or readout text) without blocking double-click
-                    // maximize or interactive controls.
-                    if (event.button !== 0 || event.detail > 1) return;
-                    const target = event.target as HTMLElement | null;
-                    if (target?.closest("button, a, input, select, nav, .coachmark")) {
-                        return;
-                    }
-                    void getCurrentWindow().startDragging();
-                }}
+                onMouseDown={handleTopbarMouseDown}
                 onDoubleClick={(event) => {
                     if (!isWindows) return;
-                    // Only empty chrome should maximize: a double-click that
-                    // lands on a control (nav tab, brand toggle, input…) must
-                    // not also toggle the window.
                     const target = event.target as HTMLElement | null;
-                    if (target?.closest("button, a, input, select, nav, .coachmark")) {
+                    if (
+                        target?.closest(
+                            "button, a, input, select, nav, .coachmark, .win-btn, .window-controls",
+                        )
+                    ) {
                         return;
                     }
                     void getCurrentWindow().toggleMaximize();
                 }}
             >
-                <div className="brand-area" data-tauri-drag-region>
+                <div className="brand-area">
                     <button
                         type="button"
                         className="brand-btn"
@@ -1257,9 +1291,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                             anim={logoAnim}
                             animKey={logoAnimKey}
                         />
-                        {display.showBrandLogo && (
-                            <span className="brand-name">{brandName}</span>
-                        )}
+                        <span className="brand-name">{brandName}</span>
                     </button>
 
                     <TopbarStatus
@@ -1269,7 +1301,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                         visible={documentVisible && Boolean(display.showTopbarStatus)}
                     />
 
-                    {coachmarkOpen && (
+                    {!showOnboarding && coachmarkOpen && (
                         <div className="coachmark show">
                             <span>{t("topbar_coachmark")}</span>
                             <button type="button" onClick={dismissCoachmark}>
@@ -1286,7 +1318,12 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                             key={tab.id}
                             type="button"
                             className={`nav-tab${section === tab.id ? " is-active-tab active" : ""}`}
-                            onClick={() => handleSectionChange(tab.id)}
+                            onClick={() => {
+                                if (Date.now() - lastNavDragAtRef.current < 300) {
+                                    return;
+                                }
+                                handleSectionChange(tab.id);
+                            }}
                         >
                             {t(tab.labelKey)}
                         </button>
@@ -1294,16 +1331,10 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                 </nav>
 
                 {isWindows && <WindowControls />}
-                {!isWindows && (
-                    <div
-                        className="right-area"
-                        data-tauri-drag-region
-                        aria-hidden="true"
-                    />
-                )}
+                {!isWindows && <div className="right-area" aria-hidden="true" />}
             </header>
 
-            <main className="viewport">
+            <main className="viewport" ref={viewportRef}>
                 <div className="canvas">
                     {updateBanner}
 
@@ -1311,6 +1342,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                         <Overview
                             addToast={addToast}
                             status={status}
+                            staticMotion={staticMotion}
                             onOpenBangumiMapping={handleOpenBangumiMapping}
                             onOpenSync={handleOpenBangumiSync}
                         />
@@ -1331,7 +1363,20 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                                             }`}
                                             onClick={() => handleSubChange(tab.id)}
                                         >
-                                            {t(tab.labelKey)}
+                                            {section === "sync" &&
+                                                tab.id === "bangumi" && (
+                                                    <BangumiIcon
+                                                        size={14}
+                                                        className="subnav-plat-icon"
+                                                    />
+                                                )}
+                                            {section === "sync" && tab.id === "trakt" && (
+                                                <TraktIcon
+                                                    size={14}
+                                                    className="subnav-plat-icon"
+                                                />
+                                            )}
+                                            <span>{t(tab.labelKey)}</span>
                                         </button>
                                     ))}
                                     <span
@@ -1348,8 +1393,6 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                                     addToast={addToast}
                                     display={display}
                                     onDisplayChange={onDisplayChange}
-                                    customIconUrl={customIconUrl}
-                                    onCustomIconChange={setCustomIconUrl}
                                     onAbout={() => setShowAbout(true)}
                                     onOpenOnboarding={() => setShowOnboarding(true)}
                                     updateInstall={updateInstall}
@@ -1387,13 +1430,17 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             {showAbout && (
                 <AboutModal
                     brandName={brandName}
-                    iconUrl={appIconUrl}
+                    iconUrl={null}
                     onClose={() => setShowAbout(false)}
                 />
             )}
 
             {showOnboarding && (
-                <Onboarding addToast={addToast} onDone={handleOnboardingDone} />
+                <Onboarding
+                    addToast={addToast}
+                    onDone={handleOnboardingDone}
+                    windowControls={isWindows ? <WindowControls /> : null}
+                />
             )}
         </div>
     );
@@ -1407,6 +1454,7 @@ export default function App() {
     useEffect(() => {
         applyDisplay(display);
         localStorage.setItem("etlp-display", JSON.stringify(display));
+        const mode = resolveThemeMode(display.theme);
 
         try {
             void getCurrentWebview()
@@ -1414,6 +1462,7 @@ export default function App() {
                 .catch(() => {});
             void invoke("set_window_visual_style", {
                 style: display.uiStyle,
+                mode,
             }).catch(() => {});
         } catch {
             // Standalone browser previews do not provide Tauri's webview API.
@@ -1431,7 +1480,17 @@ export default function App() {
         } catch {
             return;
         }
-        const onChange = () => applyDisplay(display);
+        const onChange = () => {
+            applyDisplay(display);
+            try {
+                void invoke("set_window_visual_style", {
+                    style: display.uiStyle,
+                    mode: resolveThemeMode(display.theme),
+                }).catch(() => {});
+            } catch {
+                /* ignore */
+            }
+        };
         for (const q of queries) q.addEventListener("change", onChange);
         return () => {
             for (const q of queries) q.removeEventListener("change", onChange);

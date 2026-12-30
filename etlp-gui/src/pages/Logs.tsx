@@ -548,6 +548,20 @@ export default function Logs({
                             {lines.length} {t("logs_lines")}
                         </span>
                     )}
+                    {!autoScroll && lines.length > 0 && (
+                        <button
+                            type="button"
+                            className="btn-text log-jump-latest"
+                            onClick={() => {
+                                if (bodyRef.current)
+                                    bodyRef.current.scrollTop =
+                                        bodyRef.current.scrollHeight;
+                                setAutoScroll(true);
+                            }}
+                        >
+                            {t("logs_latest")}
+                        </button>
+                    )}
                 </div>
 
                 <div className="log-toolbar-actions">
@@ -643,18 +657,6 @@ export default function Logs({
                         </>
                     )}
                 </div>
-                {!autoScroll && (
-                    <button
-                        className="btn btn-ink log-toolbar-btn log-bottom-fab"
-                        onClick={() => {
-                            if (bodyRef.current)
-                                bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
-                            setAutoScroll(true);
-                        }}
-                    >
-                        {t("logs_bottom")}
-                    </button>
-                )}
             </div>
         </div>
     );

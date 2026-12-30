@@ -4,8 +4,8 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useI18n, useLocale } from "../i18n";
 import { localizeSyncReason } from "../syncReason";
 import { useDocumentVisible } from "../hooks/useDocumentVisible";
-import { KisekiStaticLogo } from "../components/KisekiLogo";
-import { formatUptimeShort } from "../uptime";
+import { BangumiIcon, TraktIcon } from "../components/PlatformIcons";
+import { formatUptimeWithSeconds } from "../uptime";
 import type { ServerStatus } from "../App";
 
 type SyncPlatform = "bangumi" | "trakt";
@@ -75,29 +75,19 @@ interface SyncRecord {
 }
 
 interface SyncConfigFlags {
-    bangumi_enabled: boolean;
-    bangumi_access_token: string;
-    trakt_enabled: boolean;
-    trakt_enable_host: string;
-    player: string;
-    /**
-     * Whether a Trakt token is already stored, reported by `get_config`.
-     * Read from config instead of `get_trakt_account_status` so the Overview
-     * never performs a network call (or consumes a single-use refresh token)
-     * just to decide which empty state to show.
-     */
+    bangumi_enabled?: boolean;
+    bangumi_access_token?: string;
+    trakt_enabled?: boolean;
+    trakt_enable_host?: string;
     trakt_token_present?: boolean;
 }
 
 const BGM_SEARCH_PREFIX = "https://bgm.tv/subject_search/";
-
-/** Records rendered before the first "load more" click. */
 const PAGE_STEP = 30;
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
 function formatClock(ts: number): string {
-    if (!ts) return "";
     const d = new Date(ts);
     return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
@@ -116,25 +106,7 @@ function isSameDay(a: Date, b: Date): boolean {
 }
 
 function platformLabel(p: SyncPlatform): string {
-    return p === "bangumi" ? "BGM" : "Trakt";
-}
-
-/// Resolve the v2 episode range (`E1–6`) shown on a record's backfill chip
-/// from the per-platform outcomes. Prefer the outcome whose backfill count
-/// matches the record-level total (BGM/Trakt may backfill different amounts).
-function recordBackfillRange(rec: SyncRecord): string | null {
-    if (rec.backfill_count <= 0) return null;
-    let fallback: string | null = null;
-    for (const r of rec.results) {
-        const o = r.outcome;
-        if (o.kind !== "succeeded" && o.kind !== "partial") continue;
-        const summary = o.backfill_summary?.trim();
-        if (!summary) continue;
-        const range = summary.replace(/E(\d+)\s*[–-]\s*E?(\d+)/g, "E$1–$2");
-        if (o.backfill_count === rec.backfill_count) return range;
-        if (fallback === null) fallback = range;
-    }
-    return fallback;
+    return p === "bangumi" ? "Bangumi" : "Trakt";
 }
 
 function recordHasFailure(rec: SyncRecord): boolean {
@@ -154,50 +126,114 @@ function recordAllAlreadyWatched(rec: SyncRecord): boolean {
 function decodeSearchUrl(url: string): string {
     if (!url.startsWith(BGM_SEARCH_PREFIX)) return url;
     try {
-        const parsed = new URL(url);
-        return `${parsed.origin}${decodeURIComponent(parsed.pathname)}${parsed.search}${parsed.hash}`;
+        return (
+            BGM_SEARCH_PREFIX + decodeURIComponent(url.slice(BGM_SEARCH_PREFIX.length))
+        );
     } catch {
         return url;
     }
 }
 
-/** Vector external-link arrow (zero emoji in UI chrome). */
-function ExtArrow() {
-    return (
-        <svg
-            className="ico ext-arrow"
-            viewBox="0 0 16 16"
-            aria-hidden="true"
-            focusable="false"
-        >
-            <path d="M5.5 3.5h7v7" />
-            <path d="M12.5 3.5 4 12" />
-        </svg>
-    );
+/** Pick the primary watched Bangumi item when multiple subjects exist. */
+function pickPrimaryBangumiIndex(bgmItems: SyncPlatformResult[]): number {
+    if (bgmItems.length <= 1) return 0;
+    // Prefer the entry representing the episode(s) just watched (non-empty
+    // `current_summary`); when multiple match, the last one is typically the
+    // newest season in multi-season backfill order.
+    let bestWithCurrent = -1;
+    for (let i = 0; i < bgmItems.length; i += 1) {
+        const o = bgmItems[i].outcome;
+        if (
+            (o.kind === "succeeded" ||
+                o.kind === "partial" ||
+                o.kind === "already_watched") &&
+            o.current_summary?.trim()
+        ) {
+            bestWithCurrent = i;
+        }
+    }
+    if (bestWithCurrent >= 0) return bestWithCurrent;
+    return 0;
+}
+
+/** Format the concise episode token shown after a Trakt title. */
+function formatTraktEpisode(rec: SyncRecord, currentSummary: string): string {
+    if (rec.is_movie) return "";
+    const cur = currentSummary.trim();
+    const season = rec.season_label?.trim() || "";
+    if (!cur) return season;
+    if (!season) return cur;
+    // Avoid duplicating season if `current_summary` already starts with `S`.
+    if (/^S\d+/i.test(cur)) return cur;
+    return `${season}${cur}`;
+}
+
+/** Condense a failure reason to a short badge label; full reason stays in tooltip. */
+function shortErrorBadge(reason: string): string {
+    const clean = reason.trim();
+    if (!clean) return "Error";
+    return clean.length > 14 ? `${clean.slice(0, 13)}…` : clean;
 }
 
 function SearchGlyph() {
     return (
-        <svg className="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-            <circle cx="7" cy="7" r="4.4" />
-            <path d="m10.4 10.4 3 3" />
+        <svg
+            className="cap-search-ico"
+            width="11"
+            height="11"
+            viewBox="0 0 16 16"
+            fill="none"
+            aria-hidden="true"
+        >
+            <circle cx="7" cy="7" r="4.6" stroke="currentColor" strokeWidth="1.5" />
+            <path
+                d="M10.6 10.6L13.8 13.8"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+            />
         </svg>
     );
 }
 
 function CopyGlyph() {
     return (
-        <svg className="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-            <rect x="5.5" y="5.5" width="8" height="8" rx="1.4" />
-            <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7" />
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect
+                x="5"
+                y="5"
+                width="8"
+                height="9"
+                rx="1.5"
+                stroke="currentColor"
+                strokeWidth="1.4"
+            />
+            <path
+                d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-5A1.5 1.5 0 0 0 3 3.5v7A1.5 1.5 0 0 0 4.5 12H5"
+                stroke="currentColor"
+                strokeWidth="1.4"
+            />
         </svg>
     );
 }
 
 function ChevronGlyph() {
     return (
-        <svg className="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-            <path d="M4 6l4 4 4-4" />
+        <svg
+            className="chev-mini"
+            width="10"
+            height="10"
+            viewBox="0 0 12 12"
+            fill="none"
+            aria-hidden="true"
+        >
+            <path
+                d="M3 4.5L6 7.5L9 4.5"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+            />
         </svg>
     );
 }
@@ -205,29 +241,22 @@ function ChevronGlyph() {
 interface Props {
     addToast: (msg: string, err?: boolean) => void;
     status: ServerStatus;
+    staticMotion?: boolean;
     onOpenBangumiMapping: (prefill?: string) => void;
     onOpenSync: () => void;
 }
 
 /**
- * Calm service metadata line for the running empty states
- * (`127.0.0.1:{port} · 运行中 · {player} · {uptime}`).
- *
- * Keeps its own 1-second ticker so Overview itself never re-renders every
- * second; the ticker only exists while this empty state is on screen.
+ * Isolated 1-second seconds-precision uptime strip (`UPTIME 14m 28s`) for the
+ * running empty state so Overview itself never re-renders every second.
  */
-function ServiceMetaLine({
-    port,
+function ServiceUptimeStrip({
     uptimeSecs,
-    player,
     visible,
 }: {
-    port: number;
     uptimeSecs: number | null;
-    player: string;
     visible: boolean;
 }) {
-    const t = useI18n();
     const [uptime, setUptime] = useState(uptimeSecs ?? 0);
 
     useEffect(() => {
@@ -247,10 +276,13 @@ function ServiceMetaLine({
         };
     }, [uptimeSecs, visible]);
 
+    if (uptimeSecs == null) return null;
     return (
-        <div className="empty-meta">
-            {`127.0.0.1:${port} · ${t("ov_running")} · ${player}`}
-            {uptimeSecs != null ? ` · ${formatUptimeShort(uptime)}` : ""}
+        <div className="empty-arch-strip">
+            <div className="empty-arch-cell">
+                <span className="empty-arch-k">UPTIME</span>
+                <span className="empty-arch-v">{formatUptimeWithSeconds(uptime)}</span>
+            </div>
         </div>
     );
 }
@@ -267,9 +299,24 @@ function syncsSignature(list: SyncRecord[]): string {
         .join("|");
 }
 
+interface DrawerEntry {
+    key: string;
+    platform: SyncPlatform;
+    name: string;
+    eps: string;
+    kind: "ok" | "partial" | "failed";
+    badge?: string;
+    tip?: string;
+    url: string | null;
+    openMapping?: boolean;
+    mappingHint?: string | null;
+    searchUrl?: string | null;
+}
+
 export default function Overview({
     addToast,
     status,
+    staticMotion = false,
     onOpenBangumiMapping,
     onOpenSync,
 }: Props) {
@@ -278,15 +325,7 @@ export default function Overview({
     const documentVisible = useDocumentVisible();
     const [recentSyncs, setRecentSyncs] = useState<SyncRecord[]>([]);
     const [totalSyncs, setTotalSyncs] = useState(0);
-    const [flags, setFlags] = useState<{
-        syncConfigured: boolean;
-        player: string;
-    }>({
-        syncConfigured: false,
-        player: "mpv",
-    });
-    // False until the first config + recent-sync fetch has settled, so the
-    // empty state never flashes "本地桥接已就绪" before the data arrives.
+    const [syncConfigured, setSyncConfigured] = useState(false);
     const [initialLoaded, setInitialLoaded] = useState(false);
     const [expanded, setExpanded] = useState<Record<number, boolean>>({});
     const [copyingId, setCopyingId] = useState<number | null>(null);
@@ -305,15 +344,8 @@ export default function Overview({
                 Boolean(cfg.trakt_enabled) &&
                 Boolean(cfg.trakt_token_present) &&
                 Boolean(cfg.trakt_enable_host?.trim());
-            const next = {
-                syncConfigured: bangumiReady || traktReady,
-                player: cfg.player || "mpv",
-            };
-            setFlags((prev) =>
-                prev.syncConfigured === next.syncConfigured && prev.player === next.player
-                    ? prev
-                    : next,
-            );
+            const next = bangumiReady || traktReady;
+            setSyncConfigured((prev) => (prev === next ? prev : next));
         } catch (e) {
             const msg = String(e);
             if (lastConfigErrorRef.current !== msg) {
@@ -331,8 +363,6 @@ export default function Overview({
                 limit: visibleCountRef.current,
             });
             if (epoch !== syncsEpochRef.current) return;
-            // 5s polling returns the same page most of the time; skip the
-            // state update entirely so `dayGroups` is not recomputed.
             const sig = `${page.total}|${syncsSignature(page.records)}`;
             if (sig === syncsSigRef.current) return;
             syncsSigRef.current = sig;
@@ -345,7 +375,6 @@ export default function Overview({
 
     useEffect(() => {
         if (!documentVisible) return;
-        // Defer the initial fetch past the synchronous effect body.
         const init = setTimeout(() => {
             void Promise.all([refreshConfig(), refreshSyncs()]).finally(() =>
                 setInitialLoaded(true),
@@ -382,8 +411,6 @@ export default function Overview({
                 limit: nextLimit,
             });
             if (epoch !== syncsEpochRef.current) return;
-            // Invalidate any 5s poll that started with the old page size while
-            // this request was in flight.
             syncsEpochRef.current += 1;
             visibleCountRef.current = nextLimit;
             syncsSigRef.current = `${page.total}|${syncsSignature(page.records)}`;
@@ -405,6 +432,16 @@ export default function Overview({
         [addToast, t],
     );
 
+    const handleCopyAddr = useCallback(async () => {
+        const addr = `127.0.0.1:${status.port}`;
+        try {
+            await navigator.clipboard.writeText(addr);
+            addToast(t("ov_addr_copied", { addr }));
+        } catch {
+            addToast(t("ov_diag_copy_failed"), true);
+        }
+    }, [status.port, addToast, t]);
+
     const handleCopyDiagnostic = useCallback(
         async (recordId: number) => {
             if (copyingId !== null) return;
@@ -424,9 +461,6 @@ export default function Overview({
         [addToast, copyingId, t],
     );
 
-    const syncEnabled = flags.syncConfigured;
-
-    // Group visible records by calendar day, preserving newest-first order.
     const dayGroups = useMemo(() => {
         const today = new Date();
         const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
@@ -451,41 +485,141 @@ export default function Overview({
 
     const hasMore = totalSyncs > recentSyncs.length;
 
-    // ── Quiet branded empty state (three contexts) ───────────────────────────
+    // ── D1 Precision Complete-Ring Empty State ────────────────────────────────
     if (recentSyncs.length === 0) {
-        // Hold a neutral, text-free shell until the first config + syncs fetch
-        // has settled: otherwise the very first paint flashes the "bridge
-        // ready" copy before the real sync flags are known.
         if (!initialLoaded) {
             return <div className="empty-state" aria-hidden="true" />;
         }
         const title = !status.running
             ? t("ov_empty_stopped_title")
-            : syncEnabled
+            : syncConfigured
               ? t("ov_empty_waiting_title")
               : t("ov_empty_ready_title");
         const sub = !status.running
             ? t("ov_empty_stopped_sub")
-            : syncEnabled
+            : syncConfigured
               ? t("ov_empty_waiting_sub")
               : t("ov_empty_ready_sub");
+        const addr = `127.0.0.1:${status.port}`;
+
         return (
             <div className="empty-state view-enter">
-                <KisekiStaticLogo size={48} className="empty-logo" />
+                <div className={`dial-hero${status.running ? "" : " is-stopped"}`}>
+                    <svg
+                        className="dial-ring-svg"
+                        viewBox="0 0 248 248"
+                        aria-hidden="true"
+                    >
+                        <defs>
+                            <linearGradient
+                                id="kiseki-dial-grad"
+                                x1="0"
+                                y1="0"
+                                x2="1"
+                                y2="1"
+                            >
+                                <stop
+                                    offset="0%"
+                                    stopColor="#67BFA4"
+                                    stopOpacity="0.82"
+                                />
+                                <stop
+                                    offset="45%"
+                                    stopColor="#9880D6"
+                                    stopOpacity="0.76"
+                                />
+                                <stop
+                                    offset="80%"
+                                    stopColor="#E2B4BC"
+                                    stopOpacity="0.68"
+                                />
+                                <stop
+                                    offset="100%"
+                                    stopColor="#67BFA4"
+                                    stopOpacity="0.82"
+                                />
+                            </linearGradient>
+                        </defs>
+                        <circle
+                            cx="124"
+                            cy="124"
+                            r="115"
+                            fill="none"
+                            stroke="var(--dial-wire)"
+                            strokeWidth="1"
+                            strokeDasharray="1.8 5.2"
+                            className="dial-spin-ccw"
+                        />
+                        <g className="dial-spin-cw">
+                            <circle
+                                cx="124"
+                                cy="124"
+                                r="90"
+                                fill="none"
+                                stroke="url(#kiseki-dial-grad)"
+                                strokeWidth="1.35"
+                            />
+                            <circle
+                                cx="124"
+                                cy="34"
+                                r="5.5"
+                                fill="#67BFA4"
+                                opacity="0.24"
+                            />
+                            <circle cx="124" cy="34" r="2.6" fill="#B3F0DD" />
+                            <circle
+                                cx="201.94"
+                                cy="169"
+                                r="5.5"
+                                fill="#9880D6"
+                                opacity="0.24"
+                            />
+                            <circle cx="201.94" cy="169" r="2.6" fill="#D5C8F7" />
+                            <circle
+                                cx="46.06"
+                                cy="169"
+                                r="5.5"
+                                fill="#E8B2BC"
+                                opacity="0.24"
+                            />
+                            <circle cx="46.06" cy="169" r="2.6" fill="#FCE7E9" />
+                        </g>
+                        <circle
+                            cx="124"
+                            cy="124"
+                            r="67"
+                            fill="var(--dial-core)"
+                            stroke="var(--line)"
+                            strokeWidth="1"
+                        />
+                    </svg>
+                    <button
+                        type="button"
+                        className="dial-core-content"
+                        title={t("ov_copy_addr_tip", { addr })}
+                        onClick={() => void handleCopyAddr()}
+                    >
+                        <span className="dial-kicker">
+                            {status.running ? "LISTEN" : "OFFLINE"}
+                        </span>
+                        <span className="dial-port-lg">127.0.0.1</span>
+                        <span className="dial-prism-line" aria-hidden="true" />
+                        <span className="dial-port-sub">:{status.port}</span>
+                    </button>
+                </div>
+
                 <div className="empty-title">{title}</div>
                 <div className="empty-sub">{sub}</div>
                 {status.running && (
                     <>
-                        <ServiceMetaLine
-                            port={status.port}
+                        <ServiceUptimeStrip
                             uptimeSecs={status.uptime_secs}
-                            player={flags.player}
-                            visible={documentVisible}
+                            visible={documentVisible && !staticMotion}
                         />
-                        {!syncEnabled && (
+                        {!syncConfigured && (
                             <button
                                 type="button"
-                                className="btn-text"
+                                className="btn-text empty-cta-btn"
                                 onClick={onOpenSync}
                             >
                                 {t("ov_empty_ready_cta")}
@@ -518,6 +652,8 @@ export default function Overview({
                         const actionable = rec.results.filter(
                             (r) => r.outcome.kind !== "no_op",
                         );
+                        if (actionable.length === 0) return null;
+
                         const hasFail = recordHasFailure(rec);
                         const allAlready = recordAllAlreadyWatched(rec);
                         const nodeClass = hasFail ? "err" : allAlready ? "muted" : "";
@@ -531,18 +667,135 @@ export default function Overview({
                             : rec.season_label && watchedToken
                               ? `${rec.season_label} ${watchedToken}`
                               : rec.season_label || watchedToken;
-                        const backfillRange = recordBackfillRange(rec);
 
-                        // Multiple Bangumi subjects: the first stays inline, the
-                        // rest collapse into the backfill drawer.
+                        // Pick the primary watched Bangumi item for the main row;
+                        // remaining Bangumi items + all backfilled items go to the
+                        // R1 expandable drawer.
                         const bgmActionable = actionable.filter(
                             (r) => r.platform === "bangumi",
                         );
-                        const extraBgm =
-                            bgmActionable.length > 1 ? bgmActionable.slice(1) : [];
-                        const inline = actionable.filter(
-                            (r) => !(r.platform === "bangumi" && extraBgm.includes(r)),
+                        const primaryBgmIdx = pickPrimaryBangumiIndex(bgmActionable);
+                        const primaryBgm = bgmActionable[primaryBgmIdx] ?? null;
+                        const extraBgm = bgmActionable.filter(
+                            (_, idx) => idx !== primaryBgmIdx,
                         );
+                        const inline = actionable.filter(
+                            (r) => r.platform !== "bangumi" || r === primaryBgm,
+                        );
+
+                        // Build R1 drawer entries (every backfilled platform entry +
+                        // every extra Bangumi subject, preserving full error states).
+                        const drawerEntries: DrawerEntry[] = [];
+                        const addResultToDrawer = (
+                            r: SyncPlatformResult,
+                            key: string,
+                            isExtra: boolean,
+                        ) => {
+                            const o = r.outcome;
+                            if (o.kind === "no_op") return;
+                            if (o.kind === "failed") {
+                                if (!isExtra) return;
+                                const loc = localizeSyncReason(o.reason, locale);
+                                drawerEntries.push({
+                                    key,
+                                    platform: r.platform,
+                                    name: o.target_title || baseTitle,
+                                    eps: "",
+                                    kind: "failed",
+                                    badge: o.open_mapping
+                                        ? t("ov_unmatched_short")
+                                        : shortErrorBadge(loc),
+                                    tip: loc,
+                                    url: o.url,
+                                    openMapping: Boolean(o.open_mapping),
+                                    mappingHint: o.mapping_hint ?? null,
+                                    searchUrl: o.search_url ?? null,
+                                });
+                                return;
+                            }
+                            if (o.kind === "already_watched") {
+                                if (!isExtra) return;
+                                drawerEntries.push({
+                                    key,
+                                    platform: r.platform,
+                                    name: o.target_title || baseTitle,
+                                    eps:
+                                        o.episodes_summary || t("ov_recent_sync_already"),
+                                    kind: "ok",
+                                    url: o.url,
+                                });
+                                return;
+                            }
+                            const hasBf =
+                                o.backfill_count > 0 ||
+                                Boolean(o.backfill_summary?.trim());
+                            if (!isExtra && !hasBf) return;
+                            const rawBf = o.backfill_summary?.trim();
+                            const epsText = rawBf
+                                ? `+${rawBf}`
+                                : o.backfill_count > 0
+                                  ? t("ov_recent_sync_plus_eps", {
+                                        count: String(o.backfill_count),
+                                    })
+                                  : o.episodes_summary || "";
+                            const name =
+                                r.platform === "bangumi"
+                                    ? o.target_title || baseTitle
+                                    : rec.season_label
+                                      ? `${o.target_title?.trim() || baseTitle} · ${rec.season_label}`
+                                      : o.target_title?.trim() || baseTitle;
+                            const locReason =
+                                o.kind === "partial"
+                                    ? localizeSyncReason(o.reason, locale)
+                                    : undefined;
+                            drawerEntries.push({
+                                key,
+                                platform: r.platform,
+                                name,
+                                eps: epsText,
+                                kind: o.kind === "partial" ? "partial" : "ok",
+                                badge:
+                                    o.kind === "partial"
+                                        ? t("ov_recent_sync_partial")
+                                        : undefined,
+                                tip: locReason,
+                                url: o.url,
+                            });
+                        };
+
+                        if (primaryBgm) {
+                            addResultToDrawer(primaryBgm, `${rec.id}-bf-bgm-main`, false);
+                        }
+                        extraBgm.forEach((r, idx) =>
+                            addResultToDrawer(r, `${rec.id}-bf-bgm-${idx}`, true),
+                        );
+                        actionable
+                            .filter((r) => r.platform === "trakt")
+                            .forEach((r, idx) =>
+                                addResultToDrawer(r, `${rec.id}-bf-trakt-${idx}`, false),
+                            );
+
+                        const showBackfillPill =
+                            rec.backfill_count > 0 || extraBgm.length > 0;
+                        const drawerHasIssue = drawerEntries.some(
+                            (e) => e.kind === "partial" || e.kind === "failed",
+                        );
+                        const backfillLabel =
+                            rec.backfill_count > 0
+                                ? t("ov_recent_sync_plus_eps", {
+                                      count: String(rec.backfill_count),
+                                  })
+                                : t("ov_target_backfill_items", {
+                                      count: String(extraBgm.length),
+                                  });
+                        const backfillHoverTip = drawerEntries
+                            .slice(0, 6)
+                            .map((e) =>
+                                e.eps
+                                    ? `${platformLabel(e.platform)}: ${e.name} ${e.eps}`
+                                    : `${platformLabel(e.platform)}: ${e.name} (${e.badge ?? ""})`,
+                            )
+                            .join("\n");
 
                         const diagEligible = rec.bangumi_diagnostic != null;
                         const expandedNow = expanded[rec.id] === true;
@@ -559,21 +812,75 @@ export default function Overview({
                                     <div className="tl-top">
                                         <div className="tl-title-wrap">
                                             <span className="tl-title">{baseTitle}</span>
-                                            {epChip && (
-                                                <span className="ep-chip">{epChip}</span>
-                                            )}
-                                            {rec.backfill_count > 0 && (
-                                                <span className="ep-chip dim">
-                                                    {t("ov_recent_sync_backfill_eps", {
-                                                        range:
-                                                            backfillRange ??
-                                                            t("ov_recent_sync_plus_eps", {
-                                                                count: String(
-                                                                    rec.backfill_count,
-                                                                ),
-                                                            }).replace(/^\+\s*/, ""),
-                                                    })}
+                                            {epChip && showBackfillPill ? (
+                                                <span className="ep-compound">
+                                                    <span className="ep-c-left">
+                                                        {epChip}
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        className={`ep-c-right${expandedNow ? " open" : ""}`}
+                                                        title={
+                                                            backfillHoverTip ||
+                                                            backfillLabel
+                                                        }
+                                                        aria-expanded={expandedNow}
+                                                        onClick={() =>
+                                                            setExpanded((prev) => ({
+                                                                ...prev,
+                                                                [rec.id]: !prev[rec.id],
+                                                            }))
+                                                        }
+                                                    >
+                                                        {drawerHasIssue && (
+                                                            <span
+                                                                className="bf-err-dot"
+                                                                aria-hidden="true"
+                                                            />
+                                                        )}
+                                                        <span>{backfillLabel}</span>
+                                                        {drawerEntries.length > 0 && (
+                                                            <ChevronGlyph />
+                                                        )}
+                                                    </button>
                                                 </span>
+                                            ) : (
+                                                <>
+                                                    {epChip && (
+                                                        <span className="ep-chip">
+                                                            {epChip}
+                                                        </span>
+                                                    )}
+                                                    {showBackfillPill && (
+                                                        <button
+                                                            type="button"
+                                                            className={`bf-standalone-btn${expandedNow ? " open" : ""}`}
+                                                            title={
+                                                                backfillHoverTip ||
+                                                                backfillLabel
+                                                            }
+                                                            aria-expanded={expandedNow}
+                                                            onClick={() =>
+                                                                setExpanded((prev) => ({
+                                                                    ...prev,
+                                                                    [rec.id]:
+                                                                        !prev[rec.id],
+                                                                }))
+                                                            }
+                                                        >
+                                                            {drawerHasIssue && (
+                                                                <span
+                                                                    className="bf-err-dot"
+                                                                    aria-hidden="true"
+                                                                />
+                                                            )}
+                                                            <span>{backfillLabel}</span>
+                                                            {drawerEntries.length > 0 && (
+                                                                <ChevronGlyph />
+                                                            )}
+                                                        </button>
+                                                    )}
+                                                </>
                                             )}
                                         </div>
                                         {diagEligible && (
@@ -594,35 +901,74 @@ export default function Overview({
                                     <div className="tl-targets">
                                         {inline.map((r, idx) => {
                                             const pLabel = platformLabel(r.platform);
+                                            const pIcon =
+                                                r.platform === "bangumi" ? (
+                                                    <BangumiIcon
+                                                        size={14}
+                                                        className="plat-icon"
+                                                    />
+                                                ) : (
+                                                    <TraktIcon
+                                                        size={14}
+                                                        className="plat-icon"
+                                                    />
+                                                );
                                             const key = `${rec.id}-t-${r.platform}-${idx}`;
                                             const o = r.outcome;
                                             if (o.kind === "no_op") return null;
 
+                                            // Failed outcome: unmatched integrates search into
+                                            // Bangumi pill and mapping jump into `未匹配` tag.
                                             if (o.kind === "failed") {
-                                                const canJump = Boolean(o.open_mapping);
                                                 const localizedReason =
                                                     localizeSyncReason(o.reason, locale);
-                                                const detail = o.open_mapping
-                                                    ? localizedReason
-                                                          .replace(
-                                                              /（可加\s*ID\s*映射）|\(ID mapping available\)/g,
-                                                              "",
-                                                          )
-                                                          .trim() || localizedReason
-                                                    : localizedReason;
-                                                return (
-                                                    <span
-                                                        key={key}
-                                                        style={{
-                                                            display: "inline-flex",
-                                                            gap: 14,
-                                                            alignItems: "center",
-                                                        }}
-                                                    >
-                                                        {canJump ? (
+                                                if (o.open_mapping) {
+                                                    const searchTip = o.search_url
+                                                        ? `${t("ov_search_in_bgm", { title: baseTitle })}\n${decodeSearchUrl(o.search_url)}`
+                                                        : undefined;
+                                                    return (
+                                                        <span
+                                                            key={key}
+                                                            className="unmatched-group"
+                                                        >
+                                                            {o.search_url ? (
+                                                                <button
+                                                                    type="button"
+                                                                    className="cap-search-btn"
+                                                                    title={searchTip}
+                                                                    onClick={() =>
+                                                                        void handleOpenUrl(
+                                                                            o.search_url as string,
+                                                                        )
+                                                                    }
+                                                                >
+                                                                    {pIcon}
+                                                                    <span>{pLabel}</span>
+                                                                    <SearchGlyph />
+                                                                </button>
+                                                            ) : o.url ? (
+                                                                <button
+                                                                    type="button"
+                                                                    className="cap-search-btn"
+                                                                    title={o.url}
+                                                                    onClick={() =>
+                                                                        void handleOpenUrl(
+                                                                            o.url as string,
+                                                                        )
+                                                                    }
+                                                                >
+                                                                    {pIcon}
+                                                                    <span>{pLabel}</span>
+                                                                </button>
+                                                            ) : (
+                                                                <span className="mini-cap">
+                                                                    {pIcon}
+                                                                    <span>{pLabel}</span>
+                                                                </span>
+                                                            )}
                                                             <button
                                                                 type="button"
-                                                                className="target-link err"
+                                                                className="warn-btn"
                                                                 title={t(
                                                                     "ov_recent_sync_open_mapping_tip",
                                                                 )}
@@ -633,131 +979,167 @@ export default function Overview({
                                                                     )
                                                                 }
                                                             >
-                                                                <span className="plat">
-                                                                    {pLabel}
-                                                                </span>
-                                                                {t("ov_target_unmatched")}
+                                                                {t("ov_unmatched_short")}
                                                             </button>
-                                                        ) : (
-                                                            <span className="target-link err">
-                                                                <span className="plat">
-                                                                    {pLabel}
-                                                                </span>
-                                                                {detail}
-                                                            </span>
-                                                        )}
-                                                        {o.search_url && (
+                                                        </span>
+                                                    );
+                                                }
+                                                const linkTarget = o.url || o.search_url;
+                                                return (
+                                                    <span
+                                                        key={key}
+                                                        className="unmatched-group"
+                                                    >
+                                                        {linkTarget ? (
                                                             <button
                                                                 type="button"
-                                                                className="target-link link-hit"
+                                                                className="cap-search-btn"
                                                                 title={decodeSearchUrl(
-                                                                    o.search_url,
+                                                                    linkTarget,
                                                                 )}
                                                                 onClick={() =>
                                                                     void handleOpenUrl(
-                                                                        o.search_url as string,
+                                                                        linkTarget,
                                                                     )
                                                                 }
                                                             >
-                                                                <SearchGlyph />
-                                                                {t("ov_target_search")}
+                                                                {pIcon}
+                                                                <span>{pLabel}</span>
                                                             </button>
+                                                        ) : (
+                                                            <span className="mini-cap">
+                                                                {pIcon}
+                                                                <span>{pLabel}</span>
+                                                            </span>
                                                         )}
+                                                        <span
+                                                            className="bf-badge-err"
+                                                            title={localizedReason}
+                                                        >
+                                                            {shortErrorBadge(
+                                                                localizedReason,
+                                                            )}
+                                                        </span>
                                                     </span>
                                                 );
                                             }
 
                                             const targetName =
                                                 r.platform === "bangumi"
-                                                    ? o.target_title
-                                                    : rec.is_movie
-                                                      ? baseTitle
-                                                      : rec.season_label || baseTitle;
-                                            const note =
+                                                    ? o.target_title || baseTitle
+                                                    : o.target_title?.trim() || baseTitle;
+                                            const epToken =
+                                                r.platform === "bangumi"
+                                                    ? o.current_summary?.trim() || ""
+                                                    : formatTraktEpisode(
+                                                          rec,
+                                                          o.current_summary || "",
+                                                      );
+                                            const alreadyNote =
                                                 o.kind === "already_watched"
                                                     ? t("ov_recent_sync_already")
-                                                    : o.kind === "partial"
-                                                      ? `${t("ov_recent_sync_partial")} · ${localizeSyncReason(o.reason, locale)}`
-                                                      : o.current_summary?.trim() || "";
+                                                    : "";
+                                            const partialReason =
+                                                o.kind === "partial"
+                                                    ? localizeSyncReason(o.reason, locale)
+                                                    : "";
 
-                                            if (o.url) {
-                                                const tip =
-                                                    r.platform === "bangumi" ||
-                                                    !o.url.startsWith(BGM_SEARCH_PREFIX)
-                                                        ? o.url
-                                                        : decodeSearchUrl(o.url);
-                                                return (
-                                                    <button
-                                                        key={key}
-                                                        type="button"
-                                                        className={`target-link link-hit${
-                                                            o.kind === "already_watched"
-                                                                ? " muted"
-                                                                : ""
-                                                        }`}
-                                                        title={tip}
-                                                        onClick={() =>
-                                                            void handleOpenUrl(
-                                                                o.url as string,
-                                                            )
-                                                        }
-                                                    >
-                                                        <span className="plat">
-                                                            {pLabel}
-                                                        </span>
+                                            const inner = (
+                                                <>
+                                                    <span className="mini-cap">
+                                                        {pIcon}
+                                                        <span>{pLabel}</span>
+                                                    </span>
+                                                    <span className="t2-text">
                                                         {targetName}
-                                                        {note && (
-                                                            <span className="note">
-                                                                · {note}
-                                                            </span>
+                                                        {epToken && (
+                                                            <>
+                                                                <span className="t2-sep">
+                                                                    ·
+                                                                </span>
+                                                                <span className="t2-ep">
+                                                                    {epToken}
+                                                                </span>
+                                                            </>
                                                         )}
-                                                        <ExtArrow />
-                                                    </button>
-                                                );
-                                            }
+                                                        {alreadyNote && (
+                                                            <>
+                                                                <span className="t2-sep">
+                                                                    ·
+                                                                </span>
+                                                                <span className="t2-muted-note">
+                                                                    {alreadyNote}
+                                                                </span>
+                                                            </>
+                                                        )}
+                                                    </span>
+                                                </>
+                                            );
 
-                                            return (
+                                            const mainEl = o.url ? (
+                                                <button
+                                                    type="button"
+                                                    className={`t2-link${
+                                                        o.kind === "already_watched"
+                                                            ? " muted"
+                                                            : ""
+                                                    }`}
+                                                    title={
+                                                        r.platform === "bangumi" ||
+                                                        !o.url.startsWith(
+                                                            BGM_SEARCH_PREFIX,
+                                                        )
+                                                            ? o.url
+                                                            : decodeSearchUrl(o.url)
+                                                    }
+                                                    onClick={() =>
+                                                        void handleOpenUrl(
+                                                            o.url as string,
+                                                        )
+                                                    }
+                                                >
+                                                    {inner}
+                                                </button>
+                                            ) : (
                                                 <span
-                                                    key={key}
-                                                    className={`target-link${
+                                                    className={`t2-link is-static${
                                                         o.kind === "already_watched"
                                                             ? " muted"
                                                             : ""
                                                     }`}
                                                 >
-                                                    <span className="plat">{pLabel}</span>
-                                                    {targetName}
-                                                    {note && (
-                                                        <span className="note">
-                                                            · {note}
+                                                    {inner}
+                                                </span>
+                                            );
+
+                                            if (o.kind === "partial") {
+                                                return (
+                                                    <span
+                                                        key={key}
+                                                        className="unmatched-group"
+                                                    >
+                                                        {mainEl}
+                                                        <span
+                                                            className="bf-badge-warn"
+                                                            title={partialReason}
+                                                        >
+                                                            {t("ov_recent_sync_partial")}
                                                         </span>
-                                                    )}
+                                                    </span>
+                                                );
+                                            }
+                                            return (
+                                                <span
+                                                    key={key}
+                                                    style={{ display: "contents" }}
+                                                >
+                                                    {mainEl}
                                                 </span>
                                             );
                                         })}
-
-                                        {extraBgm.length > 0 && (
-                                            <button
-                                                type="button"
-                                                className={`bf-toggle${
-                                                    expandedNow ? " open" : ""
-                                                }`}
-                                                onClick={() =>
-                                                    setExpanded((prev) => ({
-                                                        ...prev,
-                                                        [rec.id]: !prev[rec.id],
-                                                    }))
-                                                }
-                                            >
-                                                {t("ov_target_backfill_items", {
-                                                    count: String(extraBgm.length),
-                                                })}
-                                                <ChevronGlyph />
-                                            </button>
-                                        )}
                                     </div>
 
-                                    {extraBgm.length > 0 && (
+                                    {drawerEntries.length > 0 && (
                                         <div
                                             className={`bf-collapse${
                                                 expandedNow ? " open" : ""
@@ -765,75 +1147,97 @@ export default function Overview({
                                         >
                                             <div className="bf-collapse-inner">
                                                 <div className="bf-drawer">
-                                                    {extraBgm.map((r, idx) => {
-                                                        const o = r.outcome;
-                                                        if (o.kind === "no_op")
-                                                            return null;
-                                                        if (o.kind === "failed") {
-                                                            return (
-                                                                <span
-                                                                    key={`${rec.id}-bf-${idx}`}
-                                                                    className="bf-subrow"
-                                                                >
-                                                                    <span className="bf-subrow-name">
-                                                                        {o.target_title}
-                                                                    </span>
-                                                                    <span className="bf-subrow-tail">
-                                                                        <span className="bf-subrow-eps">
-                                                                            {localizeSyncReason(
-                                                                                o.reason,
-                                                                                locale,
-                                                                            )}
-                                                                        </span>
-                                                                    </span>
-                                                                </span>
+                                                    {drawerEntries.map((entry) => {
+                                                        const smIcon =
+                                                            entry.platform ===
+                                                            "bangumi" ? (
+                                                                <BangumiIcon
+                                                                    size={13}
+                                                                    className="plat-icon-sm"
+                                                                />
+                                                            ) : (
+                                                                <TraktIcon
+                                                                    size={13}
+                                                                    className="plat-icon-sm"
+                                                                />
                                                             );
-                                                        }
-                                                        const eps =
-                                                            o.kind === "already_watched"
-                                                                ? o.episodes_summary
-                                                                : o.backfill_summary
-                                                                  ? `+${o.backfill_summary}`
-                                                                  : o.episodes_summary;
-                                                        const url = o.url;
-                                                        const content = (
+                                                        const onRowClick = entry.url
+                                                            ? () =>
+                                                                  void handleOpenUrl(
+                                                                      entry.url as string,
+                                                                  )
+                                                            : entry.openMapping
+                                                              ? () =>
+                                                                    onOpenBangumiMapping(
+                                                                        entry.mappingHint ??
+                                                                            undefined,
+                                                                    )
+                                                              : entry.searchUrl
+                                                                ? () =>
+                                                                      void handleOpenUrl(
+                                                                          entry.searchUrl as string,
+                                                                      )
+                                                                : null;
+                                                        const rowBody = (
                                                             <>
-                                                                <span className="bf-subrow-name">
-                                                                    {o.target_title}
+                                                                <span className="bf-subrow-left">
+                                                                    {smIcon}
+                                                                    <span className="bf-subrow-name">
+                                                                        {entry.name}
+                                                                    </span>
                                                                 </span>
-                                                                <span className="bf-subrow-tail">
-                                                                    {eps && (
-                                                                        <span className="bf-subrow-eps">
-                                                                            {eps}
+                                                                <span className="bf-subrow-right">
+                                                                    {entry.badge && (
+                                                                        <span
+                                                                            className={
+                                                                                entry.kind ===
+                                                                                "failed"
+                                                                                    ? "bf-badge-err"
+                                                                                    : "bf-badge-warn"
+                                                                            }
+                                                                            title={
+                                                                                entry.tip
+                                                                            }
+                                                                        >
+                                                                            {entry.badge}
                                                                         </span>
                                                                     )}
-                                                                    {url && <ExtArrow />}
+                                                                    {entry.eps && (
+                                                                        <span className="bf-subrow-eps">
+                                                                            {entry.eps}
+                                                                        </span>
+                                                                    )}
                                                                 </span>
                                                             </>
                                                         );
-                                                        if (!url) {
+                                                        if (!onRowClick) {
                                                             return (
                                                                 <span
-                                                                    key={`${rec.id}-bf-${idx}`}
-                                                                    className="bf-subrow"
+                                                                    key={entry.key}
+                                                                    className="bf-subrow is-static"
+                                                                    title={entry.tip}
                                                                 >
-                                                                    {content}
+                                                                    {rowBody}
                                                                 </span>
                                                             );
                                                         }
                                                         return (
                                                             <button
-                                                                key={`${rec.id}-bf-${idx}`}
+                                                                key={entry.key}
                                                                 type="button"
-                                                                className="bf-subrow link-hit"
-                                                                title={url}
-                                                                onClick={() =>
-                                                                    void handleOpenUrl(
-                                                                        url,
-                                                                    )
+                                                                className="bf-subrow"
+                                                                title={
+                                                                    entry.tip ||
+                                                                    entry.url ||
+                                                                    (entry.searchUrl
+                                                                        ? decodeSearchUrl(
+                                                                              entry.searchUrl,
+                                                                          )
+                                                                        : undefined)
                                                                 }
+                                                                onClick={onRowClick}
                                                             >
-                                                                {content}
+                                                                {rowBody}
                                                             </button>
                                                         );
                                                     })}
@@ -849,13 +1253,13 @@ export default function Overview({
             ))}
 
             {hasMore && (
-                <div style={{ textAlign: "center", paddingTop: 4 }}>
+                <div className="tl-more">
                     <button
                         type="button"
                         className="btn-text dim"
                         onClick={() => void handleLoadMore()}
                     >
-                        {t("ov_load_more")}
+                        {`${t("ov_load_more")} (${totalSyncs - recentSyncs.length})`}
                     </button>
                 </div>
             )}

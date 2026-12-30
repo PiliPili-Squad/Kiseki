@@ -613,6 +613,8 @@ pub struct GuiState {
     pub trakt_auth_epoch: AtomicU64,
     /// Cancellation handle for the active Trakt device-auth poll.
     pub trakt_auth_cancel: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    /// Active Trakt device-code authorization session paired with its epoch.
+    pub trakt_pending_auth: Mutex<Option<(u64, TraktPendingAuth)>>,
     /// Set once the one-shot startup session recovery has been launched, so
     /// stop/start and reload cycles never recover/track the same session twice.
     pub session_recovery_started: AtomicBool,
@@ -675,6 +677,7 @@ impl Default for GuiState {
             sync_history_disk_lock: Mutex::new(()),
             trakt_auth_epoch: AtomicU64::new(0),
             trakt_auth_cancel: Mutex::new(None),
+            trakt_pending_auth: Mutex::new(None),
             session_recovery_started: AtomicBool::new(false),
             kill_player_done: AtomicBool::new(false),
             startup_update: Mutex::new(None),
@@ -2409,6 +2412,16 @@ pub struct TraktDeviceAuthStatusEvent {
     pub invalid_client: bool,
 }
 
+/// Active Trakt device-code authorization details cached until completion,
+/// cancellation, superseding, or expiration.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TraktPendingAuth {
+    pub user_code: String,
+    pub verification_url: String,
+    pub activation_url: String,
+    pub expires_at_ms: u64,
+}
+
 /// Aggregate Trakt connection state rendered by Settings.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct TraktAccountStatus {
@@ -2417,6 +2430,69 @@ pub struct TraktAccountStatus {
     pub has_effective_client_id: bool,
     pub authorized: bool,
     pub username: Option<String>,
+    pub pending_auth: Option<TraktPendingAuth>,
+}
+
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(u128::from(u64::MAX)) as u64
+}
+
+fn set_trakt_pending_auth(
+    state: &GuiState,
+    epoch: u64,
+    pending: TraktPendingAuth,
+) {
+    let mut slot = state
+        .trakt_pending_auth
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *slot = Some((epoch, pending));
+}
+
+fn clear_trakt_pending_auth_if_epoch(state: &GuiState, epoch: u64) -> bool {
+    let mut slot = state
+        .trakt_pending_auth
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if slot
+        .as_ref()
+        .is_some_and(|(stored_epoch, _)| *stored_epoch == epoch)
+    {
+        *slot = None;
+        true
+    } else {
+        false
+    }
+}
+
+fn clear_trakt_pending_auth(state: &GuiState) {
+    let mut slot = state
+        .trakt_pending_auth
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *slot = None;
+}
+
+fn active_trakt_pending_auth_at(
+    state: &GuiState,
+    now_ms: u64,
+) -> Option<TraktPendingAuth> {
+    let mut slot = state
+        .trakt_pending_auth
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match slot.as_ref() {
+        Some((_, info)) if now_ms < info.expires_at_ms => Some(info.clone()),
+        Some(_) => {
+            *slot = None;
+            None
+        }
+        None => None,
+    }
 }
 
 /// Whether `message` reports a Trakt `invalid_client` rejection (custom
@@ -2459,6 +2535,7 @@ pub(crate) fn cancel_trakt_device_auth_task(state: &GuiState) -> u64 {
     if let Some(tx) = slot.take() {
         let _ = tx.send(());
     }
+    clear_trakt_pending_auth(state);
     epoch
 }
 
@@ -2621,6 +2698,8 @@ pub async fn start_trakt_device_auth(
     );
 
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
+    let expires_at_ms = now_epoch_ms()
+        .saturating_add(code_resp.expires_in.saturating_mul(1000));
     {
         let mut slot = state
             .trakt_auth_cancel
@@ -2633,6 +2712,16 @@ pub async fn start_trakt_device_auth(
             return Err("trakt_auth_cancelled".to_owned());
         }
         *slot = Some(cancel_tx);
+        set_trakt_pending_auth(
+            &state,
+            epoch,
+            TraktPendingAuth {
+                user_code: code_resp.user_code.clone(),
+                verification_url: code_resp.verification_url.clone(),
+                activation_url: activation_url.clone(),
+                expires_at_ms,
+            },
+        );
     }
 
     info!(
@@ -2653,6 +2742,23 @@ pub async fn start_trakt_device_auth(
     let token_path_for_task = token_path.clone();
     tauri::async_runtime::spawn(async move {
         use tauri::Manager as _;
+
+        struct PendingAuthGuard {
+            app: tauri::AppHandle,
+            epoch: u64,
+        }
+        impl Drop for PendingAuthGuard {
+            fn drop(&mut self) {
+                clear_trakt_pending_auth_if_epoch(
+                    &self.app.state::<GuiState>(),
+                    self.epoch,
+                );
+            }
+        }
+        let pending_guard = PendingAuthGuard {
+            app: app_handle.clone(),
+            epoch,
+        };
 
         let epoch_now = |app: &tauri::AppHandle| {
             app.state::<GuiState>()
@@ -2754,6 +2860,7 @@ pub async fn start_trakt_device_auth(
                 }
             }
         };
+        drop(pending_guard);
         if let Err(e) = app_handle.emit(TRAKT_DEVICE_AUTH_STATUS_EVENT, payload)
         {
             warn!("cannot emit trakt device auth status: {e}");
@@ -2785,7 +2892,9 @@ pub fn cancel_trakt_device_auth(
 /// offline: an authorized token with no reachable `/users/settings` reports
 /// `authorized = true, username = None`.
 #[tauri::command]
-pub async fn get_trakt_account_status() -> Result<TraktAccountStatus, String> {
+pub async fn get_trakt_account_status(
+    state: State<'_, GuiState>,
+) -> Result<TraktAccountStatus, String> {
     let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
     let config = load_or_default_config(&cfg_dir)?;
     let has_builtin_client_id =
@@ -2804,12 +2913,15 @@ pub async fn get_trakt_account_status() -> Result<TraktAccountStatus, String> {
         username = api.get_user_settings().await.ok().map(|p| p.username);
     }
 
+    let pending_auth = active_trakt_pending_auth_at(&state, now_epoch_ms());
+
     Ok(TraktAccountStatus {
         has_builtin_client_id,
         using_custom_client_id,
         has_effective_client_id,
         authorized,
         username,
+        pending_auth,
     })
 }
 
@@ -9139,6 +9251,43 @@ mod tests {
         // The slot is drained, so a repeated cancel is a harmless bump.
         assert_eq!(super::cancel_trakt_device_auth_task(&state), 2);
         assert_eq!(state.trakt_auth_epoch.load(Ordering::Acquire), 2);
+    }
+
+    #[test]
+    fn trakt_pending_auth_is_guarded_by_epoch_expiry_and_cancel() {
+        let state = super::GuiState::default();
+        let info = super::TraktPendingAuth {
+            user_code: "ABCD-1234".to_owned(),
+            verification_url: "https://trakt.tv/activate".to_owned(),
+            activation_url: "https://trakt.tv/activate?code=ABCD-1234"
+                .to_owned(),
+            expires_at_ms: 10_000,
+        };
+
+        super::set_trakt_pending_auth(&state, 3, info.clone());
+        let active = super::active_trakt_pending_auth_at(&state, 9_999);
+        assert_eq!(
+            active.as_ref().map(|p| p.user_code.as_str()),
+            Some("ABCD-1234")
+        );
+
+        // Clearing with a stale epoch must leave the current session intact.
+        assert!(!super::clear_trakt_pending_auth_if_epoch(&state, 2));
+        assert!(super::active_trakt_pending_auth_at(&state, 9_999).is_some());
+
+        // Clearing with the matching epoch removes it.
+        assert!(super::clear_trakt_pending_auth_if_epoch(&state, 3));
+        assert!(super::active_trakt_pending_auth_at(&state, 9_999).is_none());
+
+        // Cancel clears active pending auth immediately.
+        super::set_trakt_pending_auth(&state, 4, info.clone());
+        let _ = super::cancel_trakt_device_auth_task(&state);
+        assert!(super::active_trakt_pending_auth_at(&state, 9_999).is_none());
+
+        // Expired pending auth returns None and cleans up the stored entry.
+        super::set_trakt_pending_auth(&state, 5, info);
+        assert!(super::active_trakt_pending_auth_at(&state, 10_000).is_none());
+        assert!(super::active_trakt_pending_auth_at(&state, 9_999).is_none());
     }
 
     #[test]

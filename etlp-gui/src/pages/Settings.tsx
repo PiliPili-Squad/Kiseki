@@ -11,7 +11,18 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type { LangMode, ThemeMode, DisplaySettings, UiStyle } from "../display";
+import {
+    ACCENT_PRESETS,
+    type LangMode,
+    type ThemeMode,
+    type DisplaySettings,
+    type UiStyle,
+} from "../display";
+import {
+    SelectMenu,
+    SegmentedControl,
+    type SelectOption,
+} from "../components/SelectMenu";
 import { useI18n } from "../i18n";
 import type { I18nKey } from "../i18n";
 import type { MappingJumpIntent, UpdateInstallState } from "../App";
@@ -99,8 +110,6 @@ interface Props {
     addToast: (msg: string, err?: boolean) => void;
     display: DisplaySettings;
     onDisplayChange: (patch: Partial<DisplaySettings>) => void;
-    customIconUrl: string | null;
-    onCustomIconChange: (url: string | null) => void;
     onAbout: () => void;
     /** Re-opens the 3-step first-run onboarding overlay. */
     onOpenOnboarding: () => void;
@@ -112,10 +121,6 @@ interface Props {
      * wrote config through IPC, so the cached `get_config()` is reloaded.
      */
     configRev?: number;
-}
-
-interface CustomIconInfo {
-    data_url: string;
 }
 
 // ── Delta patch ────────────────────────────────────────────────────────────────
@@ -423,6 +428,7 @@ function NumberRow({
     value,
     min,
     max,
+    unit,
     disabled,
     onCommit,
     onClamp,
@@ -432,6 +438,7 @@ function NumberRow({
     value: number;
     min?: number;
     max?: number;
+    unit?: string;
     disabled?: boolean;
     onCommit: (v: number) => void;
     /** Called when out-of-range input is corrected, so the caller can warn. */
@@ -450,39 +457,37 @@ function NumberRow({
                 {desc && <div className="row-desc">{desc}</div>}
             </div>
             <div className="row-control">
-                <input
-                    className="input narrow"
-                    type="number"
-                    value={local}
-                    min={min}
-                    max={max}
-                    disabled={disabled}
-                    onChange={(e) => setLocal(e.target.value)}
-                    onBlur={() => {
-                        let n = parseInt(local, 10);
-                        if (isNaN(n)) {
-                            setLocal(String(value));
-                            return;
-                        }
-                        // Clamp into [min, max] so out-of-range input (e.g. a
-                        // negative episode cap) is corrected instead of saved.
-                        // onClamp fires on every correction — even when the
-                        // clamped value equals the current one — so the warning
-                        // still shows if the user re-enters an out-of-range value.
-                        if (min !== undefined && n < min) {
-                            n = min;
-                            onClamp?.("min");
-                        } else if (max !== undefined && n > max) {
-                            n = max;
-                            onClamp?.("max");
-                        }
-                        setLocal(String(n));
-                        if (n !== value) onCommit(n);
-                    }}
-                    onKeyDown={(e) => {
-                        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                    }}
-                />
+                <div className={`num-input-wrap${unit ? " has-unit" : ""}`}>
+                    <input
+                        className="input narrow num-input"
+                        type="number"
+                        value={local}
+                        min={min}
+                        max={max}
+                        disabled={disabled}
+                        onChange={(e) => setLocal(e.target.value)}
+                        onBlur={() => {
+                            let n = parseInt(local, 10);
+                            if (isNaN(n)) {
+                                setLocal(String(value));
+                                return;
+                            }
+                            if (min !== undefined && n < min) {
+                                n = min;
+                                onClamp?.("min");
+                            } else if (max !== undefined && n > max) {
+                                n = max;
+                                onClamp?.("max");
+                            }
+                            setLocal(String(n));
+                            if (n !== value) onCommit(n);
+                        }}
+                        onKeyDown={(e) => {
+                            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                        }}
+                    />
+                    {unit && <span className="num-unit">{unit}</span>}
+                </div>
             </div>
         </div>
     );
@@ -493,12 +498,14 @@ function SelectRow({
     desc,
     value,
     options,
+    minWidth,
     onChange,
 }: {
     label: string;
     desc?: string;
     value: string;
-    options: { value: string; label: string }[];
+    options: readonly SelectOption<string>[];
+    minWidth?: number;
     onChange: (v: string) => void;
 }) {
     return (
@@ -508,17 +515,13 @@ function SelectRow({
                 {desc && <div className="row-desc">{desc}</div>}
             </div>
             <div className="row-control">
-                <select
-                    className="select"
+                <SelectMenu
                     value={value}
-                    onChange={(e) => onChange(e.target.value)}
-                >
-                    {options.map((o) => (
-                        <option key={o.value} value={o.value}>
-                            {o.label}
-                        </option>
-                    ))}
-                </select>
+                    options={options}
+                    ariaLabel={label}
+                    minWidth={minWidth}
+                    onChange={onChange}
+                />
             </div>
         </div>
     );
@@ -544,20 +547,101 @@ function SegmentedRow({
                 {desc && <div className="row-desc">{desc}</div>}
             </div>
             <div className="row-control">
-                <div className="segmented-tabs">
-                    {options.map((o) => (
-                        <button
-                            key={o.value}
-                            type="button"
-                            className={`segmented-tab ${value === o.value ? "active" : ""}`}
-                            onClick={() => onChange(o.value)}
-                        >
-                            {o.label}
-                        </button>
-                    ))}
-                </div>
+                <SegmentedControl
+                    value={value}
+                    options={options}
+                    ariaLabel={label}
+                    onChange={onChange}
+                />
             </div>
         </div>
+    );
+}
+
+/**
+ * Modern server-scope control replacing legacy `.` wildcard tag chips.
+ * Stores `"."` in `config.toml` for "All servers" and a comma-separated host
+ * list (or explicit `""`) for "Specific domains", 100% backwards-compatible.
+ */
+function HostScopeRow({
+    label,
+    desc,
+    customLabel,
+    customDesc,
+    rawHost,
+    placeholder,
+    onCommit,
+}: {
+    label: string;
+    desc?: string;
+    customLabel: string;
+    customDesc?: string;
+    rawHost: string;
+    placeholder?: string;
+    onCommit: (nextRaw: string) => void;
+}) {
+    const t = useI18n();
+    const parsed = parseHostList(rawHost);
+    const isAllInConfig = parsed.length === 1 && parsed[0] === ".";
+    const [pendingCustom, setPendingCustom] = useState(false);
+    const showCustom = !isAllInConfig || pendingCustom;
+    const customHosts = isAllInConfig ? [] : parsed;
+    const savedCustomRef = useRef<string>(isAllInConfig ? "" : rawHost);
+
+    useEffect(() => {
+        if (!isAllInConfig && rawHost.trim()) {
+            savedCustomRef.current = rawHost;
+        }
+    }, [isAllInConfig, rawHost]);
+
+    return (
+        <>
+            <SegmentedRow
+                label={label}
+                desc={desc}
+                value={showCustom ? "custom" : "all"}
+                options={[
+                    { value: "all", label: t("sync_host_scope_all") },
+                    { value: "custom", label: t("sync_host_scope_custom") },
+                ]}
+                onChange={(mode) => {
+                    if (mode === "all") {
+                        setPendingCustom(false);
+                        if (!isAllInConfig) onCommit(".");
+                    } else if (savedCustomRef.current.trim()) {
+                        setPendingCustom(false);
+                        onCommit(savedCustomRef.current);
+                    } else {
+                        // Reveal the domain editor without immediately writing
+                        // `enable_host = ""` (which would silently disable sync
+                        // before the user adds their first domain).
+                        setPendingCustom(true);
+                    }
+                }}
+            />
+            {showCustom && (
+                <TagListRow
+                    label={customLabel}
+                    desc={customDesc}
+                    tags={customHosts}
+                    placeholder={placeholder}
+                    onAdd={(tag) => {
+                        const clean = tag.trim();
+                        if (!clean) return;
+                        const next = [...customHosts, clean].join(", ");
+                        savedCustomRef.current = next;
+                        setPendingCustom(false);
+                        onCommit(next);
+                    }}
+                    onRemove={(i) => {
+                        const next = customHosts.filter((_, j) => j !== i).join(", ");
+                        savedCustomRef.current = next;
+                        setPendingCustom(false);
+                        onCommit(next);
+                    }}
+                />
+            )}
+        </>
     );
 }
 
@@ -630,19 +714,20 @@ function ProxyRow({
             </div>
             <div className="row-control">
                 <div className="proxy-input">
-                    <select
-                        className="select"
-                        style={{ width: 96, flexShrink: 0 }}
+                    <SelectMenu
                         value={scheme}
-                        onChange={(e) => {
-                            const s = e.target.value as ProxyScheme;
+                        options={[
+                            { value: "http", label: "http://" },
+                            { value: "https", label: "https://" },
+                        ]}
+                        minWidth={96}
+                        className="proxy-scheme-select"
+                        onChange={(v) => {
+                            const s = v as ProxyScheme;
                             setScheme(s);
                             if (hostPort.trim()) commit(hostPort, s);
                         }}
-                    >
-                        <option value="http">http://</option>
-                        <option value="https">https://</option>
-                    </select>
+                    />
                     <input
                         className="input code"
                         value={hostPort}
@@ -881,9 +966,10 @@ function TagListRow({
                 >
                     {collapsible ? (
                         <>
-                            {tags
-                                .slice(0, TAG_ROW_PREVIEW)
-                                .map((tag, i) => renderChip(tag, i, false))}
+                            {!drawerOpen &&
+                                tags
+                                    .slice(0, TAG_ROW_PREVIEW)
+                                    .map((tag, i) => renderChip(tag, i, false))}
                             <button
                                 type="button"
                                 className="tag-toggle"
@@ -962,9 +1048,6 @@ function TagListRow({
                                 {t("add")}
                             </button>
                         </div>
-                        <button type="button" className="btn-text" onClick={collapse}>
-                            {t("tag_collapse")}
-                        </button>
                     </div>
                 </div>
             )}
@@ -982,6 +1065,7 @@ function TextareaRow({
     desc,
     value,
     placeholder,
+    collapsible = false,
     onCommit,
     validate,
 }: {
@@ -989,13 +1073,16 @@ function TextareaRow({
     desc?: string;
     value: string;
     placeholder?: string;
+    collapsible?: boolean;
     onCommit: (v: string) => void;
     /** Optional async validator; returns a status to show, or null to clear. */
     validate?: (v: string) => Promise<FieldStatus | null>;
 }) {
+    const t = useI18n();
     const [local, setLocal] = useState(value);
     const [prevTextValue, setPrevTextValue] = useState(value);
     const [status, setStatus] = useState<FieldStatus | null>(null);
+    const [open, setOpen] = useState(!collapsible);
     if (prevTextValue !== value) {
         setPrevTextValue(value);
         setLocal(value);
@@ -1016,6 +1103,59 @@ function TextareaRow({
         };
     }, [local, validate]);
 
+    if (collapsible) {
+        const hasPattern = local.trim().length > 0;
+        const dotClass = !hasPattern
+            ? "empty"
+            : status === null
+              ? "empty"
+              : status.ok
+                ? "ok"
+                : "err";
+        const summaryText = !hasPattern
+            ? t("vp_filter_empty")
+            : status
+              ? status.text
+              : t("loading");
+        return (
+            <div className="regex-collapse-row">
+                <div className="row">
+                    <div className="row-label">
+                        <div>{label}</div>
+                        {desc && <div className="row-desc">{desc}</div>}
+                    </div>
+                    <div className="row-control">
+                        <span className={`regex-status-pill ${dotClass}`}>
+                            <span className="regex-status-dot" aria-hidden="true" />
+                            <span>{summaryText}</span>
+                        </span>
+                        <button
+                            type="button"
+                            className="btn"
+                            aria-expanded={open}
+                            onClick={() => setOpen((v) => !v)}
+                        >
+                            {open ? t("tag_collapse") : t("vp_filter_edit")}
+                        </button>
+                    </div>
+                </div>
+                {open && (
+                    <div className="regex-editor-drawer">
+                        <textarea
+                            className="regex-textarea"
+                            value={local}
+                            placeholder={placeholder}
+                            onChange={(e) => setLocal(e.target.value)}
+                            onBlur={() => {
+                                if (local !== value) onCommit(local);
+                            }}
+                        />
+                    </div>
+                )}
+            </div>
+        );
+    }
+
     return (
         <div
             className="row"
@@ -1026,20 +1166,7 @@ function TextareaRow({
                 {desc && <div className="row-desc">{desc}</div>}
             </div>
             <textarea
-                style={{
-                    width: "100%",
-                    minHeight: 80,
-                    background: "var(--surface-alt)",
-                    border: "1.5px solid var(--border)",
-                    borderRadius: 8,
-                    padding: "7px 10px",
-                    fontFamily: '"SF Mono", "Cascadia Code", monospace',
-                    fontSize: 12,
-                    color: "var(--text)",
-                    resize: "vertical",
-                    outline: "none",
-                    lineHeight: 1.6,
-                }}
+                className="regex-textarea"
                 value={local}
                 placeholder={placeholder}
                 onChange={(e) => setLocal(e.target.value)}
@@ -1149,85 +1276,7 @@ function PlayerPathRow({
     );
 }
 
-function CustomIconRow({
-    iconUrl,
-    onChange,
-    addToast,
-}: {
-    iconUrl: string | null;
-    onChange: (url: string | null) => void;
-    addToast: (msg: string, err?: boolean) => void;
-}) {
-    const t = useI18n();
-    const [busy, setBusy] = useState(false);
-
-    const mapIconError = (e: unknown) => {
-        const msg = String(e);
-        if (msg.startsWith("ICON_TOO_SMALL:")) {
-            const size = msg.slice("ICON_TOO_SMALL:".length);
-            return t("sys_app_icon_too_small", { size });
-        }
-        if (msg.startsWith("ICON_INVALID:")) return t("sys_app_icon_invalid");
-        return mapBackendError(e, t);
-    };
-
-    const chooseIcon = async () => {
-        if (busy) return;
-        setBusy(true);
-        try {
-            const info = await invoke<CustomIconInfo | null>("pick_custom_app_icon");
-            if (!info) return;
-            onChange(info.data_url);
-            addToast(t("sys_app_icon_saved"));
-        } catch (e) {
-            addToast(mapIconError(e), true);
-        } finally {
-            setBusy(false);
-        }
-    };
-
-    const resetIcon = async () => {
-        if (busy || !iconUrl) return;
-        setBusy(true);
-        try {
-            await invoke("reset_custom_app_icon");
-            onChange(null);
-            addToast(t("sys_app_icon_reset_done"));
-        } catch (e) {
-            addToast(mapBackendError(e, t), true);
-        } finally {
-            setBusy(false);
-        }
-    };
-
-    return (
-        <div className="row">
-            <div className="row-label">
-                <div>{t("sys_app_icon")}</div>
-                <div className="row-desc">{t("sys_app_icon_desc")}</div>
-            </div>
-            <div className="row-control icon-picker-control">
-                <img
-                    className="icon-picker-preview"
-                    src={iconUrl ?? "/app-icon.png"}
-                    alt=""
-                />
-                <button className="btn" disabled={busy} onClick={() => void chooseIcon()}>
-                    {t("sys_app_icon_choose")}
-                </button>
-                <button
-                    className="btn"
-                    disabled={busy || !iconUrl}
-                    onClick={() => void resetIcon()}
-                >
-                    {t("sys_app_icon_reset")}
-                </button>
-            </div>
-        </div>
-    );
-}
-
-// ── Font picker row (pure <select> dropdown) ────────────────────────────────────
+// ── Font picker row (custom popover dropdown) ──────────────────────────────────
 
 // Module-level cache: the backend already memoizes the scan, but caching the
 // resolved list here also skips the IPC round-trip and the empty-list flash when
@@ -1267,18 +1316,68 @@ function FontPickerRow({
                 <div className="row-desc">{t("sys_font_desc")}</div>
             </div>
             <div className="row-control">
-                <select
-                    className="select"
+                <SelectMenu
                     value={value}
-                    onChange={(e) => onChange(e.target.value)}
-                    style={{ minWidth: 180 }}
+                    options={options}
+                    ariaLabel={t("sys_font")}
+                    minWidth={190}
+                    onChange={onChange}
+                />
+            </div>
+        </div>
+    );
+}
+
+/** Curated accent swatch dots + custom color-wheel picker (default = mono). */
+function AccentColorRow({
+    value,
+    onChange,
+}: {
+    value: string;
+    onChange: (hex: string) => void;
+}) {
+    const t = useI18n();
+    const normalized = value.trim().toLowerCase();
+    const isCustom =
+        normalized !== "" && !ACCENT_PRESETS.some((p) => p.hex === normalized);
+
+    return (
+        <div className="row">
+            <div className="row-label">
+                <div>{t("sys_accent_color")}</div>
+                <div className="row-desc">{t("sys_accent_color_desc")}</div>
+            </div>
+            <div className="row-control accent-picker-row">
+                {ACCENT_PRESETS.map((preset) => {
+                    const active = normalized === preset.hex;
+                    const label = t(preset.labelKey as I18nKey);
+                    return (
+                        <button
+                            key={preset.id}
+                            type="button"
+                            className={`accent-dot${preset.hex === "" ? " is-mono" : ""}${active ? " active" : ""}`}
+                            title={label}
+                            aria-label={label}
+                            aria-pressed={active}
+                            style={
+                                preset.hex ? { backgroundColor: preset.hex } : undefined
+                            }
+                            onClick={() => onChange(preset.hex)}
+                        />
+                    );
+                })}
+                <label
+                    className={`accent-dot accent-wheel${isCustom ? " active" : ""}`}
+                    title={t("accent_custom")}
+                    style={isCustom ? { background: normalized } : undefined}
                 >
-                    {options.map((o) => (
-                        <option key={o.value} value={o.value}>
-                            {o.label}
-                        </option>
-                    ))}
-                </select>
+                    <input
+                        type="color"
+                        value={normalized || "#9880d6"}
+                        aria-label={t("accent_custom")}
+                        onChange={(e) => onChange(e.target.value.toLowerCase())}
+                    />
+                </label>
             </div>
         </div>
     );
@@ -1291,8 +1390,6 @@ export default function Settings({
     addToast,
     display,
     onDisplayChange,
-    customIconUrl,
-    onCustomIconChange,
     onAbout,
     onOpenOnboarding,
     updateInstall,
@@ -1429,8 +1526,6 @@ export default function Settings({
                 onAutostart={handleAutostart}
                 display={display}
                 onDisplayChange={onDisplayChange}
-                customIconUrl={customIconUrl}
-                onCustomIconChange={onCustomIconChange}
                 addToast={addToast}
                 onAbout={onAbout}
                 onOpenOnboarding={onOpenOnboarding}
@@ -1513,6 +1608,7 @@ function PlayerSection({
                     value={cfg.completion_percent ?? 90}
                     min={1}
                     max={100}
+                    unit="%"
                     onCommit={(v) => update("dev", "completion_percent", v)}
                     onClamp={() => addToast(t("pl_completion_percent_invalid"), true)}
                 />
@@ -1522,10 +1618,11 @@ function PlayerSection({
                     value={cfg.resume_rewind_sec ?? 0}
                     min={0}
                     max={60}
+                    unit="s"
                     onCommit={(v) => update("dev", "resume_rewind_sec", v)}
                     onClamp={() => addToast(t("pl_resume_rewind_sec_invalid"), true)}
                 />
-                <SelectRow
+                <SegmentedRow
                     label={t("pl_chapters_priority")}
                     desc={t("pl_chapters_priority_desc")}
                     value={cfg.chapters_priority || "fallback"}
@@ -1649,6 +1746,7 @@ function VersionPreferSection({
                     desc={t("vp_max_eps_desc")}
                     value={cfg.item_limit}
                     min={0}
+                    unit={t("unit_eps")}
                     onCommit={(v) => update("playlist", "item_limit", v)}
                 />
                 <TextareaRow
@@ -1656,6 +1754,7 @@ function VersionPreferSection({
                     desc={t("vp_filter_desc")}
                     value={cfg.version_filter}
                     placeholder={t("vp_filter_placeholder")}
+                    collapsible
                     onCommit={(v) => update("playlist", "version_filter", v)}
                     validate={async (v) => {
                         if (!v.trim()) return null;
@@ -2011,43 +2110,19 @@ function ConfigSection({
                                 {t("cfg_backup_list_desc", { count: backups.length })}
                             </div>
                         </div>
-                        <span className="cache-size">{expanded ? "▾" : "▸"}</span>
+                        <span className="backup-chevron">
+                            <ChevronIcon open={expanded} />
+                        </span>
                     </div>
                     {expanded && (
-                        <div
-                            style={{
-                                marginTop: 10,
-                                display: "flex",
-                                flexDirection: "column",
-                                gap: 8,
-                            }}
-                        >
+                        <div className="backup-list">
                             {backups.length === 0 && (
                                 <div className="row-desc">{t("cfg_backup_empty")}</div>
                             )}
                             {backups.map((b) => (
-                                <div
-                                    key={b.path}
-                                    style={{
-                                        display: "flex",
-                                        justifyContent: "space-between",
-                                        alignItems: "center",
-                                        gap: 12,
-                                        padding: "8px 12px",
-                                        background: "var(--bg)",
-                                        borderRadius: 8,
-                                    }}
-                                >
+                                <div key={b.path} className="backup-item">
                                     <div style={{ minWidth: 0 }}>
-                                        <div
-                                            className="code"
-                                            style={{
-                                                fontSize: 12,
-                                                overflow: "hidden",
-                                                textOverflow: "ellipsis",
-                                                whiteSpace: "nowrap",
-                                            }}
-                                        >
+                                        <div className="code backup-item-name">
                                             {b.name}
                                         </div>
                                         <div className="row-desc">
@@ -2294,6 +2369,7 @@ function DownloadSettings({
                     desc={t("sys_speed_limit_desc")}
                     value={cfg.speed_limit_mb}
                     min={0}
+                    unit="MB/s"
                     onCommit={(v) => update("gui", "speed_limit_mb", v)}
                 />
                 <div className="settings-note">{t("sys_download_note")}</div>
@@ -2320,8 +2396,6 @@ function SystemSection({
     onAutostart,
     display,
     onDisplayChange,
-    customIconUrl,
-    onCustomIconChange,
     addToast,
     onAbout,
     onOpenOnboarding,
@@ -2333,8 +2407,6 @@ function SystemSection({
     onAutostart: (v: boolean) => void;
     display: DisplaySettings;
     onDisplayChange: (patch: Partial<DisplaySettings>) => void;
-    customIconUrl: string | null;
-    onCustomIconChange: (url: string | null) => void;
     addToast: (msg: string, err?: boolean) => void;
     onAbout: () => void;
     onOpenOnboarding: () => void;
@@ -2468,7 +2540,7 @@ function SystemSection({
                 {t("sys_appearance")}
             </div>
             <div className="settings-group">
-                <SelectRow
+                <SegmentedRow
                     label={t("sys_theme")}
                     desc={t("sys_theme_desc")}
                     value={display.theme}
@@ -2483,24 +2555,81 @@ function SystemSection({
                     label={t("sys_ui_style")}
                     desc={t("sys_ui_style_desc")}
                     value={display.uiStyle ?? "kiseki"}
+                    minWidth={195}
                     options={[
-                        { value: "kiseki", label: t("sys_ui_style_kiseki") },
-                        { value: "classic", label: t("sys_ui_style_classic") },
-                        { value: "charcoal", label: t("sys_ui_style_charcoal") },
-                        { value: "slate", label: t("sys_ui_style_slate") },
-                        { value: "vesper", label: "Vesper" },
-                        { value: "github-dark", label: "GitHub Dark" },
-                        { value: "vscode", label: "VS Code Dark+" },
-                        { value: "one-dark", label: "One Dark Pro" },
-                        { value: "tokyo-night", label: "Tokyo Night" },
-                        { value: "catppuccin", label: "Catppuccin Mocha" },
-                        { value: "dracula", label: "Dracula" },
-                        { value: "everforest", label: "Everforest" },
-                        { value: "nord", label: "Nord" },
+                        {
+                            value: "kiseki",
+                            label: t("sys_ui_style_kiseki"),
+                            swatch: ["#10100f", "#f7f6f1"],
+                        },
+                        {
+                            value: "classic",
+                            label: t("sys_ui_style_classic"),
+                            swatch: ["#0d0d0f", "#f8f8f8"],
+                        },
+                        {
+                            value: "charcoal",
+                            label: t("sys_ui_style_charcoal"),
+                            swatch: ["#18181b", "#f4f4f3"],
+                        },
+                        {
+                            value: "slate",
+                            label: t("sys_ui_style_slate"),
+                            swatch: ["#191d26", "#f3f5f8"],
+                        },
+                        {
+                            value: "vesper",
+                            label: "Vesper",
+                            swatch: ["#101010", "#f8f6f2"],
+                        },
+                        {
+                            value: "github-dark",
+                            label: "GitHub",
+                            swatch: ["#0d1117", "#ffffff"],
+                        },
+                        {
+                            value: "vscode",
+                            label: "VS Code",
+                            swatch: ["#1e1e1e", "#f8f8f8"],
+                        },
+                        {
+                            value: "one-dark",
+                            label: "One Dark Pro",
+                            swatch: ["#282c34", "#f8f9fb"],
+                        },
+                        {
+                            value: "tokyo-night",
+                            label: "Tokyo Night",
+                            swatch: ["#1a1b26", "#f3f4f8"],
+                        },
+                        {
+                            value: "catppuccin",
+                            label: "Catppuccin",
+                            swatch: ["#1e1e2e", "#eff1f5"],
+                        },
+                        {
+                            value: "dracula",
+                            label: "Dracula",
+                            swatch: ["#282a36", "#f8f7fb"],
+                        },
+                        {
+                            value: "everforest",
+                            label: "Everforest",
+                            swatch: ["#2d353b", "#f7f4e8"],
+                        },
+                        {
+                            value: "nord",
+                            label: "Nord",
+                            swatch: ["#2e3440", "#eceff4"],
+                        },
                     ]}
                     onChange={(v) => onDisplayChange({ uiStyle: v as UiStyle })}
                 />
-                <SelectRow
+                <AccentColorRow
+                    value={display.accentColor ?? ""}
+                    onChange={(hex) => onDisplayChange({ accentColor: hex })}
+                />
+                <SegmentedRow
                     label={t("sys_nav_style")}
                     desc={t("sys_nav_style_desc")}
                     value={display.navStyle ?? "boxed"}
@@ -2512,7 +2641,7 @@ function SystemSection({
                         onDisplayChange({ navStyle: v as DisplaySettings["navStyle"] })
                     }
                 />
-                <SelectRow
+                <SegmentedRow
                     label={t("sys_bg_atmos")}
                     desc={t("sys_bg_atmos_desc")}
                     value={display.bgAtmos ?? "none"}
@@ -2525,7 +2654,7 @@ function SystemSection({
                         onDisplayChange({ bgAtmos: v as DisplaySettings["bgAtmos"] })
                     }
                 />
-                <SelectRow
+                <SegmentedRow
                     label={t("sys_motion_level")}
                     desc={t("sys_motion_level_desc")}
                     value={display.motionLevel ?? "flow10"}
@@ -2553,24 +2682,6 @@ function SystemSection({
                     options={LANG_OPTIONS}
                     onChange={(v) => onDisplayChange({ lang: v as LangMode })}
                 />
-                <ToggleRow
-                    label={t("sys_brand_logo")}
-                    desc={t("sys_brand_logo_desc")}
-                    checked={display.showBrandLogo ?? true}
-                    onChange={(v) => onDisplayChange({ showBrandLogo: v })}
-                />
-                <CustomIconRow
-                    iconUrl={customIconUrl}
-                    onChange={onCustomIconChange}
-                    addToast={addToast}
-                />
-                <InputRow
-                    label={t("sys_brand_name")}
-                    desc={t("sys_brand_name_desc")}
-                    value={display.customBrandName ?? ""}
-                    placeholder={t("app_name")}
-                    onCommit={(v) => onDisplayChange({ customBrandName: v.trim() })}
-                />
             </div>
 
             {/* Recent sync history */}
@@ -2582,14 +2693,16 @@ function SystemSection({
                     checked={cfg.persist_recent_syncs ?? true}
                     onChange={(v) => update("gui", "persist_recent_syncs", v)}
                 />
-                <NumberRow
-                    label={t("sys_recent_sync_limit")}
-                    desc={t("sys_recent_sync_limit_desc")}
-                    value={cfg.recent_sync_limit ?? 100}
-                    min={0}
-                    disabled={!(cfg.persist_recent_syncs ?? true)}
-                    onCommit={(v) => update("gui", "recent_sync_limit", v)}
-                />
+                {(cfg.persist_recent_syncs ?? true) && (
+                    <NumberRow
+                        label={t("sys_recent_sync_limit")}
+                        desc={t("sys_recent_sync_limit_desc")}
+                        value={cfg.recent_sync_limit ?? 100}
+                        min={0}
+                        unit={t("unit_items")}
+                        onCommit={(v) => update("gui", "recent_sync_limit", v)}
+                    />
+                )}
             </div>
 
             {/* Display */}
@@ -2796,6 +2909,7 @@ function SystemSection({
                     value={cfg.log_max_size_mb}
                     min={LOG_MAX_SIZE_MIN}
                     max={LOG_MAX_SIZE_MAX}
+                    unit="MB"
                     onCommit={(v) => update("dev", "log_max_size_mb", v)}
                     onClamp={(bound) =>
                         addToast(
@@ -2811,6 +2925,7 @@ function SystemSection({
                     value={cfg.log_max_files}
                     min={1}
                     max={LOG_MAX_FILES_MAX}
+                    unit={t("unit_files")}
                     onCommit={(v) => update("dev", "log_max_files", v)}
                     onClamp={(bound) => {
                         if (bound === "max") addToast(t("sys_log_max_files_capped"));
@@ -3972,6 +4087,14 @@ function BangumiSection({
                     checked={cfg.bangumi_enabled}
                     onChange={(v) => update("bangumi", "enabled", v)}
                 />
+                <InputRow
+                    label={t("sys_bangumi_user")}
+                    desc={t("sys_bangumi_user_desc")}
+                    value={cfg.bangumi_username}
+                    placeholder={t("sys_bangumi_user_placeholder")}
+                    mono
+                    onCommit={(v) => update("bangumi", "username", v)}
+                />
                 <BangumiTokenRow
                     label={t("sys_bangumi_token")}
                     desc={tokenDesc}
@@ -3983,40 +4106,19 @@ function BangumiSection({
                     onTest={() => void auth.doTest()}
                     onRefresh={() => void auth.onRefreshClick()}
                 />
-                <TagListRow
-                    label={t("sys_bangumi_host")}
-                    desc={t("sys_bangumi_host_desc")}
-                    tags={parseHostList(cfg.bangumi_enable_host)}
+                <HostScopeRow
+                    label={t("sync_host_scope")}
+                    desc={t("sync_host_scope_desc")}
+                    customLabel={t("sys_bangumi_host")}
+                    customDesc={t("sys_bangumi_host_desc")}
+                    rawHost={cfg.bangumi_enable_host}
                     placeholder={t("sys_bangumi_host_placeholder")}
-                    onAdd={(tag) =>
-                        update(
-                            "bangumi",
-                            "enable_host",
-                            [...parseHostList(cfg.bangumi_enable_host), tag].join(", "),
-                        )
-                    }
-                    onRemove={(i) =>
-                        update(
-                            "bangumi",
-                            "enable_host",
-                            parseHostList(cfg.bangumi_enable_host)
-                                .filter((_, j) => j !== i)
-                                .join(", "),
-                        )
-                    }
+                    onCommit={(next) => update("bangumi", "enable_host", next)}
                 />
             </div>
 
             <div className="sec-k">{t("bgm_group_sync")}</div>
             <div className="settings-group">
-                <InputRow
-                    label={t("sys_bangumi_user")}
-                    desc={t("sys_bangumi_user_desc")}
-                    value={cfg.bangumi_username}
-                    placeholder={t("sys_bangumi_user_placeholder")}
-                    mono
-                    onCommit={(v) => update("bangumi", "username", v)}
-                />
                 <ToggleRow
                     label={t("sys_bangumi_private")}
                     desc={t("sys_bangumi_private_desc")}
@@ -4065,16 +4167,20 @@ function BangumiSection({
                     checked={cfg.bangumi_allow_duplicate}
                     onChange={(v) => update("bangumi", "allow_duplicate", v)}
                 />
-                <NumberRow
-                    label={t("sys_bangumi_dup_throttle")}
-                    desc={t("sys_bangumi_dup_throttle_desc")}
-                    value={cfg.bangumi_duplicate_throttle_secs}
-                    min={DUP_THROTTLE_MIN}
-                    max={DUP_THROTTLE_MAX}
-                    disabled={!cfg.bangumi_allow_duplicate}
-                    onCommit={(v) => update("bangumi", "duplicate_throttle_secs", v)}
-                    onClamp={() => addToast(t("sys_bangumi_dup_throttle_invalid"), true)}
-                />
+                {cfg.bangumi_allow_duplicate && (
+                    <NumberRow
+                        label={t("sys_bangumi_dup_throttle")}
+                        desc={t("sys_bangumi_dup_throttle_desc")}
+                        value={cfg.bangumi_duplicate_throttle_secs}
+                        min={DUP_THROTTLE_MIN}
+                        max={DUP_THROTTLE_MAX}
+                        unit="s"
+                        onCommit={(v) => update("bangumi", "duplicate_throttle_secs", v)}
+                        onClamp={() =>
+                            addToast(t("sys_bangumi_dup_throttle_invalid"), true)
+                        }
+                    />
+                )}
             </div>
 
             <div className="sec-k">{t("bgm_group_mapping")}</div>
@@ -4138,6 +4244,13 @@ const TMDB_EXAMPLE_KEY = "C2ZNPRRG8GPQXMKB9MUOHO2NWIPPLJSJ";
 
 // ── Trakt ──────────────────────────────────────────────────────────────────────
 
+interface TraktPendingAuth {
+    user_code: string;
+    verification_url: string;
+    activation_url: string;
+    expires_at_ms: number;
+}
+
 /** Account/credential status reported by `get_trakt_account_status`. */
 interface TraktAccountStatus {
     has_builtin_client_id: boolean;
@@ -4145,6 +4258,7 @@ interface TraktAccountStatus {
     has_effective_client_id: boolean;
     authorized: boolean;
     username: string | null;
+    pending_auth?: TraktPendingAuth | null;
 }
 
 /** Payload returned by `start_trakt_device_auth`. */
@@ -4265,6 +4379,16 @@ function TraktSection({
             } else {
                 writeCachedTraktUsername(null);
                 setCachedUsername(null);
+            }
+            // Re-authorizing an already connected account keeps `authorized: true`
+            // while a new device flow is active, so pending_auth restoration must
+            // stay independent of `status.authorized`.
+            if (status.pending_auth) {
+                setAwaiting(true);
+                setDeviceCode(status.pending_auth.user_code);
+            } else {
+                setAwaiting(false);
+                setDeviceCode(null);
             }
             // No compile-time built-in Client ID: surface the manual fields.
             if (!status.has_builtin_client_id) setAdvancedOpen(true);
@@ -4504,37 +4628,29 @@ function TraktSection({
                     checked={cfg.trakt_enabled}
                     onChange={(v) => update("trakt", "enabled", v)}
                 />
-                <TagListRow
-                    label={t("sys_trakt_host")}
-                    desc={t("sys_trakt_host_desc")}
-                    tags={parseHostList(cfg.trakt_enable_host)}
+                <HostScopeRow
+                    label={t("sync_host_scope")}
+                    desc={t("sync_host_scope_desc")}
+                    customLabel={t("sys_trakt_host")}
+                    customDesc={t("sys_trakt_host_desc")}
+                    rawHost={cfg.trakt_enable_host}
                     placeholder={t("sys_trakt_host_placeholder")}
-                    onAdd={(tag) =>
-                        update(
-                            "trakt",
-                            "enable_host",
-                            [...parseHostList(cfg.trakt_enable_host), tag].join(", "),
-                        )
-                    }
-                    onRemove={(i) =>
-                        update(
-                            "trakt",
-                            "enable_host",
-                            parseHostList(cfg.trakt_enable_host)
-                                .filter((_, j) => j !== i)
-                                .join(", "),
-                        )
-                    }
+                    onCommit={(next) => update("trakt", "enable_host", next)}
                 />
 
                 {awaiting && deviceCode && (
-                    <button
-                        type="button"
-                        className="btn-text dim trakt-code-hint"
-                        onClick={() => void copyCode()}
-                    >
-                        {t("trakt_login_code_hint", { code: deviceCode })}
-                    </button>
+                    <div className="trakt-await-meta">
+                        <button
+                            type="button"
+                            className="btn-text dim trakt-code-hint"
+                            onClick={() => void copyCode()}
+                        >
+                            {t("trakt_login_code_hint", { code: deviceCode })}
+                        </button>
+                        <div className="settings-note trakt-limit-note">
+                            {t("trakt_limit_hint")}
+                        </div>
+                    </div>
                 )}
 
                 {acct?.using_custom_client_id && (
@@ -4581,16 +4697,20 @@ function TraktSection({
                     checked={cfg.trakt_allow_duplicate}
                     onChange={(v) => update("trakt", "allow_duplicate", v)}
                 />
-                <NumberRow
-                    label={t("sys_trakt_dup_throttle")}
-                    desc={t("sys_trakt_dup_throttle_desc")}
-                    value={cfg.trakt_duplicate_throttle_secs}
-                    min={DUP_THROTTLE_MIN}
-                    max={DUP_THROTTLE_MAX}
-                    disabled={!cfg.trakt_allow_duplicate}
-                    onCommit={(v) => update("trakt", "duplicate_throttle_secs", v)}
-                    onClamp={() => addToast(t("sys_trakt_dup_throttle_invalid"), true)}
-                />
+                {cfg.trakt_allow_duplicate && (
+                    <NumberRow
+                        label={t("sys_trakt_dup_throttle")}
+                        desc={t("sys_trakt_dup_throttle_desc")}
+                        value={cfg.trakt_duplicate_throttle_secs}
+                        min={DUP_THROTTLE_MIN}
+                        max={DUP_THROTTLE_MAX}
+                        unit="s"
+                        onCommit={(v) => update("trakt", "duplicate_throttle_secs", v)}
+                        onClamp={() =>
+                            addToast(t("sys_trakt_dup_throttle_invalid"), true)
+                        }
+                    />
+                )}
             </div>
 
             {/* Advanced: custom Trakt API application */}

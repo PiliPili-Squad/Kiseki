@@ -586,15 +586,15 @@ export const en: typeof zhCN = {
     ov_diag_copy_tip: "Copy a sanitized diagnostic snapshot for bug reports",
     ov_diag_copied: "Diagnostic copied",
     ov_diag_copy_failed: "Failed to copy diagnostic",
-    ov_empty_stopped_title: "Local service stopped",
+    ov_empty_stopped_title: "Local service paused",
     ov_empty_stopped_sub:
         "Click the Kiseki icon in the top-left corner to start the local service again.",
     ov_empty_waiting_title: "Waiting for your trail",
     ov_empty_waiting_sub:
-        "Start playing on Emby or Jellyfin in your browser and sync records will quietly gather here.",
-    ov_empty_ready_title: "Local bridge ready",
+        "Start playing on Emby or Jellyfin in your browser and sync entries will appear here.",
+    ov_empty_ready_title: "Ready locally",
     ov_empty_ready_sub:
-        "No sync service is enabled, so Kiseki simply hands browser playback to your local player.",
+        "Press play in your browser to hand off directly to your local player.",
     ov_empty_ready_cta: "Enable Bangumi / Trakt sync →",
     logs_diag_copy: "Copy recent failure diagnostic",
     logs_diag_copy_tip:
@@ -683,4 +683,41 @@ export const en: typeof zhCN = {
     bgm_group_advanced: "Advanced",
     trakt_not_connected_title: "Trakt account not connected",
     trakt_not_connected_desc: "Sign in to sync your viewing history automatically",
+
+    // Phase 10 visual polish & modernized settings
+    sys_accent_color: "Accent Color",
+    sys_accent_color_desc:
+        "Monochrome ink by default, or pick any tint from the palette for active controls",
+    accent_mono: "Monochrome (default)",
+    accent_lavender: "Lavender",
+    accent_rose: "Rose",
+    accent_cobalt: "Cobalt",
+    accent_amber: "Amber",
+    accent_teal: "Teal",
+    accent_coral: "Coral",
+    accent_custom: "Custom color",
+    sync_host_scope: "Active Servers",
+    sync_host_scope_desc:
+        "Applies to all Emby / Jellyfin servers by default, or restrict to specific domains",
+    sync_host_scope_all: "All servers",
+    sync_host_scope_custom: "Specific domains",
+    vp_filter_empty: "Not configured",
+    vp_filter_edit: "Edit rule",
+    unit_eps: "eps",
+    unit_items: "items",
+    unit_files: "files",
+    trakt_limit_hint:
+        "If Trakt says you hit the connected-apps limit, revoke an old app under Trakt Connected Apps and try again.",
+    onboarding_bgm_configured: "Configured",
+    onboarding_bgm_collapse: "Hide",
+    onboarding_bgm_edit: "Edit",
+    onboarding_bgm_get_token: "Get Access Token ↗",
+    onboarding_bgm_save: "Save & Enable",
+    onboarding_bgm_saved: "Bangumi sync saved and enabled",
+    onboarding_bgm_token_required: "Please enter a Bangumi Access Token first",
+    ov_addr_copied: "Copied {addr}",
+    ov_copy_addr_tip: "Click to copy {addr}",
+    ov_unmatched_short: "Unmatched",
+    ov_search_in_bgm: "Search “{title}” on Bangumi",
+    logs_latest: "↓ Latest",
 };

@@ -1227,7 +1227,7 @@ fn create_main_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
 
     // Default to the opaque classic dark shell on startup; the frontend syncs
     // the user's saved `uiStyle` via `set_window_visual_style` once mounted.
-    apply_window_material(&window, "classic");
+    apply_window_material(&window, "classic", None);
 
     Some(window)
 }
@@ -1496,25 +1496,53 @@ fn persist_window_state(window: &tauri::Window) {
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-fn apply_window_material(window: &tauri::WebviewWindow, style: &str) {
+fn window_material_color(style: &str, light: bool) -> tauri::window::Color {
+    if light {
+        match style {
+            "kiseki" => tauri::window::Color(247, 246, 241, 255),
+            "classic" => tauri::window::Color(248, 248, 248, 255),
+            "charcoal" => tauri::window::Color(244, 244, 243, 255),
+            "slate" => tauri::window::Color(243, 245, 248, 255),
+            "vesper" => tauri::window::Color(248, 246, 242, 255),
+            "github-dark" => tauri::window::Color(255, 255, 255, 255),
+            "vscode" => tauri::window::Color(248, 248, 248, 255),
+            "one-dark" => tauri::window::Color(248, 249, 251, 255),
+            "tokyo-night" => tauri::window::Color(243, 244, 248, 255),
+            "catppuccin" => tauri::window::Color(239, 241, 245, 255),
+            "dracula" => tauri::window::Color(248, 247, 251, 255),
+            "everforest" => tauri::window::Color(247, 244, 232, 255),
+            "nord" => tauri::window::Color(236, 239, 244, 255),
+            _ => tauri::window::Color(248, 248, 248, 255),
+        }
+    } else {
+        match style {
+            "kiseki" => tauri::window::Color(16, 16, 15, 255),
+            "charcoal" => tauri::window::Color(24, 24, 27, 255),
+            "slate" => tauri::window::Color(25, 29, 38, 255),
+            "vesper" => tauri::window::Color(16, 16, 16, 255),
+            "github-dark" => tauri::window::Color(13, 17, 23, 255),
+            "vscode" => tauri::window::Color(30, 30, 30, 255),
+            "one-dark" => tauri::window::Color(40, 44, 52, 255),
+            "tokyo-night" => tauri::window::Color(26, 27, 38, 255),
+            "catppuccin" => tauri::window::Color(30, 30, 46, 255),
+            "dracula" => tauri::window::Color(40, 42, 54, 255),
+            "everforest" => tauri::window::Color(45, 53, 59, 255),
+            "nord" => tauri::window::Color(46, 52, 64, 255),
+            _ => tauri::window::Color(13, 13, 15, 255),
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn apply_window_material(
+    window: &tauri::WebviewWindow,
+    style: &str,
+    mode: Option<&str>,
+) {
     // Keep the native window opaque (alpha = 255) on all styles so WebView2
     // stays on its opaque compositing fast path; sync the base color to match
     // the active flat theme.
-    let color = match style {
-        "kiseki" => tauri::window::Color(16, 16, 15, 255),
-        "charcoal" => tauri::window::Color(24, 24, 27, 255),
-        "slate" => tauri::window::Color(25, 29, 38, 255),
-        "vesper" => tauri::window::Color(16, 16, 16, 255),
-        "github-dark" => tauri::window::Color(13, 17, 23, 255),
-        "vscode" => tauri::window::Color(30, 30, 30, 255),
-        "one-dark" => tauri::window::Color(40, 44, 52, 255),
-        "tokyo-night" => tauri::window::Color(26, 27, 38, 255),
-        "catppuccin" => tauri::window::Color(30, 30, 46, 255),
-        "dracula" => tauri::window::Color(40, 42, 54, 255),
-        "everforest" => tauri::window::Color(45, 53, 59, 255),
-        "nord" => tauri::window::Color(46, 52, 64, 255),
-        _ => tauri::window::Color(13, 13, 15, 255),
-    };
+    let color = window_material_color(style, mode == Some("light"));
     if let Err(e) = window.set_background_color(Some(color)) {
         eprintln!("[etlp] opaque background: {e}");
     }
@@ -1531,11 +1559,22 @@ fn apply_window_frame(window: &tauri::WebviewWindow) {
 fn apply_window_frame(_window: &tauri::WebviewWindow) {}
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn apply_window_material(_window: &tauri::WebviewWindow, _style: &str) {}
+fn apply_window_material(
+    _window: &tauri::WebviewWindow,
+    _style: &str,
+    _mode: Option<&str>,
+) {
+}
 
 #[tauri::command]
-fn set_window_visual_style(window: tauri::WebviewWindow, style: String) {
-    apply_window_material(&window, &style);
+fn set_window_visual_style(
+    app: tauri::AppHandle,
+    style: String,
+    mode: Option<String>,
+) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        apply_window_material(&window, &style, mode.as_deref());
+    }
 }
 
 // ── Windows UAC elevation ─────────────────────────────────────────────────────

@@ -523,7 +523,7 @@ impl Default for TraktSection {
             client_secret: String::new(),
             user_name: String::new(),
             redirect_uri: default_redirect_uri(),
-            enable_host: String::new(),
+            enable_host: ".".to_owned(),
             allow_duplicate: false,
             duplicate_throttle_secs: DEFAULT_DUPLICATE_THROTTLE_SECS,
         }
@@ -1187,6 +1187,25 @@ speed_dummy = 1.5
         );
         let cfg = Config::load_from_dir(dir.path()).expect("load");
         assert!(cfg.bangumi.enable_host.is_empty());
+    }
+
+    #[test]
+    fn trakt_enable_host_defaults_to_dot() {
+        assert_eq!(TraktSection::default().enable_host, ".");
+    }
+
+    #[test]
+    fn trakt_enable_host_empty_disables()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        write_config(
+            dir.path(),
+            "config.toml",
+            "[trakt]\nenable_host = \"\"\n",
+        );
+        let cfg = Config::load_from_dir(dir.path())?;
+        assert_eq!(cfg.trakt.enable_host, "");
+        Ok(())
     }
 
     #[test]

@@ -25,6 +25,23 @@ export type BgAtmos = "none" | "corners" | "mist";
 /** Motion level for the logo track + view transitions. */
 export type MotionLevel = "flow10" | "instant" | "static";
 
+/** Curated non-intrusive accent presets (monochrome "" is Kiseki default). */
+export interface AccentPreset {
+    id: string;
+    hex: string;
+    labelKey: string;
+}
+
+export const ACCENT_PRESETS: readonly AccentPreset[] = [
+    { id: "mono", hex: "", labelKey: "accent_mono" },
+    { id: "lavender", hex: "#9880d6", labelKey: "accent_lavender" },
+    { id: "rose", hex: "#e08c99", labelKey: "accent_rose" },
+    { id: "cobalt", hex: "#5b8def", labelKey: "accent_cobalt" },
+    { id: "amber", hex: "#d4975a", labelKey: "accent_amber" },
+    { id: "teal", hex: "#5ba893", labelKey: "accent_teal" },
+    { id: "coral", hex: "#c97867", labelKey: "accent_coral" },
+];
+
 const VALID_UI_STYLES: ReadonlySet<string> = new Set<UiStyle>([
     "kiseki",
     "classic",
@@ -49,12 +66,13 @@ const VALID_MOTION_LEVELS: ReadonlySet<string> = new Set<MotionLevel>([
     "static",
 ]);
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
 function normalizeUiStyle(value: unknown): UiStyle {
     if (value === "glass") return "slate";
     if (typeof value === "string" && VALID_UI_STYLES.has(value)) {
         return value as UiStyle;
     }
-    // Missing/invalid saved values land on the brand-native style.
     return "kiseki";
 }
 
@@ -78,6 +96,25 @@ function normalizeMotionLevel(value: unknown): MotionLevel {
     }
     return "flow10";
 }
+
+export function normalizeAccentColor(value: unknown): string {
+    if (typeof value !== "string") return "";
+    const trimmed = value.trim().toLowerCase();
+    if (!trimmed) return "";
+    return HEX_COLOR_RE.test(trimmed) ? trimmed : "";
+}
+
+/** Pick dark or light contrasting ink over a hex accent color. */
+function contrastInkForHex(hex: string): string {
+    const r = parseInt(hex.slice(1, 3), 16) / 255;
+    const g = parseInt(hex.slice(3, 5), 16) / 255;
+    const b = parseInt(hex.slice(5, 7), 16) / 255;
+    const toLin = (c: number) =>
+        c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    const luminance = 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+    return luminance > 0.179 ? "#10100f" : "#ffffff";
+}
+
 export type LangMode =
     | "system"
     | "zh-CN"
@@ -144,12 +181,12 @@ export function isRTL(lang: LangMode): boolean {
 export interface DisplaySettings {
     theme: ThemeMode;
     uiStyle: UiStyle;
+    /** User-chosen hex accent (`""` = monochrome Kiseki default). */
+    accentColor: string;
     lang: LangMode;
     fontSize: number;
     zoom: number;
     fontFamily: string;
-    showBrandLogo: boolean;
-    customBrandName: string;
     materialBlur: number;
     liveBackdropBlur: boolean;
     /** Topbar primary-navigation pill style (`boxed` capsule or `flat`). */
@@ -168,12 +205,11 @@ export function defaultDisplay(): DisplaySettings {
     return {
         theme: "system",
         uiStyle: "kiseki",
+        accentColor: "",
         lang: "system",
         fontSize: 13,
         zoom: 1,
         fontFamily: "",
-        showBrandLogo: true,
-        customBrandName: "",
         materialBlur: 9,
         liveBackdropBlur: false,
         navStyle: "boxed",
@@ -202,14 +238,12 @@ export function loadDisplay(): DisplaySettings {
     try {
         const raw = localStorage.getItem("etlp-display");
         if (raw) {
-            // Retired keys left behind by older builds (`accentColor`,
-            // `accentSidebarActive`, `materialOpacity`, …) are simply never
-            // read back — only the fields listed below are picked.
             const parsed = JSON.parse(raw) as Partial<DisplaySettings>;
             const base = defaultDisplay();
             const loaded: DisplaySettings = {
                 theme: parsed.theme ?? base.theme,
                 uiStyle: normalizeUiStyle(parsed.uiStyle),
+                accentColor: normalizeAccentColor(parsed.accentColor),
                 lang: parsed.lang ?? base.lang,
                 fontSize: parsed.fontSize ?? base.fontSize,
                 zoom: parsed.zoom ?? base.zoom,
@@ -217,11 +251,6 @@ export function loadDisplay(): DisplaySettings {
                     typeof parsed.fontFamily === "string"
                         ? parsed.fontFamily
                         : base.fontFamily,
-                showBrandLogo: parsed.showBrandLogo !== false,
-                customBrandName:
-                    typeof parsed.customBrandName === "string"
-                        ? parsed.customBrandName
-                        : "",
                 materialBlur: clampNumber(parsed.materialBlur, 0, 18, 9),
                 liveBackdropBlur: parsed.liveBackdropBlur === true,
                 navStyle: normalizeNavStyle(parsed.navStyle),
@@ -231,11 +260,11 @@ export function loadDisplay(): DisplaySettings {
                 centerNav: false,
             };
             if (!forcedResetDone) {
-                // One-time upgrade migration: every existing display record is
-                // reset to the new brand default once, regardless of the old
-                // saved uiStyle. The marker ensures a later manual style choice
-                // is preserved on subsequent launches.
+                // One-time upgrade migration: reset to brand default kiseki and
+                // monochrome ink once so legacy green accents / old styles don't
+                // stick unintentionally.
                 loaded.uiStyle = "kiseki";
+                loaded.accentColor = "";
                 try {
                     localStorage.setItem("etlp-display", JSON.stringify(loaded));
                     localStorage.setItem(UI_STYLE_FORCED_RESET_KEY, "1");
@@ -247,8 +276,6 @@ export function loadDisplay(): DisplaySettings {
         }
         if (!forcedResetDone) {
             try {
-                // Fresh installs start on kiseki; mark the migration handled so
-                // a future manual style selection is not force-reset later.
                 localStorage.setItem(UI_STYLE_FORCED_RESET_KEY, "1");
             } catch {
                 /* ignore */
@@ -295,29 +322,23 @@ export function applyDisplay(s: DisplaySettings) {
     const mode = resolveThemeMode(s.theme);
     const uiStyle = normalizeUiStyle(s.uiStyle);
     const motionLevel = normalizeMotionLevel(s.motionLevel);
+    const accent = normalizeAccentColor(s.accentColor);
 
-    // `data-theme` / `data-mode` drive the token blocks; `data-style` carries the
-    // brand palette (with `data-ui-style` kept as the legacy attribute name).
     root.setAttribute("data-theme", mode);
     root.setAttribute("data-mode", mode);
     root.setAttribute("data-style", uiStyle);
     root.setAttribute("data-ui-style", uiStyle);
     root.setAttribute("data-nav", normalizeNavStyle(s.navStyle));
     root.setAttribute("data-bg", normalizeBgAtmos(s.bgAtmos));
-    // System reduced-motion always wins over the stored motion level.
     root.setAttribute("data-orbit", prefersReducedMotion() ? "static" : motionLevel);
     root.setAttribute("data-addr", s.showTopbarStatus === true ? "full" : "none");
     root.setAttribute("dir", isRTL(s.lang) ? "rtl" : "ltr");
 
-    // Native webview zoom is applied from App.tsx. Keeping CSS zoom off avoids
-    // scroll invalidation bugs in scaled WebView layouts.
     const effectiveZoom = displayZoomFactor(s);
     root.style.setProperty("--base-font-size", `${s.fontSize}px`);
     root.style.removeProperty("--app-zoom");
     root.style.setProperty("--material-blur", `${s.materialBlur}px`);
 
-    // Leaving `--app-font` unset falls through to the brand font stack; an
-    // explicit user pick overrides it.
     const fontCss = s.fontFamily ? `"${s.fontFamily}"` : "";
     if (fontCss) {
         root.style.setProperty("--app-font", fontCss);
@@ -325,8 +346,23 @@ export function applyDisplay(s: DisplaySettings) {
         root.style.removeProperty("--app-font");
     }
 
-    // Kiseki is strictly monochrome: `--accent` / `--accent-soft` come straight
-    // from the CSS token blocks, so no per-theme hue is written from JS.
+    if (accent) {
+        root.setAttribute("data-accent", "custom");
+        root.style.setProperty("--accent", accent);
+        root.style.setProperty("--accent-fg", contrastInkForHex(accent));
+        root.style.setProperty(
+            "--accent-soft",
+            `color-mix(in srgb, ${accent} 16%, transparent)`,
+        );
+        root.style.setProperty("--toggle-on", accent);
+    } else {
+        root.removeAttribute("data-accent");
+        root.style.removeProperty("--accent");
+        root.style.removeProperty("--accent-fg");
+        root.style.removeProperty("--accent-soft");
+        root.style.removeProperty("--toggle-on");
+    }
+
     root.removeAttribute("data-center-nav");
 
     const computed = getComputedStyle(root);
@@ -337,6 +373,6 @@ export function applyDisplay(s: DisplaySettings) {
             `| size: ${s.fontSize}px, zoom: ${s.zoom} ` +
             `→ effective: ${effectiveZoom.toFixed(3)} ` +
             `| lang: ${s.lang} (rtl=${isRTL(s.lang)}) ` +
-            `| style: ${uiStyle}, mode: ${mode}`,
+            `| style: ${uiStyle}, mode: ${mode}, accent: ${accent || "mono"}`,
     );
 }
