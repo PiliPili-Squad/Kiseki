@@ -1530,32 +1530,19 @@ export default function Overview({
                                             }${isLocalOnly ? " is-local-only" : ""}`}
                                             key={rec.id}
                                             tabIndex={hasLink ? undefined : 0}
-                                            onMouseEnter={
-                                                hasLink
-                                                    ? (e) =>
-                                                          showHoverTip(
-                                                              e.currentTarget,
-                                                              tipPrimary,
-                                                          )
-                                                    : undefined
-                                            }
-                                            onMouseLeave={
-                                                hasLink
-                                                    ? (e) => hideHoverTip(e.currentTarget)
-                                                    : undefined
-                                            }
                                             onFocus={
                                                 hasLink
-                                                    ? (e) =>
+                                                    ? undefined
+                                                    : (e) =>
                                                           showFocusTip(
                                                               e.currentTarget,
                                                               tipPrimary,
                                                           )
-                                                    : undefined
                                             }
                                             onBlur={
                                                 hasLink
-                                                    ? (e) => {
+                                                    ? undefined
+                                                    : (e) => {
                                                           const row = e.currentTarget;
                                                           const next =
                                                               e.relatedTarget as Node | null;
@@ -1566,7 +1553,6 @@ export default function Overview({
                                                               hideFocusTip(row);
                                                           }
                                                       }
-                                                    : undefined
                                             }
                                         >
                                             <div className="tl-time">{clock}</div>
@@ -1576,6 +1562,44 @@ export default function Overview({
                                                         type="button"
                                                         className="tl-node-btn"
                                                         aria-label={jumpAriaLabel}
+                                                        onMouseEnter={(e) => {
+                                                            const row =
+                                                                e.currentTarget.closest<HTMLDivElement>(
+                                                                    ".tl-row",
+                                                                );
+                                                            if (row) {
+                                                                showHoverTip(
+                                                                    row,
+                                                                    tipPrimary,
+                                                                );
+                                                            }
+                                                        }}
+                                                        onMouseLeave={(e) => {
+                                                            const row =
+                                                                e.currentTarget.closest<HTMLDivElement>(
+                                                                    ".tl-row",
+                                                                );
+                                                            if (row) hideHoverTip(row);
+                                                        }}
+                                                        onFocus={(e) => {
+                                                            const row =
+                                                                e.currentTarget.closest<HTMLDivElement>(
+                                                                    ".tl-row",
+                                                                );
+                                                            if (row) {
+                                                                showFocusTip(
+                                                                    row,
+                                                                    tipPrimary,
+                                                                );
+                                                            }
+                                                        }}
+                                                        onBlur={(e) => {
+                                                            const row =
+                                                                e.currentTarget.closest<HTMLDivElement>(
+                                                                    ".tl-row",
+                                                                );
+                                                            if (row) hideFocusTip(row);
+                                                        }}
                                                         onClick={() =>
                                                             void handleOpenUrl(webUrl)
                                                         }
@@ -1595,24 +1619,9 @@ export default function Overview({
                                             <div className="tl-main">
                                                 <div className="tl-top">
                                                     <div className="tl-title-wrap">
-                                                        {hasLink ? (
-                                                            <button
-                                                                type="button"
-                                                                className="tl-title tl-title-btn"
-                                                                aria-label={jumpAriaLabel}
-                                                                onClick={() =>
-                                                                    void handleOpenUrl(
-                                                                        webUrl,
-                                                                    )
-                                                                }
-                                                            >
-                                                                {baseTitle}
-                                                            </button>
-                                                        ) : (
-                                                            <span className="tl-title">
-                                                                {baseTitle}
-                                                            </span>
-                                                        )}
+                                                        <span className="tl-title">
+                                                            {baseTitle}
+                                                        </span>
                                                         {epChip && showBackfillPill ? (
                                                             <span className="ep-compound">
                                                                 <span className="ep-c-left">
