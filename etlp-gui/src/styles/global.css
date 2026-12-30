@@ -1148,7 +1148,10 @@ body.platform-unknown .right-area {
     transition: color 0.16s ease;
 }
 
-.tl-row.has-link:has(.tl-node-btn:hover) .tl-time,
+.tl-row.has-link:has(.tl-node-btn:hover) .tl-time {
+    color: var(--text-1);
+}
+
 .tl-row.has-link:focus-within .tl-time {
     color: var(--text-1);
 }
@@ -1310,6 +1313,7 @@ body.platform-unknown .right-area {
    light text (derived from each dark style's own rail/text tokens). */
 :root[data-mode="dark"] .tl-tip {
     color: var(--text-1);
+    background: var(--bg-rail);
     background: color-mix(in srgb, var(--bg-rail) 88%, var(--text-1) 12%);
 }
 

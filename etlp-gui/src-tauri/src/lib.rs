@@ -199,16 +199,16 @@ fn toast_icon_border_px(width: u32, height: u32) -> u32 {
 
 /// Build the dedicated notification icon from the bundled app icon.
 ///
-/// Windows 11 inspects border-pixel brightness and auto-inverts dark toast
-/// attribution icons (which made the nearly-black Kiseki tile appear white).
-/// Painting an opaque white rim prevents that heuristic while keeping the
-/// original `app-icon.png` untouched for the app/taskbar icons.
+/// Windows 11 inspects border-pixel brightness (without accounting for alpha)
+/// and auto-inverts dark toast attribution icons. Painting a near-invisible
+/// alpha-1 white rim prevents that heuristic without adding a visible frame,
+/// while keeping `app-icon.png` untouched for the app/taskbar icons.
 #[cfg(any(target_os = "windows", test))]
 fn build_portable_notification_icon_png()
 -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     use image::ImageEncoder as _;
 
-    const BORDER_RGBA: [u8; 4] = [255, 255, 255, 255];
+    const BORDER_RGBA: [u8; 4] = [255, 255, 255, 1];
     let mut icon = image::load_from_memory_with_format(
         EMBEDDED_APP_ICON_PNG,
         image::ImageFormat::Png,
@@ -2494,8 +2494,8 @@ mod autostart_migration_tests {
             if is_border {
                 assert_eq!(
                     *toast_pixel,
-                    [255u8, 255, 255, 255],
-                    "border pixel ({x}, {y}) must be opaque white"
+                    [255u8, 255, 255, 1],
+                    "border pixel ({x}, {y}) must be low-alpha white"
                 );
                 border_pixels += 1;
             } else {
