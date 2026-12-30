@@ -508,7 +508,7 @@ export const ja: typeof zhCN = {
     sys_motion_level: "モーション",
     sys_motion_level_desc:
         "ロゴの軌道と画面切り替えの動きを制御します。OS の「視差効果を減らす」設定に常に従います",
-    sys_motion_level_flow10: "標準（ごくゆっくりした軌道）",
+    sys_motion_level_flow10: "標準（オービット旋流）",
     sys_motion_level_instant: "起動・停止の瞬間のみ",
     sys_motion_level_static: "控えめ（静止）",
     sys_topbar_status: "トップバーにポートと稼働時間を表示",
@@ -669,6 +669,9 @@ export const ja: typeof zhCN = {
     onboarding_bgm_token_required: "先に Bangumi アクセストークンを入力してください",
     ov_addr_copied: "{addr} をコピーしました",
     ov_copy_addr_tip: "クリックして {addr} をコピー",
+    ov_dial_start_tip: "クリックしてローカルサービスを起動",
+    ov_dial_stop_tip: "クリックしてローカルサービスを停止",
+    ov_node_open_tip: "{server} を開く",
     ov_unmatched_short: "未一致",
     ov_search_in_bgm: "Bangumi で「{title}」を検索",
     logs_latest: "↓ 最新",

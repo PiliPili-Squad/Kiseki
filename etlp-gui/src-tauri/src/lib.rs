@@ -547,12 +547,64 @@ fn escape_toast_xml(s: &str) -> String {
     out
 }
 
+/// Build the native Windows WinRT `ToastGeneric` XML for a formatted
+/// notification.
+///
+/// Uses the clean N3 two-column `<group><subgroup>` layout (no duplicate
+/// `appLogoOverride` app icon, no redundant action buttons, and a muted
+/// `attribution` footer) when structured rows are present, or falls back to
+/// plain `<text>` lines for ad-hoc notifications.
+fn build_windows_toast_xml(
+    title: &str,
+    body: &str,
+    rows: &[etlp_server::ToastRow],
+    attribution: Option<&str>,
+) -> String {
+    use std::fmt::Write as _;
+
+    let mut xml = String::with_capacity(256);
+    xml.push_str("<toast><visual><binding template=\"ToastGeneric\">");
+    let _ = write!(xml, "<text>{}</text>", escape_toast_xml(title));
+    if rows.is_empty() {
+        let _ = write!(xml, "<text>{}</text>", escape_toast_xml(body));
+    } else {
+        for row in rows {
+            let label = if row.label.trim().is_empty() {
+                " ".to_owned()
+            } else {
+                escape_toast_xml(&row.label)
+            };
+            let value = escape_toast_xml(&row.value);
+            let _ = write!(
+                xml,
+                "<group>\
+                 <subgroup hint-weight=\"26\"><text hint-style=\"captionSubtle\" hint-maxLines=\"1\">{label}</text></subgroup>\
+                 <subgroup hint-weight=\"74\"><text hint-style=\"caption\" hint-maxLines=\"1\">{value}</text></subgroup>\
+                 </group>",
+            );
+        }
+    }
+    if let Some(attr) = attribution.filter(|s| !s.trim().is_empty()) {
+        let _ = write!(
+            xml,
+            "<text placement=\"attribution\">{}</text>",
+            escape_toast_xml(attr),
+        );
+    }
+    xml.push_str("</binding></visual></toast>");
+    xml
+}
+
 #[cfg(target_os = "windows")]
 fn send_windows_clickable_toast(
     app: &tauri::AppHandle,
     title: &str,
     body: &str,
-) -> windows::core::Result<()> {
+    rows: &[etlp_server::ToastRow],
+    attribution: Option<&str>,
+    dedup_group: Option<&str>,
+    dedup_tag: Option<&str>,
+) -> Result<(), (&'static str, windows::core::Error)> {
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::Foundation::TypedEventHandler;
     use windows::UI::Notifications::{
@@ -562,17 +614,36 @@ fn send_windows_clickable_toast(
     use windows::core::{HSTRING, IInspectable};
 
     ensure_mta_alive();
-    let _ro_guard = RoInitGuard::init_mta()?;
+    let _ro_guard = RoInitGuard::init_mta().map_err(|e| ("ro_init_mta", e))?;
 
-    let xml = format!(
-        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>",
-        escape_toast_xml(title),
-        escape_toast_xml(body),
-    );
-    let doc = XmlDocument::new()?;
-    doc.LoadXml(&HSTRING::from(xml))?;
+    let xml = build_windows_toast_xml(title, body, rows, attribution);
+    let doc = XmlDocument::new().map_err(|e| ("xml_document_new", e))?;
+    doc.LoadXml(&HSTRING::from(xml))
+        .map_err(|e| ("xml_load", e))?;
 
-    let toast = ToastNotification::CreateToastNotification(&doc)?;
+    let toast = ToastNotification::CreateToastNotification(&doc)
+        .map_err(|e| ("create_toast", e))?;
+    if let Some(group) = dedup_group.filter(|s| !s.trim().is_empty())
+        && let Err(err) = toast.SetGroup(&HSTRING::from(group))
+    {
+        tracing::warn!(
+            step = "set_group",
+            group,
+            error = %err,
+            "windows toast SetGroup failed; continuing without group dedup"
+        );
+    }
+    if let Some(tag) = dedup_tag.filter(|s| !s.trim().is_empty())
+        && let Err(err) = toast.SetTag(&HSTRING::from(tag))
+    {
+        tracing::warn!(
+            step = "set_tag",
+            tag,
+            error = %err,
+            "windows toast SetTag failed; continuing without tag dedup"
+        );
+    }
+
     let toast_id = next_toast_id();
 
     let app_for_activate = app.clone();
@@ -589,7 +660,9 @@ fn send_windows_clickable_toast(
                 Ok(())
             },
         );
-    toast.Activated(&activate_handler)?;
+    toast
+        .Activated(&activate_handler)
+        .map_err(|e| ("bind_activated", e))?;
 
     let dismiss_handler = TypedEventHandler::<
         ToastNotification,
@@ -605,33 +678,100 @@ fn send_windows_clickable_toast(
         let _keep = should_remove.then(|| remove_active_toast(toast_id));
         Ok(())
     });
-    toast.Dismissed(&dismiss_handler)?;
+    toast
+        .Dismissed(&dismiss_handler)
+        .map_err(|e| ("bind_dismissed", e))?;
 
     let fail_handler = TypedEventHandler::<
         ToastNotification,
         ToastFailedEventArgs,
-    >::new(move |_, _| {
+    >::new(move |_, args| {
+        let code = args
+            .as_ref()
+            .and_then(|a| a.ErrorCode().ok())
+            .map(|hr| hr.0);
+        tracing::warn!(
+            toast_id,
+            hresult = ?code,
+            "windows toast Failed callback fired"
+        );
         let _keep = remove_active_toast(toast_id);
         Ok(())
     });
-    toast.Failed(&fail_handler)?;
+    toast
+        .Failed(&fail_handler)
+        .map_err(|e| ("bind_failed", e))?;
 
     let aumid = HSTRING::from(app.config().identifier.as_str());
-    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&aumid)?;
+    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&aumid)
+        .map_err(|e| ("create_notifier", e))?;
 
     // Store before `Show` so immediate callbacks can cleanly find/remove it.
     store_active_toast(toast_id, toast.clone());
     if let Err(err) = notifier.Show(&toast) {
         drop(remove_active_toast(toast_id));
-        return Err(err);
+        return Err(("show_toast", err));
     }
+    tracing::debug!(
+        toast_id,
+        rows = rows.len(),
+        group = dedup_group.unwrap_or(""),
+        tag = dedup_tag.unwrap_or(""),
+        "windows toast dispatched"
+    );
     Ok(())
 }
 
 /// Show a best-effort system notification using an already-read mode, so the
 /// AUMID-registration decision and the sync-body formatting observe the same
-/// mode snapshot. Failures are ignored so notification problems never affect
-/// the app.
+/// mode snapshot. Failures are logged and fall back to `tauri-plugin-notification`
+/// so notification problems never affect the app.
+fn notify_formatted_with_mode(
+    app: &tauri::AppHandle,
+    formatted: &etlp_server::FormattedNotification,
+    mode: etlp_config::SyncNotifyMode,
+) {
+    if mode != etlp_config::SyncNotifyMode::Off {
+        ensure_portable_aumid(app);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        match send_windows_clickable_toast(
+            app,
+            &formatted.title,
+            &formatted.body,
+            &formatted.rows,
+            Some(formatted.attribution.as_str()),
+            Some(formatted.dedup_group.as_str()),
+            Some(formatted.dedup_tag.as_str()),
+        ) {
+            Ok(()) => return,
+            Err((step, err)) => {
+                tracing::warn!(
+                    step,
+                    error = %err,
+                    "windows clickable toast failed; falling back to tauri_plugin_notification"
+                );
+            }
+        }
+    }
+    use tauri_plugin_notification::NotificationExt as _;
+    if let Err(err) = app
+        .notification()
+        .builder()
+        .title(&formatted.title)
+        .body(&formatted.body)
+        .show()
+    {
+        tracing::warn!(
+            error = %err,
+            "fallback desktop notification failed"
+        );
+    }
+}
+
+/// Show a best-effort plain-text system notification using an already-read mode.
+#[allow(dead_code)]
 fn notify_with_mode(
     app: &tauri::AppHandle,
     title: &str,
@@ -642,11 +782,35 @@ fn notify_with_mode(
         ensure_portable_aumid(app);
     }
     #[cfg(target_os = "windows")]
-    if send_windows_clickable_toast(app, title, body).is_ok() {
-        return;
+    {
+        match send_windows_clickable_toast(
+            app,
+            title,
+            body,
+            &[],
+            None,
+            None,
+            None,
+        ) {
+            Ok(()) => return,
+            Err((step, err)) => {
+                tracing::warn!(
+                    step,
+                    error = %err,
+                    "windows clickable toast failed; falling back to tauri_plugin_notification"
+                );
+            }
+        }
     }
     use tauri_plugin_notification::NotificationExt as _;
-    let _ = app.notification().builder().title(title).body(body).show();
+    if let Err(err) =
+        app.notification().builder().title(title).body(body).show()
+    {
+        tracing::warn!(
+            error = %err,
+            "fallback desktop notification failed"
+        );
+    }
 }
 
 /// Show a best-effort system notification. Failures (e.g. permissions denied)
@@ -1848,10 +2012,9 @@ pub fn run() {
                     {
                         let app_handle = notify_app.clone();
                         drop(tauri::async_runtime::spawn_blocking(move || {
-                            notify_with_mode(
+                            notify_formatted_with_mode(
                                 &app_handle,
-                                &formatted.title,
-                                &formatted.body,
+                                &formatted,
                                 mode,
                             );
                         }));
@@ -2248,5 +2411,42 @@ mod autostart_migration_tests {
             Some(first),
             "content-hashed path must stay stable across calls"
         );
+    }
+
+    #[test]
+    fn windows_toast_xml_renders_clean_n3_two_column_without_duplicate_icon() {
+        let rows = vec![
+            etlp_server::ToastRow {
+                label: "Bangumi".to_owned(),
+                value: "青之箱 第二季 E37".to_owned(),
+                is_failure: false,
+            },
+            etlp_server::ToastRow {
+                label: String::new(),
+                value: "未匹配到条目".to_owned(),
+                is_failure: true,
+            },
+            etlp_server::ToastRow {
+                label: "Trakt".to_owned(),
+                value: "已同步".to_owned(),
+                is_failure: false,
+            },
+        ];
+        let xml = super::build_windows_toast_xml(
+            "青之箱 · S1 E37",
+            "fallback",
+            &rows,
+            Some("同步完成"),
+        );
+        assert!(xml.contains("<group>"));
+        assert!(xml.contains("hint-weight=\"26\""));
+        assert!(xml.contains("hint-weight=\"74\""));
+        assert!(xml.contains("hint-maxLines=\"1\""));
+        assert!(xml.contains("placement=\"attribution\">同步完成</text>"));
+        assert!(!xml.contains("appLogoOverride"));
+        assert!(!xml.contains("<actions>"));
+        for sym in ['✓', '✗', '✕', '⚠'] {
+            assert!(!xml.contains(sym));
+        }
     }
 }

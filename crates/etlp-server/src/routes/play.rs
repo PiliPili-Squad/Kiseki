@@ -3411,6 +3411,56 @@ struct SyncGroupReport {
     /// record when the group ends up with a failure, partial failure, or
     /// unmatched outcome.
     bangumi_diagnostic: Option<crate::sync_notify::BangumiSyncDiagnostic>,
+    /// Safe media-server playback metadata for timeline jump-back and
+    /// local-only history rendering.
+    playback: Option<crate::sync_notify::PlaybackMeta>,
+    /// Completed episode numbers observed locally in this settlement batch.
+    local_watched_eps: Vec<i64>,
+    /// Whether a completed movie was observed locally in this settlement batch.
+    local_watched_movie: bool,
+    /// Whether `record_local_playback` marked this group as a completed local
+    /// playback (so local-only records are emitted even with no sync results).
+    has_local_playback: bool,
+}
+
+fn build_playback_meta(
+    data: &PlaybackData,
+) -> Option<crate::sync_notify::PlaybackMeta> {
+    let server = data.server.as_str().to_owned();
+    let item_id = non_empty_trimmed(&data.item_id);
+    let series_id = non_empty_trimmed(&data.series_id);
+    let item_type = non_empty_trimmed(&data.item_type);
+    let host_label = crate::sync_notify::sanitize_host_label(&data.netloc);
+    let web_url = item_id.as_deref().and_then(|id| {
+        crate::sync_notify::build_playback_web_url(
+            &server,
+            &data.scheme,
+            &data.netloc,
+            id,
+        )
+    });
+    if item_id.is_none() && series_id.is_none() && host_label.is_none() {
+        return None;
+    }
+    Some(crate::sync_notify::PlaybackMeta {
+        server,
+        item_id,
+        series_id,
+        season_number: data.season_number,
+        index: data.index,
+        item_type,
+        host_label,
+        web_url,
+    })
+}
+
+fn non_empty_trimmed(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s.to_owned())
+    }
 }
 
 impl SyncGroupReport {
@@ -3443,6 +3493,10 @@ impl SyncGroupReport {
             open_mapping: false,
             mapping_hint: None,
             bangumi_diagnostic: None,
+            playback: build_playback_meta(data),
+            local_watched_eps: Vec::new(),
+            local_watched_movie: false,
+            has_local_playback: false,
         }
     }
 
@@ -3611,12 +3665,56 @@ struct SyncBatchReport {
     groups: std::collections::BTreeMap<String, SyncGroupReport>,
 }
 
+/// Decide whether `candidate` should replace `existing` playback metadata on a
+/// group record. Keeps jump-back deterministic even when `completed_entries()`
+/// iterates a `HashMap` in arbitrary order: prefer metadata with a `web_url`
+/// and the highest episode `index`.
+fn should_replace_playback(
+    existing: Option<&crate::sync_notify::PlaybackMeta>,
+    candidate: &crate::sync_notify::PlaybackMeta,
+) -> bool {
+    let Some(old) = existing else {
+        return true;
+    };
+    match (old.web_url.is_some(), candidate.web_url.is_some()) {
+        (false, true) => return true,
+        (true, false) => return false,
+        _ => {}
+    }
+    match (old.index, candidate.index) {
+        (Some(old_ep), Some(new_ep)) => new_ep > old_ep,
+        (None, Some(_)) => true,
+        (Some(_), None) => false,
+        (None, None) => false,
+    }
+}
+
 impl SyncBatchReport {
     fn group_mut(&mut self, data: &PlaybackData) -> &mut SyncGroupReport {
         let key = sync_group_key(data);
         self.groups
             .entry(key)
             .or_insert_with(|| SyncGroupReport::new(data))
+    }
+
+    /// Record a completed local playback entry into the batch report so even
+    /// users without Bangumi/Trakt sync configured receive a deduplicated
+    /// local timeline entry with a safe jump-back URL.
+    fn record_local_playback(&mut self, data: &PlaybackData) {
+        let g = self.group_mut(data);
+        g.has_local_playback = true;
+        if let Some(meta) = build_playback_meta(data)
+            && should_replace_playback(g.playback.as_ref(), &meta)
+        {
+            g.playback = Some(meta);
+        }
+        if g.is_movie {
+            g.local_watched_movie = true;
+        } else if let Some(ep) = data.index
+            && !g.local_watched_eps.contains(&ep)
+        {
+            g.local_watched_eps.push(ep);
+        }
     }
 
     fn into_summary(self) -> crate::sync_notify::SyncBatchSummary {
@@ -3631,9 +3729,11 @@ impl SyncBatchReport {
             let base_title = g.title;
             let series_title = g.series_title;
             let season_label = g.season_label;
+            let playback = g.playback;
+            let has_local_playback = g.has_local_playback;
 
-            let mut watched_eps: Vec<i64> = Vec::new();
-            let mut watched_movie = false;
+            let mut watched_eps: Vec<i64> = g.local_watched_eps;
+            let mut watched_movie = g.local_watched_movie;
             for sr in g.bangumi_subjects.values() {
                 watched_eps.extend_from_slice(&sr.current_eps);
                 watched_eps.extend_from_slice(&sr.already_watched_eps);
@@ -3731,7 +3831,8 @@ impl SyncBatchReport {
                 });
             }
 
-            if !results.is_empty() {
+            if !results.is_empty() || (has_local_playback && playback.is_some())
+            {
                 items.push(SyncRecord {
                     id: next_record_id(),
                     timestamp_ms,
@@ -3744,6 +3845,7 @@ impl SyncBatchReport {
                     is_movie,
                     results,
                     bangumi_diagnostic,
+                    playback,
                 });
             }
         }
@@ -3814,6 +3916,11 @@ async fn sync_all(state: &SharedState, entries: &[SyncEntry<'_>]) {
         return;
     }
     let mut report = SyncBatchReport::default();
+    for entry in entries {
+        if entry.completed {
+            report.record_local_playback(entry.data);
+        }
+    }
     sync_trakt(state, entries, &mut report).await;
     sync_bangumi(state, entries, &mut report).await;
     state.emit_sync_batch(report.into_summary());
@@ -10051,6 +10158,56 @@ mod tests {
             !d.reason.is_empty(),
             "failure reason must be recorded on the diagnostic"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn local_playback_records_without_sync_and_coalesces_episodes()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let ep9 = PlaybackData {
+            server: etlp_core::Server::Emby,
+            scheme: "https".to_owned(),
+            netloc: "user:pass@emby.home:8096".to_owned(),
+            api_key: "super-secret-api-key".to_owned(),
+            item_id: "10009".to_owned(),
+            series_id: "500".to_owned(),
+            item_type: "Episode".to_owned(),
+            series_name: "葬送的芙莉莲".to_owned(),
+            media_title: "Frieren".to_owned(),
+            season_number: Some(1),
+            index: Some(9),
+            file_path: r"D:\Anime\Frieren\S01E09.mkv".to_owned(),
+            ..PlaybackData::default()
+        };
+        let mut ep10 = ep9.clone();
+        ep10.item_id = "10010".to_owned();
+        ep10.index = Some(10);
+
+        let mut report = super::SyncBatchReport::default();
+        // Feed episodes in reverse order (E10 before E9) to ensure HashMap
+        // iteration order cannot downgrade jump-back target to an earlier ep.
+        report.record_local_playback(&ep10);
+        report.record_local_playback(&ep9);
+
+        let summary = report.into_summary();
+        assert_eq!(summary.items.len(), 1);
+        let rec = summary.items.first().ok_or("missing local record")?;
+        assert!(rec.results.is_empty());
+        assert_eq!(rec.watched_summary, "E9–E10");
+        assert!(rec.is_actionable());
+        assert!(!rec.has_progress_or_failure());
+        let pb = rec.playback.as_ref().ok_or("missing playback metadata")?;
+        assert_eq!(pb.server, "emby");
+        assert_eq!(pb.item_id.as_deref(), Some("10010"));
+        assert_eq!(pb.host_label.as_deref(), Some("emby.home:8096"));
+        assert_eq!(
+            pb.web_url.as_deref(),
+            Some("https://emby.home:8096/web/index.html#!/item?id=10010")
+        );
+        let json = serde_json::to_string(rec)?;
+        assert!(!json.contains("super-secret-api-key"));
+        assert!(!json.contains("user:pass"));
+        assert!(!json.contains("S01E09.mkv"));
         Ok(())
     }
 }

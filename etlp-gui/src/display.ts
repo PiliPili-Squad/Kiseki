@@ -22,7 +22,14 @@ export type NavStyle = "boxed" | "flat";
 /** Optional ambient background atmosphere (pure CSS, zero cost). */
 export type BgAtmos = "none" | "corners" | "mist";
 
-/** Motion level for the logo track + view transitions. */
+/**
+ * Motion level for the logo track + view transitions.
+ * - `"flow10"`: standard motion with userscript-aligned start/stop beams and
+ *   staggered continuous full-orbit gradient rotation (key preserved for
+ *   backward compatibility with saved localStorage preferences).
+ * - `"instant"`: start/stop beams only, static canonical orbits at rest.
+ * - `"static"`: all motion and transitions disabled.
+ */
 export type MotionLevel = "flow10" | "instant" | "static";
 
 /** Curated non-intrusive accent presets (monochrome "" is Kiseki default). */

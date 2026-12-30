@@ -8696,6 +8696,7 @@ mod tests {
                         },
                     }],
                     bangumi_diagnostic: None,
+                    playback: None,
                 }],
             };
             super::append_recent_syncs(&history, LIMIT, &batch);
@@ -8730,6 +8731,7 @@ mod tests {
                 },
             }],
             bangumi_diagnostic: None,
+            playback: None,
         };
 
         // An unlimited retention window (`0`).
@@ -9375,6 +9377,7 @@ mod tests {
                 },
             }],
             bangumi_diagnostic: None,
+            playback: None,
         }
     }
 

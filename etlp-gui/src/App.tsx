@@ -667,7 +667,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         prevRunningRef.current = status.running;
         setLogoAnim(status.running ? "just-started" : "just-stopped");
         setLogoAnimKey((k) => k + 1);
-        const ms = status.running ? 1150 : 640;
+        const ms = status.running ? 1240 : 1280;
         const id = setTimeout(() => setLogoAnim("none"), ms);
         return () => clearTimeout(id);
     }, [status.running]);
@@ -1353,6 +1353,8 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                             staticMotion={staticMotion}
                             onOpenBangumiMapping={handleOpenBangumiMapping}
                             onOpenSync={handleOpenBangumiSync}
+                            onToggleService={toggleService}
+                            serviceBusy={serverBusy}
                             configRev={configRev}
                         />
                     )}

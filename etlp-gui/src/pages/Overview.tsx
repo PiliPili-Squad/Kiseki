@@ -60,6 +60,17 @@ interface RecentSyncsPage {
     records: SyncRecord[];
 }
 
+interface PlaybackMeta {
+    server: string;
+    item_id?: string | null;
+    series_id?: string | null;
+    season_number?: number | null;
+    index?: number | null;
+    item_type?: string | null;
+    host_label?: string | null;
+    web_url?: string | null;
+}
+
 interface SyncRecord {
     id: number;
     timestamp_ms: number;
@@ -72,6 +83,8 @@ interface SyncRecord {
     results: SyncPlatformResult[];
     /** Presence marks a Bangumi failure/partial/unmatched record. */
     bangumi_diagnostic?: unknown | null;
+    /** Optional safe media-server metadata for jump-back & local timeline. */
+    playback?: PlaybackMeta | null;
 }
 
 interface SyncConfigFlags {
@@ -107,6 +120,14 @@ function isSameDay(a: Date, b: Date): boolean {
 
 function platformLabel(p: SyncPlatform): string {
     return p === "bangumi" ? "Bangumi" : "Trakt";
+}
+
+function serverDisplayName(server: string): string {
+    const s = server.trim().toLowerCase();
+    if (s === "emby") return "Emby";
+    if (s === "jellyfin") return "Jellyfin";
+    if (s === "plex") return "Plex";
+    return server.trim() || "Media Server";
 }
 
 function recordHasFailure(rec: SyncRecord): boolean {
@@ -253,6 +274,8 @@ interface Props {
     staticMotion?: boolean;
     onOpenBangumiMapping: (prefill?: string) => void;
     onOpenSync: () => void;
+    onToggleService?: () => void;
+    serviceBusy?: boolean;
     /** Bumped when onboarding writes config behind the Overview's back. */
     configRev?: number;
 }
@@ -305,7 +328,7 @@ function syncsSignature(list: SyncRecord[]): string {
             (rec) =>
                 `${rec.id}:${rec.timestamp_ms}:${rec.results.length}:${
                     rec.bangumi_diagnostic != null ? 1 : 0
-                }`,
+                }:${rec.playback?.web_url ?? ""}`,
         )
         .join("|");
 }
@@ -330,6 +353,8 @@ export default function Overview({
     staticMotion = false,
     onOpenBangumiMapping,
     onOpenSync,
+    onToggleService,
+    serviceBusy = false,
     configRev = 0,
 }: Props) {
     const t = useI18n();
@@ -453,16 +478,6 @@ export default function Overview({
         [addToast, t],
     );
 
-    const handleCopyAddr = useCallback(async () => {
-        const addr = `127.0.0.1:${status.port}`;
-        try {
-            await navigator.clipboard.writeText(addr);
-            addToast(t("ov_addr_copied", { addr }));
-        } catch {
-            addToast(t("ov_addr_copy_failed"), true);
-        }
-    }, [status.port, addToast, t]);
-
     const handleCopyDiagnostic = useCallback(
         async (recordId: number) => {
             if (copyingId !== null) return;
@@ -521,7 +536,7 @@ export default function Overview({
             : syncConfigured
               ? t("ov_empty_waiting_sub")
               : t("ov_empty_ready_sub");
-        const addr = `127.0.0.1:${status.port}`;
+        const dialTip = status.running ? t("ov_dial_stop_tip") : t("ov_dial_start_tip");
 
         return (
             <div className="empty-state view-enter">
@@ -617,8 +632,10 @@ export default function Overview({
                     <button
                         type="button"
                         className="dial-core-content"
-                        title={t("ov_copy_addr_tip", { addr })}
-                        onClick={() => void handleCopyAddr()}
+                        title={dialTip}
+                        aria-label={dialTip}
+                        disabled={serviceBusy}
+                        onClick={() => void onToggleService?.()}
                     >
                         <span className="dial-kicker">
                             {status.running ? "LISTEN" : "OFFLINE"}
@@ -673,13 +690,29 @@ export default function Overview({
                         const actionable = rec.results.filter(
                             (r) => r.outcome.kind !== "no_op",
                         );
-                        if (actionable.length === 0) return null;
+                        const isLocalOnly =
+                            actionable.length === 0 && rec.playback != null;
+                        if (actionable.length === 0 && !isLocalOnly) return null;
 
-                        const hasFail = recordHasFailure(rec);
-                        const allAlready = recordAllAlreadyWatched(rec);
-                        const nodeClass = hasFail ? "err" : allAlready ? "muted" : "";
+                        const hasFail = !isLocalOnly && recordHasFailure(rec);
+                        const allAlready = !isLocalOnly && recordAllAlreadyWatched(rec);
+                        const nodeClass = isLocalOnly
+                            ? "local"
+                            : hasFail
+                              ? "err"
+                              : allAlready
+                                ? "muted"
+                                : "";
+                        const rowToneClass = isLocalOnly
+                            ? "is-local"
+                            : hasFail
+                              ? "is-err"
+                              : allAlready
+                                ? "is-muted"
+                                : "is-ok";
 
                         const baseTitle = rec.series_title?.trim() || rec.title;
+                        const clock = formatClock(rec.timestamp_ms);
                         const watchedToken = rec.is_movie
                             ? t("ov_recent_sync_movie")
                             : rec.watched_summary?.trim() || "";
@@ -688,6 +721,19 @@ export default function Overview({
                             : rec.season_label && watchedToken
                               ? `${rec.season_label} ${watchedToken}`
                               : rec.season_label || watchedToken;
+
+                        const webUrl = rec.playback?.web_url?.trim() || null;
+                        const hasLink = webUrl !== null && /^https?:\/\//i.test(webUrl);
+                        const srvName = rec.playback
+                            ? serverDisplayName(rec.playback.server)
+                            : "";
+                        const hostLabel = rec.playback?.host_label?.trim() || "";
+                        const tipPrimary = [baseTitle, epChip, clock, srvName]
+                            .filter(Boolean)
+                            .join(" · ");
+                        const jumpAriaLabel = hasLink
+                            ? `${tipPrimary} · ${t("ov_node_open_tip", { server: srvName })}`
+                            : undefined;
 
                         // Pick the primary watched Bangumi item for the main row;
                         // remaining Bangumi items + all backfilled items go to the
@@ -805,7 +851,8 @@ export default function Overview({
                             );
 
                         const showBackfillPill =
-                            rec.backfill_count > 0 || extraBgm.length > 0;
+                            !isLocalOnly &&
+                            (rec.backfill_count > 0 || extraBgm.length > 0);
                         const drawerHasIssue = drawerEntries.some(
                             (e) => e.kind === "partial" || e.kind === "failed",
                         );
@@ -826,21 +873,64 @@ export default function Overview({
                             )
                             .join("\n");
 
-                        const diagEligible = rec.bangumi_diagnostic != null;
+                        const diagEligible =
+                            !isLocalOnly && rec.bangumi_diagnostic != null;
                         const expandedNow = expanded[rec.id] === true;
 
                         return (
-                            <div className="tl-row hover-host" key={rec.id} tabIndex={0}>
-                                <div className="tl-time">
-                                    {formatClock(rec.timestamp_ms)}
-                                </div>
+                            <div
+                                className={`tl-row hover-host ${rowToneClass}${
+                                    hasLink ? " has-link" : ""
+                                }${isLocalOnly ? " is-local-only" : ""}`}
+                                key={rec.id}
+                                tabIndex={hasLink ? undefined : 0}
+                            >
+                                {hasLink && (
+                                    <div className="tl-tip" role="tooltip">
+                                        <span>{tipPrimary}</span>
+                                        {hostLabel && (
+                                            <span className="tl-tip-host">
+                                                {hostLabel}
+                                            </span>
+                                        )}
+                                    </div>
+                                )}
+                                <div className="tl-time">{clock}</div>
                                 <div className="tl-axis">
-                                    <span className={`t-node ${nodeClass}`} />
+                                    {hasLink ? (
+                                        <button
+                                            type="button"
+                                            className="tl-node-btn"
+                                            aria-label={jumpAriaLabel}
+                                            onClick={() => void handleOpenUrl(webUrl)}
+                                        >
+                                            <span className={`t-node ${nodeClass}`} />
+                                        </button>
+                                    ) : (
+                                        <span className="tl-node-wrap">
+                                            <span className={`t-node ${nodeClass}`} />
+                                        </span>
+                                    )}
                                 </div>
                                 <div className="tl-main">
                                     <div className="tl-top">
                                         <div className="tl-title-wrap">
-                                            <span className="tl-title">{baseTitle}</span>
+                                            {hasLink ? (
+                                                <button
+                                                    type="button"
+                                                    className="tl-title tl-title-btn"
+                                                    aria-label={jumpAriaLabel}
+                                                    onClick={() =>
+                                                        void handleOpenUrl(webUrl)
+                                                    }
+                                                >
+                                                    {baseTitle}
+                                                </button>
+                                            ) : (
+                                                <span className="tl-title">
+                                                    {baseTitle}
+                                                </span>
+                                            )}
                                             {epChip && showBackfillPill ? (
                                                 <span className="ep-compound">
                                                     <span className="ep-c-left">
@@ -927,62 +1017,121 @@ export default function Overview({
                                         )}
                                     </div>
 
-                                    <div className="tl-targets">
-                                        {inline.map((r, idx) => {
-                                            const pLabel = platformLabel(r.platform);
-                                            const pIcon =
-                                                r.platform === "bangumi" ? (
-                                                    <BangumiIcon
-                                                        size={14}
-                                                        className="plat-icon"
-                                                    />
-                                                ) : (
-                                                    <TraktIcon
-                                                        size={14}
-                                                        className="plat-icon"
-                                                    />
-                                                );
-                                            const key = `${rec.id}-t-${r.platform}-${idx}`;
-                                            const o = r.outcome;
-                                            if (o.kind === "no_op") return null;
+                                    {!isLocalOnly && (
+                                        <div className="tl-targets">
+                                            {inline.map((r, idx) => {
+                                                const pLabel = platformLabel(r.platform);
+                                                const pIcon =
+                                                    r.platform === "bangumi" ? (
+                                                        <BangumiIcon
+                                                            size={14}
+                                                            className="plat-icon"
+                                                        />
+                                                    ) : (
+                                                        <TraktIcon
+                                                            size={14}
+                                                            className="plat-icon"
+                                                        />
+                                                    );
+                                                const key = `${rec.id}-t-${r.platform}-${idx}`;
+                                                const o = r.outcome;
+                                                if (o.kind === "no_op") return null;
 
-                                            // Failed outcome: unmatched integrates search into
-                                            // Bangumi pill and mapping jump into `未匹配` tag.
-                                            if (o.kind === "failed") {
-                                                const localizedReason =
-                                                    localizeSyncReason(o.reason, locale);
-                                                if (o.open_mapping) {
-                                                    const searchTip = o.search_url
-                                                        ? `${t("ov_search_in_bgm", { title: baseTitle })}\n${decodeSearchUrl(o.search_url)}`
-                                                        : undefined;
+                                                // Failed outcome: unmatched integrates search into
+                                                // Bangumi pill and mapping jump into `未匹配` tag.
+                                                if (o.kind === "failed") {
+                                                    const localizedReason =
+                                                        localizeSyncReason(
+                                                            o.reason,
+                                                            locale,
+                                                        );
+                                                    if (o.open_mapping) {
+                                                        const searchTip = o.search_url
+                                                            ? `${t("ov_search_in_bgm", { title: baseTitle })}\n${decodeSearchUrl(o.search_url)}`
+                                                            : undefined;
+                                                        return (
+                                                            <span
+                                                                key={key}
+                                                                className="unmatched-group"
+                                                            >
+                                                                {o.search_url ? (
+                                                                    <button
+                                                                        type="button"
+                                                                        className="cap-search-btn"
+                                                                        title={searchTip}
+                                                                        onClick={() =>
+                                                                            void handleOpenUrl(
+                                                                                o.search_url as string,
+                                                                            )
+                                                                        }
+                                                                    >
+                                                                        {pIcon}
+                                                                        <span>
+                                                                            {pLabel}
+                                                                        </span>
+                                                                        <SearchGlyph />
+                                                                    </button>
+                                                                ) : o.url ? (
+                                                                    <button
+                                                                        type="button"
+                                                                        className="cap-search-btn"
+                                                                        title={o.url}
+                                                                        onClick={() =>
+                                                                            void handleOpenUrl(
+                                                                                o.url as string,
+                                                                            )
+                                                                        }
+                                                                    >
+                                                                        {pIcon}
+                                                                        <span>
+                                                                            {pLabel}
+                                                                        </span>
+                                                                    </button>
+                                                                ) : (
+                                                                    <span className="mini-cap">
+                                                                        {pIcon}
+                                                                        <span>
+                                                                            {pLabel}
+                                                                        </span>
+                                                                    </span>
+                                                                )}
+                                                                <button
+                                                                    type="button"
+                                                                    className="warn-btn"
+                                                                    title={t(
+                                                                        "ov_recent_sync_open_mapping_tip",
+                                                                    )}
+                                                                    onClick={() =>
+                                                                        onOpenBangumiMapping(
+                                                                            o.mapping_hint ??
+                                                                                undefined,
+                                                                        )
+                                                                    }
+                                                                >
+                                                                    {t(
+                                                                        "ov_unmatched_short",
+                                                                    )}
+                                                                </button>
+                                                            </span>
+                                                        );
+                                                    }
+                                                    const linkTarget =
+                                                        o.url || o.search_url;
                                                     return (
                                                         <span
                                                             key={key}
                                                             className="unmatched-group"
                                                         >
-                                                            {o.search_url ? (
+                                                            {linkTarget ? (
                                                                 <button
                                                                     type="button"
                                                                     className="cap-search-btn"
-                                                                    title={searchTip}
+                                                                    title={decodeSearchUrl(
+                                                                        linkTarget,
+                                                                    )}
                                                                     onClick={() =>
                                                                         void handleOpenUrl(
-                                                                            o.search_url as string,
-                                                                        )
-                                                                    }
-                                                                >
-                                                                    {pIcon}
-                                                                    <span>{pLabel}</span>
-                                                                    <SearchGlyph />
-                                                                </button>
-                                                            ) : o.url ? (
-                                                                <button
-                                                                    type="button"
-                                                                    className="cap-search-btn"
-                                                                    title={o.url}
-                                                                    onClick={() =>
-                                                                        void handleOpenUrl(
-                                                                            o.url as string,
+                                                                            linkTarget,
                                                                         )
                                                                     }
                                                                 >
@@ -995,185 +1144,145 @@ export default function Overview({
                                                                     <span>{pLabel}</span>
                                                                 </span>
                                                             )}
-                                                            <button
-                                                                type="button"
-                                                                className="warn-btn"
-                                                                title={t(
-                                                                    "ov_recent_sync_open_mapping_tip",
-                                                                )}
-                                                                onClick={() =>
-                                                                    onOpenBangumiMapping(
-                                                                        o.mapping_hint ??
-                                                                            undefined,
-                                                                    )
-                                                                }
+                                                            <span
+                                                                className="bf-badge-err"
+                                                                title={localizedReason}
                                                             >
-                                                                {t("ov_unmatched_short")}
-                                                            </button>
+                                                                {shortErrorBadge(
+                                                                    localizedReason,
+                                                                )}
+                                                            </span>
                                                         </span>
                                                     );
                                                 }
-                                                const linkTarget = o.url || o.search_url;
-                                                return (
-                                                    <span
-                                                        key={key}
-                                                        className="unmatched-group"
-                                                    >
-                                                        {linkTarget ? (
-                                                            <button
-                                                                type="button"
-                                                                className="cap-search-btn"
-                                                                title={decodeSearchUrl(
-                                                                    linkTarget,
-                                                                )}
-                                                                onClick={() =>
-                                                                    void handleOpenUrl(
-                                                                        linkTarget,
-                                                                    )
-                                                                }
-                                                            >
-                                                                {pIcon}
-                                                                <span>{pLabel}</span>
-                                                            </button>
-                                                        ) : (
-                                                            <span className="mini-cap">
-                                                                {pIcon}
-                                                                <span>{pLabel}</span>
-                                                            </span>
-                                                        )}
-                                                        <span
-                                                            className="bf-badge-err"
-                                                            title={localizedReason}
-                                                        >
-                                                            {shortErrorBadge(
-                                                                localizedReason,
+
+                                                const targetName =
+                                                    r.platform === "bangumi"
+                                                        ? o.target_title || baseTitle
+                                                        : cleanTraktTitle(
+                                                              o.target_title?.trim() ||
+                                                                  baseTitle,
+                                                              rec.season_label,
+                                                          );
+                                                const epToken = rec.is_movie
+                                                    ? ""
+                                                    : r.platform === "bangumi"
+                                                      ? o.current_summary?.trim() || ""
+                                                      : formatTraktEpisode(
+                                                            rec,
+                                                            o.current_summary || "",
+                                                        );
+                                                const alreadyNote =
+                                                    o.kind === "already_watched"
+                                                        ? t("ov_recent_sync_already")
+                                                        : "";
+                                                const partialReason =
+                                                    o.kind === "partial"
+                                                        ? localizeSyncReason(
+                                                              o.reason,
+                                                              locale,
+                                                          )
+                                                        : "";
+
+                                                const inner = (
+                                                    <>
+                                                        <span className="mini-cap">
+                                                            {pIcon}
+                                                            <span>{pLabel}</span>
+                                                        </span>
+                                                        <span className="t2-text">
+                                                            {targetName}
+                                                            {epToken && (
+                                                                <>
+                                                                    <span className="t2-sep">
+                                                                        ·
+                                                                    </span>
+                                                                    <span className="t2-ep">
+                                                                        {epToken}
+                                                                    </span>
+                                                                </>
+                                                            )}
+                                                            {alreadyNote && (
+                                                                <>
+                                                                    <span className="t2-sep">
+                                                                        ·
+                                                                    </span>
+                                                                    <span className="t2-muted-note">
+                                                                        {alreadyNote}
+                                                                    </span>
+                                                                </>
                                                             )}
                                                         </span>
+                                                    </>
+                                                );
+
+                                                const mainEl = o.url ? (
+                                                    <button
+                                                        type="button"
+                                                        className={`t2-link${
+                                                            o.kind === "already_watched"
+                                                                ? " muted"
+                                                                : ""
+                                                        }`}
+                                                        title={
+                                                            r.platform === "bangumi" &&
+                                                            o.url.startsWith(
+                                                                BGM_SEARCH_PREFIX,
+                                                            )
+                                                                ? decodeSearchUrl(o.url)
+                                                                : o.url
+                                                        }
+                                                        onClick={() =>
+                                                            void handleOpenUrl(
+                                                                o.url as string,
+                                                            )
+                                                        }
+                                                    >
+                                                        {inner}
+                                                    </button>
+                                                ) : (
+                                                    <span
+                                                        className={`t2-link is-static${
+                                                            o.kind === "already_watched"
+                                                                ? " muted"
+                                                                : ""
+                                                        }`}
+                                                    >
+                                                        {inner}
                                                     </span>
                                                 );
-                                            }
 
-                                            const targetName =
-                                                r.platform === "bangumi"
-                                                    ? o.target_title || baseTitle
-                                                    : cleanTraktTitle(
-                                                          o.target_title?.trim() ||
-                                                              baseTitle,
-                                                          rec.season_label,
-                                                      );
-                                            const epToken = rec.is_movie
-                                                ? ""
-                                                : r.platform === "bangumi"
-                                                  ? o.current_summary?.trim() || ""
-                                                  : formatTraktEpisode(
-                                                        rec,
-                                                        o.current_summary || "",
+                                                if (o.kind === "partial") {
+                                                    return (
+                                                        <span
+                                                            key={key}
+                                                            className="unmatched-group"
+                                                        >
+                                                            {mainEl}
+                                                            <span
+                                                                className="bf-badge-warn"
+                                                                title={partialReason}
+                                                            >
+                                                                {t(
+                                                                    "ov_recent_sync_partial",
+                                                                )}
+                                                            </span>
+                                                        </span>
                                                     );
-                                            const alreadyNote =
-                                                o.kind === "already_watched"
-                                                    ? t("ov_recent_sync_already")
-                                                    : "";
-                                            const partialReason =
-                                                o.kind === "partial"
-                                                    ? localizeSyncReason(o.reason, locale)
-                                                    : "";
-
-                                            const inner = (
-                                                <>
-                                                    <span className="mini-cap">
-                                                        {pIcon}
-                                                        <span>{pLabel}</span>
-                                                    </span>
-                                                    <span className="t2-text">
-                                                        {targetName}
-                                                        {epToken && (
-                                                            <>
-                                                                <span className="t2-sep">
-                                                                    ·
-                                                                </span>
-                                                                <span className="t2-ep">
-                                                                    {epToken}
-                                                                </span>
-                                                            </>
-                                                        )}
-                                                        {alreadyNote && (
-                                                            <>
-                                                                <span className="t2-sep">
-                                                                    ·
-                                                                </span>
-                                                                <span className="t2-muted-note">
-                                                                    {alreadyNote}
-                                                                </span>
-                                                            </>
-                                                        )}
-                                                    </span>
-                                                </>
-                                            );
-
-                                            const mainEl = o.url ? (
-                                                <button
-                                                    type="button"
-                                                    className={`t2-link${
-                                                        o.kind === "already_watched"
-                                                            ? " muted"
-                                                            : ""
-                                                    }`}
-                                                    title={
-                                                        r.platform === "bangumi" &&
-                                                        o.url.startsWith(
-                                                            BGM_SEARCH_PREFIX,
-                                                        )
-                                                            ? decodeSearchUrl(o.url)
-                                                            : o.url
-                                                    }
-                                                    onClick={() =>
-                                                        void handleOpenUrl(
-                                                            o.url as string,
-                                                        )
-                                                    }
-                                                >
-                                                    {inner}
-                                                </button>
-                                            ) : (
-                                                <span
-                                                    className={`t2-link is-static${
-                                                        o.kind === "already_watched"
-                                                            ? " muted"
-                                                            : ""
-                                                    }`}
-                                                >
-                                                    {inner}
-                                                </span>
-                                            );
-
-                                            if (o.kind === "partial") {
+                                                }
                                                 return (
                                                     <span
                                                         key={key}
-                                                        className="unmatched-group"
+                                                        style={{ display: "contents" }}
                                                     >
                                                         {mainEl}
-                                                        <span
-                                                            className="bf-badge-warn"
-                                                            title={partialReason}
-                                                        >
-                                                            {t("ov_recent_sync_partial")}
-                                                        </span>
                                                     </span>
                                                 );
-                                            }
-                                            return (
-                                                <span
-                                                    key={key}
-                                                    style={{ display: "contents" }}
-                                                >
-                                                    {mainEl}
-                                                </span>
-                                            );
-                                        })}
-                                    </div>
+                                            })}
+                                        </div>
+                                    )}
 
-                                    {drawerEntries.length > 0 && (
+                                    {!isLocalOnly && drawerEntries.length > 0 && (
                                         <div
                                             className={`bf-collapse${
                                                 expandedNow ? " open" : ""
