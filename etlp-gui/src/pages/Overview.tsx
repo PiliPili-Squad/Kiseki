@@ -109,6 +109,8 @@ interface SyncConfigFlags {
 const BGM_SEARCH_PREFIX = "https://bgm.tv/subject_search/";
 const PAGE_STEP = 30;
 export const HOME_CURTAIN_KEY = "kiseki-home-curtain";
+const CURTAIN_PULL_TRIGGER_HEIGHT = 24;
+const CURTAIN_PULL_TRIGGER_HALF_WIDTH = 36;
 
 type CurtainPref = "open" | "closed" | null;
 
@@ -692,10 +694,22 @@ export default function Overview({
                 return;
             }
             const rect = e.currentTarget.getBoundingClientRect();
-            const nearTop = e.clientY - rect.top <= 64;
+            const pullRect = pullRef.current?.getBoundingClientRect();
+            const overPull =
+                showPull &&
+                pullRect !== undefined &&
+                e.clientX >= pullRect.left &&
+                e.clientX <= pullRect.right &&
+                e.clientY >= pullRect.top &&
+                e.clientY <= pullRect.bottom;
+            const dx = e.clientX - (rect.left + rect.width / 2);
+            const nearTop =
+                overPull ||
+                (e.clientY - rect.top <= CURTAIN_PULL_TRIGGER_HEIGHT &&
+                    Math.abs(dx) <= CURTAIN_PULL_TRIGGER_HALF_WIDTH);
             setShowPull((prev) => (prev === nearTop ? prev : nearTop));
         },
-        [isOpen, recordsExist, curtainAnimating],
+        [isOpen, recordsExist, curtainAnimating, showPull],
     );
 
     const handleStagePointerLeave = useCallback(() => {
