@@ -1291,7 +1291,18 @@ fn format_trakt_toast_line(
 ) -> Option<String> {
     let scope_prefix = |target_title: &str| -> String {
         if !single_show {
-            return target_title.to_owned();
+            let title = target_title.trim();
+            if rec.is_movie || title.is_empty() {
+                return title.to_owned();
+            }
+            // Trakt target titles are clean series names; multi-show batches
+            // still need the season to distinguish records from one show.
+            if let Some(season) = rec.season_label.as_deref()
+                && !title.split_whitespace().any(|token| token == season)
+            {
+                return format!("{title} {season}");
+            }
+            return title.to_owned();
         }
         if rec.is_movie {
             String::new()
@@ -1410,14 +1421,19 @@ fn format_trakt_toast_line(
             ..
         } => {
             let reason = display_reason(reason, chinese);
-            if !single_show && !target_title.is_empty() {
-                Some(format!("Trakt ✗ {target_title} · {reason}"))
-            } else if let Some(season) =
-                rec.season_label.as_deref().filter(|_| !rec.is_movie)
-            {
-                Some(format!("Trakt ✗ {season} · {reason}"))
+            let prefix = if !single_show && target_title.trim().is_empty() {
+                rec.season_label
+                    .as_deref()
+                    .filter(|_| !rec.is_movie)
+                    .unwrap_or_default()
+                    .to_owned()
             } else {
+                scope_prefix(target_title)
+            };
+            if prefix.is_empty() {
                 Some(format!("Trakt ✗ {reason}"))
+            } else {
+                Some(format!("Trakt ✗ {prefix} · {reason}"))
             }
         }
     }
@@ -2331,6 +2347,39 @@ mod tests {
         assert_eq!(
             media_base_title("", "|Show.S01E01.mkv"),
             "|Show.S01E01.mkv"
+        );
+    }
+
+    #[test]
+    fn trakt_clean_target_title_keeps_season_in_multi_show_toast() {
+        let rec = SyncRecord {
+            id: 1,
+            bangumi_diagnostic: None,
+            timestamp_ms: 1,
+            title: "Show S1".to_owned(),
+            series_title: "Show".to_owned(),
+            season_label: Some("S1".to_owned()),
+            watched_summary: "E1".to_owned(),
+            backfill_count: 0,
+            is_movie: false,
+            results: Vec::new(),
+        };
+        let ok = mk_succeeded("Show", &[1], &[], false, None);
+        assert_eq!(
+            format_trakt_toast_line(&rec, &ok, false, true).as_deref(),
+            Some("Trakt ✓ Show S1 E1")
+        );
+        let failed = SyncOutcome::Failed {
+            target_title: "Show".to_owned(),
+            reason: "请求超时".to_owned(),
+            url: None,
+            open_mapping: false,
+            mapping_hint: None,
+            search_url: None,
+        };
+        assert_eq!(
+            format_trakt_toast_line(&rec, &failed, false, true).as_deref(),
+            Some("Trakt ✗ Show S1 · 请求超时")
         );
     }
 

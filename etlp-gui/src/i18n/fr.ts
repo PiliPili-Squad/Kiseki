@@ -2,6 +2,13 @@ import { zhCN } from "./zh-CN";
 
 export const fr: typeof zhCN = {
     ...zhCN,
+    onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
+    onboarding_bgm_token_invalid:
+        "Bangumi access token validation failed — please check and try again",
+    onboarding_bgm_user_mismatch:
+        "The access token is valid, but the username / UID does not match the account that owns it",
+    ov_addr_copy_failed: "Failed to copy local address",
+    vp_filter_checking: "Checking…",
     ov_recent_sync: "Synchronisation récente",
     ov_recent_sync_clear: "Effacer",
     ov_recent_sync_clear_failed: "Failed to clear recent sync history",
@@ -225,7 +232,7 @@ export const fr: typeof zhCN = {
         "Facultatif : Client Secret de votre propre application",
     sys_trakt_host: "Activer l'hôte",
     sys_trakt_host_desc:
-        'Mots-clés d\'hôtes séparés par des virgules, vide pour désactiver；ex. emby.local, 192.168.1；entrez "." pour tout activer',
+        "Mots-clés d'hôtes séparés par des virgules, vide pour désactiver；ex. emby.local, 192.168.1",
     sys_trakt_host_placeholder: "ex. localhost, 192.168., emby.example.com",
     sys_trakt_dup: "Autoriser le marquage en double",
     sys_trakt_dup_desc:
@@ -241,7 +248,7 @@ export const fr: typeof zhCN = {
         "Désactivé, aucune donnée de visionnage n’est synchronisée vers Bangumi",
     sys_bangumi_host: "Activer l'hôte",
     sys_bangumi_host_desc:
-        'Mots-clés d\'hôtes séparés par des virgules, vide pour désactiver；ex. emby.local, 192.168.1；entrez "." pour tout activer',
+        "Mots-clés d'hôtes séparés par des virgules, vide pour désactiver；ex. emby.local, 192.168.1",
     sys_bangumi_host_placeholder: "ex. localhost, 192.168., emby.example.com",
     sys_bangumi_user: "Nom d'utilisateur / UID",
     sys_bangumi_user_desc:

@@ -168,6 +168,15 @@ function formatTraktEpisode(rec: SyncRecord, currentSummary: string): string {
     return `${season}${cur}`;
 }
 
+/** Strip a legacy trailing season suffix (`Show S1`) from Trakt titles. */
+function cleanTraktTitle(title: string, seasonLabel: string | null | undefined): string {
+    const trimmed = title.trim();
+    const season = seasonLabel?.trim();
+    if (!season) return trimmed;
+    const suffix = ` ${season}`;
+    return trimmed.endsWith(suffix) ? trimmed.slice(0, -suffix.length).trim() : trimmed;
+}
+
 /** Condense a failure reason to a short badge label; full reason stays in tooltip. */
 function shortErrorBadge(reason: string): string {
     const clean = reason.trim();
@@ -244,6 +253,8 @@ interface Props {
     staticMotion?: boolean;
     onOpenBangumiMapping: (prefill?: string) => void;
     onOpenSync: () => void;
+    /** Bumped when onboarding writes config behind the Overview's back. */
+    configRev?: number;
 }
 
 /**
@@ -319,6 +330,7 @@ export default function Overview({
     staticMotion = false,
     onOpenBangumiMapping,
     onOpenSync,
+    configRev = 0,
 }: Props) {
     const t = useI18n();
     const locale = useLocale();
@@ -387,6 +399,15 @@ export default function Overview({
         };
     }, [documentVisible, refreshConfig, refreshSyncs]);
 
+    // Onboarding saves player/sync config directly via IPC and bumps
+    // `configRev`; refresh the local sync readiness so the empty state and CTA
+    // reflect the new config without waiting for a remount.
+    useEffect(() => {
+        if (!documentVisible) return;
+        const id = setTimeout(() => void refreshConfig(), 0);
+        return () => clearTimeout(id);
+    }, [configRev, documentVisible, refreshConfig]);
+
     const handleClearSyncs = useCallback(async () => {
         syncsEpochRef.current += 1;
         try {
@@ -438,7 +459,7 @@ export default function Overview({
             await navigator.clipboard.writeText(addr);
             addToast(t("ov_addr_copied", { addr }));
         } catch {
-            addToast(t("ov_diag_copy_failed"), true);
+            addToast(t("ov_addr_copy_failed"), true);
         }
     }, [status.port, addToast, t]);
 
@@ -719,8 +740,10 @@ export default function Overview({
                                     key,
                                     platform: r.platform,
                                     name: o.target_title || baseTitle,
-                                    eps:
-                                        o.episodes_summary || t("ov_recent_sync_already"),
+                                    eps: rec.is_movie
+                                        ? ""
+                                        : o.episodes_summary ||
+                                          t("ov_recent_sync_already"),
                                     kind: "ok",
                                     url: o.url,
                                 });
@@ -731,19 +754,25 @@ export default function Overview({
                                 Boolean(o.backfill_summary?.trim());
                             if (!isExtra && !hasBf) return;
                             const rawBf = o.backfill_summary?.trim();
-                            const epsText = rawBf
-                                ? `+${rawBf}`
-                                : o.backfill_count > 0
-                                  ? t("ov_recent_sync_plus_eps", {
-                                        count: String(o.backfill_count),
-                                    })
-                                  : o.episodes_summary || "";
+                            const epsText = rec.is_movie
+                                ? ""
+                                : rawBf
+                                  ? `+${rawBf}`
+                                  : o.backfill_count > 0
+                                    ? t("ov_recent_sync_plus_eps", {
+                                          count: String(o.backfill_count),
+                                      })
+                                    : o.episodes_summary || "";
+                            const traktTitle = cleanTraktTitle(
+                                o.target_title?.trim() || baseTitle,
+                                rec.season_label,
+                            );
                             const name =
                                 r.platform === "bangumi"
                                     ? o.target_title || baseTitle
                                     : rec.season_label
-                                      ? `${o.target_title?.trim() || baseTitle} · ${rec.season_label}`
-                                      : o.target_title?.trim() || baseTitle;
+                                      ? `${traktTitle} · ${rec.season_label}`
+                                      : traktTitle;
                             const locReason =
                                 o.kind === "partial"
                                     ? localizeSyncReason(o.reason, locale)
@@ -1027,14 +1056,19 @@ export default function Overview({
                                             const targetName =
                                                 r.platform === "bangumi"
                                                     ? o.target_title || baseTitle
-                                                    : o.target_title?.trim() || baseTitle;
-                                            const epToken =
-                                                r.platform === "bangumi"
-                                                    ? o.current_summary?.trim() || ""
-                                                    : formatTraktEpisode(
-                                                          rec,
-                                                          o.current_summary || "",
+                                                    : cleanTraktTitle(
+                                                          o.target_title?.trim() ||
+                                                              baseTitle,
+                                                          rec.season_label,
                                                       );
+                                            const epToken = rec.is_movie
+                                                ? ""
+                                                : r.platform === "bangumi"
+                                                  ? o.current_summary?.trim() || ""
+                                                  : formatTraktEpisode(
+                                                        rec,
+                                                        o.current_summary || "",
+                                                    );
                                             const alreadyNote =
                                                 o.kind === "already_watched"
                                                     ? t("ov_recent_sync_already")
@@ -1085,12 +1119,12 @@ export default function Overview({
                                                             : ""
                                                     }`}
                                                     title={
-                                                        r.platform === "bangumi" ||
-                                                        !o.url.startsWith(
+                                                        r.platform === "bangumi" &&
+                                                        o.url.startsWith(
                                                             BGM_SEARCH_PREFIX,
                                                         )
-                                                            ? o.url
-                                                            : decodeSearchUrl(o.url)
+                                                            ? decodeSearchUrl(o.url)
+                                                            : o.url
                                                     }
                                                     onClick={() =>
                                                         void handleOpenUrl(
@@ -1161,47 +1195,84 @@ export default function Overview({
                                                                     className="plat-icon-sm"
                                                                 />
                                                             );
-                                                        const onRowClick = entry.url
-                                                            ? () =>
-                                                                  void handleOpenUrl(
-                                                                      entry.url as string,
-                                                                  )
-                                                            : entry.openMapping
-                                                              ? () =>
-                                                                    onOpenBangumiMapping(
-                                                                        entry.mappingHint ??
-                                                                            undefined,
-                                                                    )
-                                                              : entry.searchUrl
-                                                                ? () =>
+                                                        const hasSearch = Boolean(
+                                                            entry.searchUrl,
+                                                        );
+                                                        const hasMapping = Boolean(
+                                                            entry.openMapping,
+                                                        );
+                                                        const mainAction = entry.url
+                                                            ? {
+                                                                  label: entry.name,
+                                                                  onClick: () =>
                                                                       void handleOpenUrl(
-                                                                          entry.searchUrl as string,
-                                                                      )
-                                                                : null;
+                                                                          entry.url as string,
+                                                                      ),
+                                                              }
+                                                            : hasSearch
+                                                              ? {
+                                                                    label: entry.name,
+                                                                    onClick: () =>
+                                                                        void handleOpenUrl(
+                                                                            entry.searchUrl as string,
+                                                                        ),
+                                                                }
+                                                              : null;
+                                                        const mappingAction = hasMapping
+                                                            ? {
+                                                                  label: t(
+                                                                      "ov_unmatched_short",
+                                                                  ),
+                                                                  onClick: () =>
+                                                                      onOpenBangumiMapping(
+                                                                          entry.mappingHint ??
+                                                                              undefined,
+                                                                      ),
+                                                              }
+                                                            : null;
+                                                        const rowLabel = [
+                                                            platformLabel(entry.platform),
+                                                            entry.name,
+                                                            entry.badge,
+                                                            entry.eps,
+                                                        ]
+                                                            .filter(Boolean)
+                                                            .join(" ");
                                                         const rowBody = (
                                                             <>
                                                                 <span className="bf-subrow-left">
                                                                     {smIcon}
+                                                                    <span className="sr-only">
+                                                                        {platformLabel(
+                                                                            entry.platform,
+                                                                        )}
+                                                                    </span>
                                                                     <span className="bf-subrow-name">
                                                                         {entry.name}
                                                                     </span>
                                                                 </span>
                                                                 <span className="bf-subrow-right">
-                                                                    {entry.badge && (
-                                                                        <span
-                                                                            className={
-                                                                                entry.kind ===
-                                                                                "failed"
-                                                                                    ? "bf-badge-err"
-                                                                                    : "bf-badge-warn"
-                                                                            }
-                                                                            title={
-                                                                                entry.tip
-                                                                            }
-                                                                        >
-                                                                            {entry.badge}
-                                                                        </span>
-                                                                    )}
+                                                                    {entry.badge &&
+                                                                        !(
+                                                                            mainAction &&
+                                                                            mappingAction
+                                                                        ) && (
+                                                                            <span
+                                                                                className={
+                                                                                    entry.kind ===
+                                                                                    "failed"
+                                                                                        ? "bf-badge-err"
+                                                                                        : "bf-badge-warn"
+                                                                                }
+                                                                                title={
+                                                                                    entry.tip
+                                                                                }
+                                                                            >
+                                                                                {
+                                                                                    entry.badge
+                                                                                }
+                                                                            </span>
+                                                                        )}
                                                                     {entry.eps && (
                                                                         <span className="bf-subrow-eps">
                                                                             {entry.eps}
@@ -1210,7 +1281,10 @@ export default function Overview({
                                                                 </span>
                                                             </>
                                                         );
-                                                        if (!onRowClick) {
+                                                        if (
+                                                            !mainAction &&
+                                                            !mappingAction
+                                                        ) {
                                                             return (
                                                                 <span
                                                                     key={entry.key}
@@ -1220,6 +1294,56 @@ export default function Overview({
                                                                     {rowBody}
                                                                 </span>
                                                             );
+                                                        }
+                                                        if (mainAction && mappingAction) {
+                                                            return (
+                                                                <span
+                                                                    key={entry.key}
+                                                                    className="bf-subrow bf-subrow-dual"
+                                                                    title={
+                                                                        entry.tip ||
+                                                                        (entry.searchUrl
+                                                                            ? decodeSearchUrl(
+                                                                                  entry.searchUrl,
+                                                                              )
+                                                                            : undefined)
+                                                                    }
+                                                                >
+                                                                    <button
+                                                                        type="button"
+                                                                        className="bf-subrow-action"
+                                                                        aria-label={
+                                                                            rowLabel
+                                                                        }
+                                                                        onClick={
+                                                                            mainAction.onClick
+                                                                        }
+                                                                    >
+                                                                        {rowBody}
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        className="bf-badge-err bf-subrow-map"
+                                                                        aria-label={`${platformLabel(
+                                                                            entry.platform,
+                                                                        )} ${t(
+                                                                            "ov_recent_sync_open_mapping_tip",
+                                                                        )}`}
+                                                                        onClick={
+                                                                            mappingAction.onClick
+                                                                        }
+                                                                    >
+                                                                        {
+                                                                            mappingAction.label
+                                                                        }
+                                                                    </button>
+                                                                </span>
+                                                            );
+                                                        }
+                                                        const action =
+                                                            mainAction ?? mappingAction;
+                                                        if (!action) {
+                                                            return null;
                                                         }
                                                         return (
                                                             <button
@@ -1235,7 +1359,8 @@ export default function Overview({
                                                                           )
                                                                         : undefined)
                                                                 }
-                                                                onClick={onRowClick}
+                                                                aria-label={rowLabel}
+                                                                onClick={action.onClick}
                                                             >
                                                                 {rowBody}
                                                             </button>

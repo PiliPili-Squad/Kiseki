@@ -413,6 +413,58 @@ pub fn token_client_id_at(path: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Atomically write a token payload to `path` using a temp file in the same
+/// directory followed by a flushed rename.
+fn write_token_file_atomic(path: &Path, token: &TraktToken) -> Result<()> {
+    use std::io::Write as _;
+    let json = serde_json::to_string_pretty(token)?;
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    std::fs::create_dir_all(&dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
+    tmp.write_all(json.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|e| SyncError::Io(e.error))?;
+    Ok(())
+}
+
+/// Bind a legacy persisted token (written before `client_id` binding existed)
+/// to `client_id` atomically under the shared token lock.
+///
+/// Returns `Ok(true)` when the binding was written, and `Ok(false)` when the
+/// file is missing, malformed, or already carries a non-empty binding.
+///
+/// # Errors
+/// Returns an IO error when the file exists but cannot be read or rewritten.
+pub async fn bind_token_client_id(
+    path: &Path,
+    client_id: &str,
+) -> Result<bool> {
+    let client_id = client_id.trim();
+    if client_id.is_empty() {
+        return Ok(false);
+    }
+    let _guard = acquire_token_lock(path).await;
+    let data = match std::fs::read_to_string(path) {
+        Ok(data) => data,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    let mut token: TraktToken = match serde_json::from_str(&data) {
+        Ok(token) => token,
+        Err(_) => return Ok(false),
+    };
+    if !token.client_id.trim().is_empty() {
+        return Ok(false);
+    }
+    token.client_id = client_id.to_owned();
+    write_token_file_atomic(path, &token)?;
+    Ok(true)
+}
+
 /// Remove the persisted Trakt token file only if its `access_token` still
 /// matches `access_token`, while holding the shared token lock.
 ///
@@ -644,23 +696,9 @@ impl TraktApi {
     /// Callers must hold the token lock, or call [`TraktApi::save_token`] which
     /// acquires it automatically.
     fn write_token_locked(&self, token: &TraktToken) -> Result<()> {
-        use std::io::Write as _;
         let mut bound = token.clone();
         bound.client_id = self.client_id.clone();
-        let json = serde_json::to_string_pretty(&bound)?;
-        let dir = self
-            .token_path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."));
-        std::fs::create_dir_all(&dir)?;
-        let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
-        tmp.write_all(json.as_bytes())?;
-        tmp.as_file().sync_all()?;
-        tmp.persist(&self.token_path)
-            .map_err(|e| SyncError::Io(e.error))?;
-        Ok(())
+        write_token_file_atomic(&self.token_path, &bound)
     }
 
     /// Persist `token` atomically under the shared token lock and bind it to
@@ -1826,6 +1864,34 @@ mod tests {
         assert!(path.exists(), "non-matching token must stay on disk");
         assert!(remove_token_if_matches(&path, "access-a").await.unwrap());
         assert!(!path.exists(), "matching token must be removed");
+    }
+
+    #[tokio::test]
+    async fn bind_token_client_id_adopts_legacy_token_without_overwriting_bound()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(TraktApi::TOKEN_FILE_NAME);
+        let legacy = serde_json::json!({
+            "access_token": "acc",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "refresh_token": "ref",
+            "created_at": 1
+        });
+        std::fs::write(&path, serde_json::to_string(&legacy).unwrap()).unwrap();
+
+        assert!(bind_token_client_id(&path, "client-a").await.unwrap());
+        assert_eq!(token_client_id_at(&path).as_deref(), Some("client-a"));
+
+        // Already-bound tokens are never reassigned by the legacy upgrade path.
+        assert!(!bind_token_client_id(&path, "client-b").await.unwrap());
+        assert_eq!(token_client_id_at(&path).as_deref(), Some("client-a"));
+
+        // Missing and malformed files are left untouched.
+        let missing = dir.path().join("missing.json");
+        assert!(!bind_token_client_id(&missing, "client-a").await.unwrap());
+        std::fs::write(&missing, "not-json").unwrap();
+        assert!(!bind_token_client_id(&missing, "client-a").await.unwrap());
     }
 
     #[tokio::test]

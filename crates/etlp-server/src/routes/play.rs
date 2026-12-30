@@ -3470,7 +3470,9 @@ impl SyncGroupReport {
 
     fn trakt_mut(&mut self) -> &mut TraktGroupReport {
         self.trakt.get_or_insert_with(|| TraktGroupReport {
-            target_title: self.title.clone(),
+            // Keep the clean series/movie title; season prefixes are composed
+            // separately by Overview (`S1E10`) and notification formatting.
+            target_title: self.series_title.clone(),
             ..TraktGroupReport::default()
         })
     }
@@ -9430,6 +9432,42 @@ mod tests {
                 "expected search_url=None for bad title {bad_title:?}"
             );
         }
+    }
+
+    #[test]
+    fn trakt_outcome_title_is_clean_series_title_without_season_suffix() {
+        use crate::sync_notify::{SyncOutcome, SyncPlatform};
+
+        let data = PlaybackData {
+            item_type: "Episode".into(),
+            series_name: "Demo Show".into(),
+            season_number: Some(1),
+            index: Some(1),
+            ..Default::default()
+        };
+        let mut report = super::SyncBatchReport::default();
+        {
+            let tg = report.group_mut(&data).trakt_mut();
+            tg.current_eps.push(1);
+        }
+        let summary = report.into_summary();
+        let record = summary.items.first().expect("record");
+        assert_eq!(record.series_title, "Demo Show");
+        assert_eq!(record.title, "Demo Show S1");
+        assert_eq!(record.season_label.as_deref(), Some("S1"));
+        let trakt = record
+            .results
+            .iter()
+            .find(|r| r.platform == SyncPlatform::Trakt)
+            .expect("trakt result");
+        assert!(matches!(
+            &trakt.outcome,
+            SyncOutcome::Succeeded {
+                target_title,
+                current_summary,
+                ..
+            } if target_title == "Demo Show" && current_summary == "E1"
+        ));
     }
 
     #[test]

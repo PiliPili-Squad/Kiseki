@@ -2,6 +2,13 @@ import { zhCN } from "./zh-CN";
 
 export const ja: typeof zhCN = {
     ...zhCN,
+    onboarding_bgm_user_required: "先に Bangumi ユーザー名 / UID を入力してください",
+    onboarding_bgm_token_invalid:
+        "Bangumi アクセストークンの検証に失敗しました。確認して再試行してください",
+    onboarding_bgm_user_mismatch:
+        "アクセストークンは有効ですが、ユーザー名 / UID がアカウントと一致しません",
+    ov_addr_copy_failed: "ローカルアドレスのコピーに失敗しました",
+    vp_filter_checking: "検証中…",
     ov_recent_sync: "最近の同期",
     ov_recent_sync_clear: "クリア",
     ov_recent_sync_clear_failed: "最近の同期履歴を消去できませんでした",
@@ -214,7 +221,7 @@ export const ja: typeof zhCN = {
     sys_trakt_secret_placeholder: "任意：自前アプリの Client Secret",
     sys_trakt_host: "有効にするホスト",
     sys_trakt_host_desc:
-        'カンマ区切りのホストキーワード、空で無効；例 emby.local, 192.168.1；"." のみで全ホスト有効',
+        "カンマ区切りのホストキーワード、いずれかに一致すると同期を有効にします；空欄ではどのサーバーにも一致しません。",
     sys_trakt_host_placeholder: "例：localhost, 192.168., emby.example.com",
     sys_trakt_dup: "重複マークを許可",
     sys_trakt_dup_desc:
@@ -229,7 +236,7 @@ export const ja: typeof zhCN = {
     sys_bangumi_enabled_desc: "オフにすると、視聴データはBangumiへ同期されません",
     sys_bangumi_host: "有効にするホスト",
     sys_bangumi_host_desc:
-        'カンマ区切りのホストキーワード、空で無効；例 emby.local, 192.168.1；"." のみで全ホスト有効',
+        "カンマ区切りのホストキーワード、いずれかに一致すると同期を有効にします；空欄ではどのサーバーにも一致しません。",
     sys_bangumi_host_placeholder: "例：localhost, 192.168., emby.example.com",
     sys_bangumi_user: "ユーザー名 / UID",
     sys_bangumi_user_desc: "bgm.tv のユーザー名、または bgm.tv/user/123456 の数字",

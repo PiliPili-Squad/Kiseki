@@ -2,6 +2,13 @@ import { zhCN } from "./zh-CN";
 
 export const th: typeof zhCN = {
     ...zhCN,
+    onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
+    onboarding_bgm_token_invalid:
+        "Bangumi access token validation failed — please check and try again",
+    onboarding_bgm_user_mismatch:
+        "The access token is valid, but the username / UID does not match the account that owns it",
+    ov_addr_copy_failed: "Failed to copy local address",
+    vp_filter_checking: "Checking…",
     ov_recent_sync: "การซิงค์ล่าสุด",
     ov_recent_sync_clear: "ล้าง",
     ov_recent_sync_clear_failed: "Failed to clear recent sync history",
@@ -215,7 +222,7 @@ export const th: typeof zhCN = {
     sys_trakt_secret_placeholder: "ไม่บังคับ: Client Secret ของแอปของคุณเอง",
     sys_trakt_host: "เปิดใช้งานโฮสต์",
     sys_trakt_host_desc:
-        'คำหลักโฮสต์คั่นด้วยจุลภาค ปล่อยว่างเพื่อปิด；เช่น emby.local, 192.168.1；กรอก "." เพื่อเปิดทั้งหมด',
+        "คำหลักโฮสต์คั่นด้วยจุลภาค ปล่อยว่างเพื่อปิด；เช่น emby.local, 192.168.1",
     sys_trakt_host_placeholder: "เช่น localhost, 192.168., emby.example.com",
     sys_trakt_dup: "อนุญาตการทำเครื่องหมายซ้ำ",
     sys_trakt_dup_desc:
@@ -230,7 +237,7 @@ export const th: typeof zhCN = {
     sys_bangumi_enabled_desc: "เมื่อปิด จะไม่ซิงค์ข้อมูลการรับชมไปยัง Bangumi",
     sys_bangumi_host: "เปิดใช้งานโฮสต์",
     sys_bangumi_host_desc:
-        'คำหลักโฮสต์คั่นด้วยจุลภาค ปล่อยว่างเพื่อปิด；เช่น emby.local, 192.168.1；กรอก "." เพื่อเปิดทั้งหมด',
+        "คำหลักโฮสต์คั่นด้วยจุลภาค ปล่อยว่างเพื่อปิด；เช่น emby.local, 192.168.1",
     sys_bangumi_host_placeholder: "เช่น localhost, 192.168., emby.example.com",
     sys_bangumi_user: "ชื่อผู้ใช้ / UID",
     sys_bangumi_user_desc: "ชื่อผู้ใช้ bgm.tv หรือตัวเลขใน bgm.tv/user/123456",

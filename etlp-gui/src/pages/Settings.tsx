@@ -129,6 +129,8 @@ async function patch(section: string, key: string, value: unknown): Promise<void
     await invoke("update_config_field", { section, key, value });
 }
 
+type UpdateFn = (section: string, key: string, value: unknown) => Promise<boolean>;
+
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
 /**
@@ -373,6 +375,7 @@ function InputRow({
     value,
     placeholder,
     mono,
+    disabled,
     onCommit,
 }: {
     label: string;
@@ -380,6 +383,7 @@ function InputRow({
     value: string;
     placeholder?: string;
     mono?: boolean;
+    disabled?: boolean;
     onCommit: (v: string) => void;
 }) {
     const [local, setLocal] = useState(value);
@@ -399,6 +403,7 @@ function InputRow({
                     className={`input${mono ? " code" : ""}`}
                     value={local}
                     placeholder={placeholder ?? ""}
+                    disabled={disabled}
                     onChange={(e) => setLocal(e.target.value)}
                     onBlur={() => {
                         if (local !== value) onCommit(local);
@@ -578,21 +583,68 @@ function HostScopeRow({
     customDesc?: string;
     rawHost: string;
     placeholder?: string;
-    onCommit: (nextRaw: string) => void;
+    onCommit: (nextRaw: string) => Promise<boolean>;
 }) {
     const t = useI18n();
-    const parsed = parseHostList(rawHost);
-    const isAllInConfig = parsed.length === 1 && parsed[0] === ".";
     const [pendingCustom, setPendingCustom] = useState(false);
+    const [optimisticRaw, setOptimisticRaw] = useState<string | null>(null);
+    const effectiveRaw = optimisticRaw ?? rawHost;
+    const parsed = parseHostList(effectiveRaw);
+    // A standalone "." token anywhere in the list means "all servers" on the
+    // backend; never render the wildcard as a domain tag or treat mixed lists
+    // as custom-only.
+    const isAllInConfig = parsed.includes(".");
+    const customHosts = parsed.filter((host) => host !== ".");
+    const persistedParsed = parseHostList(rawHost);
+    const persistedIsAll = persistedParsed.includes(".");
+    const persistedCustomKey = persistedParsed.filter((host) => host !== ".").join(", ");
     const showCustom = !isAllInConfig || pendingCustom;
-    const customHosts = isAllInConfig ? [] : parsed;
-    const savedCustomRef = useRef<string>(isAllInConfig ? "" : rawHost);
+    const savedCustomRef = useRef<string>(persistedCustomKey);
+    const commitSeqRef = useRef(0);
+    const commitQueueRef = useRef<Promise<void>>(Promise.resolve());
 
     useEffect(() => {
-        if (!isAllInConfig && rawHost.trim()) {
-            savedCustomRef.current = rawHost;
+        if (!persistedIsAll) {
+            savedCustomRef.current = persistedCustomKey;
         }
-    }, [isAllInConfig, rawHost]);
+    }, [persistedIsAll, persistedCustomKey]);
+
+    const commit = useCallback(
+        async (nextRaw: string, keepCustomOnFailure = false) => {
+            const seq = ++commitSeqRef.current;
+            setOptimisticRaw(nextRaw);
+            const run = async () => {
+                const ok = await onCommit(nextRaw).catch(() => false);
+                // Only the newest queued write may update the saved switch-back
+                // target or clear the optimistic state; an older commit's
+                // rawHost prop update must not flash over a newer selection.
+                if (seq !== commitSeqRef.current) return;
+                if (!ok) {
+                    setOptimisticRaw(null);
+                    if (keepCustomOnFailure) setPendingCustom(true);
+                    return;
+                }
+                const parsedNext = parseHostList(nextRaw);
+                if (parsedNext.includes(".")) {
+                    // A wildcard list means "all servers"; remember only its
+                    // custom hosts as the one-click switch-back target. Storing
+                    // a mixed list such as "a.com, ." would keep `isAllInConfig`
+                    // true forever and make "Specific domains" unreachable.
+                    const customPart = parsedNext.filter((host) => host !== ".");
+                    if (customPart.length > 0) {
+                        savedCustomRef.current = customPart.join(", ");
+                    }
+                } else {
+                    savedCustomRef.current = nextRaw;
+                }
+                setOptimisticRaw(null);
+            };
+            const queued = commitQueueRef.current.catch(() => {}).then(run);
+            commitQueueRef.current = queued.catch(() => {});
+            await queued;
+        },
+        [onCommit],
+    );
 
     return (
         <>
@@ -607,10 +659,11 @@ function HostScopeRow({
                 onChange={(mode) => {
                     if (mode === "all") {
                         setPendingCustom(false);
-                        if (!isAllInConfig) onCommit(".");
-                    } else if (savedCustomRef.current.trim()) {
+                        if (!isAllInConfig) void commit(".");
+                    } else if (!isAllInConfig) {
                         setPendingCustom(false);
-                        onCommit(savedCustomRef.current);
+                    } else if (savedCustomRef.current.trim()) {
+                        void commit(savedCustomRef.current);
                     } else {
                         // Reveal the domain editor without immediately writing
                         // `enable_host = ""` (which would silently disable sync
@@ -628,16 +681,23 @@ function HostScopeRow({
                     onAdd={(tag) => {
                         const clean = tag.trim();
                         if (!clean) return;
-                        const next = [...customHosts, clean].join(", ");
-                        savedCustomRef.current = next;
+                        // Reject any input containing a standalone `.`
+                        // wildcard (including pasted comma lists such as
+                        // "a.com, .") and add the remaining parsed hosts.
+                        const tokens = parseHostList(clean);
+                        if (tokens.length === 0 || tokens.includes(".")) return;
+                        const additions = tokens.filter(
+                            (host) => !customHosts.includes(host),
+                        );
+                        if (additions.length === 0) return;
+                        const next = [...customHosts, ...additions].join(", ");
                         setPendingCustom(false);
-                        onCommit(next);
+                        void commit(next, true);
                     }}
                     onRemove={(i) => {
                         const next = customHosts.filter((_, j) => j !== i).join(", ");
-                        savedCustomRef.current = next;
                         setPendingCustom(false);
-                        onCommit(next);
+                        void commit(next);
                     }}
                 />
             )}
@@ -1116,7 +1176,7 @@ function TextareaRow({
             ? t("vp_filter_empty")
             : status
               ? status.text
-              : t("loading");
+              : t("vp_filter_checking");
         return (
             <div className="regex-collapse-row">
                 <div className="row">
@@ -1125,7 +1185,10 @@ function TextareaRow({
                         {desc && <div className="row-desc">{desc}</div>}
                     </div>
                     <div className="row-control">
-                        <span className={`regex-status-pill ${dotClass}`}>
+                        <span
+                            className={`regex-status-pill ${dotClass}`}
+                            title={summaryText}
+                        >
                             <span className="regex-status-dot" aria-hidden="true" />
                             <span>{summaryText}</span>
                         </span>
@@ -1303,11 +1366,16 @@ function FontPickerRow({
             .catch(() => setFonts(["SF Pro Text", "Helvetica Neue", "Arial", "Roboto"]));
     }, []);
 
-    // Build deduplicated option list: default sentinel + system fonts
-    const options = [
-        { value: "", label: t("sys_font_default") },
-        ...fonts.filter((f) => f.trim()).map((f) => ({ value: f, label: f })),
-    ];
+    // Build deduplicated option list: default sentinel + system fonts. Keep
+    // the saved value selectable before the font list loads so the trigger
+    // never misreports a saved custom font as "Default".
+    const fontOptions = fonts
+        .filter((f) => f.trim())
+        .map((f) => ({ value: f, label: f }));
+    const options = [{ value: "", label: t("sys_font_default") }, ...fontOptions];
+    if (value.trim() && !fontOptions.some((o) => o.value === value)) {
+        options.splice(1, 0, { value, label: value });
+    }
 
     return (
         <div className="row">
@@ -1423,6 +1491,19 @@ export default function Settings({
         }
     }, [addToast, t]);
 
+    // Re-read only the persisted config after a partially-applied save (e.g.
+    // Trakt token cleanup failed after the field was already written).
+    const refreshConfig = useCallback(async () => {
+        try {
+            const c = await invoke<ConfigDto>("get_config");
+            setCfg(c);
+            setLoadError(null);
+            loaded.current = true;
+        } catch {
+            /* keep the existing view when the reread itself fails */
+        }
+    }, []);
+
     useEffect(() => {
         const init = setTimeout(loadConfig, 0);
         return () => clearTimeout(init);
@@ -1438,7 +1519,7 @@ export default function Settings({
     }, [configRev, loadConfig]);
 
     const update = useCallback(
-        async (sec: string, key: string, value: unknown) => {
+        async (sec: string, key: string, value: unknown): Promise<boolean> => {
             try {
                 await patch(sec, key, value);
                 // The ConfigDto flattens some sections with a `${section}_`
@@ -1460,11 +1541,17 @@ export default function Settings({
                           } as ConfigDto)
                         : prev,
                 );
+                return true;
             } catch (e) {
                 addToast(mapBackendError(e, t), true);
+                // A save can fail after the backend already persisted the
+                // field (e.g. Trakt token cleanup failed). Reload the
+                // authoritative config so the UI never keeps stale state.
+                void refreshConfig();
+                return false;
             }
         },
-        [addToast, t],
+        [addToast, t, refreshConfig],
     );
 
     const handleAutostart = useCallback(
@@ -1515,7 +1602,14 @@ export default function Settings({
             />
         );
     if (section === "trakt")
-        return <TraktSection cfg={cfg} update={update} addToast={addToast} />;
+        return (
+            <TraktSection
+                cfg={cfg}
+                update={update}
+                refreshConfig={refreshConfig}
+                addToast={addToast}
+            />
+        );
     if (section === "download") return <DownloadSection cfg={cfg} update={update} />;
     if (section === "system")
         return (
@@ -4038,7 +4132,7 @@ function BangumiSection({
     onConsumeMappingJump,
 }: {
     cfg: ConfigDto;
-    update: (s: string, k: string, v: unknown) => void;
+    update: UpdateFn;
     addToast: (msg: string, err?: boolean) => void;
     pendingMappingJump?: MappingJumpIntent | null;
     onConsumeMappingJump?: (seq: number) => void;
@@ -4327,10 +4421,12 @@ function ChevronIcon({ open }: { open: boolean }) {
 function TraktSection({
     cfg,
     update,
+    refreshConfig,
     addToast,
 }: {
     cfg: ConfigDto;
-    update: (s: string, k: string, v: unknown) => void;
+    update: UpdateFn;
+    refreshConfig: () => Promise<void>;
     addToast: (msg: string, err?: boolean) => void;
 }) {
     const t = useI18n();
@@ -4344,8 +4440,21 @@ function TraktSection({
     const [advancedOpen, setAdvancedOpen] = useState(false);
     const [testing, setTesting] = useState(false);
     const [switching, setSwitching] = useState(false);
+    const [savingClientId, setSavingClientId] = useState(false);
     const [invalidClient, setInvalidClient] = useState(false);
     const authGenRef = useRef(0);
+    const accountReqRef = useRef(0);
+    const credentialBusyRef = useRef(false);
+    const pendingActionRef = useRef<"login" | "switch" | null>(null);
+    const lastClientIdRef = useRef(cfg.trakt_client_id);
+
+    // A previous client_id error cannot survive an authoritative config change
+    // (including a change persisted before a cleanup error was returned).
+    useEffect(() => {
+        if (lastClientIdRef.current === cfg.trakt_client_id) return;
+        lastClientIdRef.current = cfg.trakt_client_id;
+        setInvalidClient(false);
+    }, [cfg.trakt_client_id]);
 
     // Latest `has_builtin_client_id`, readable from async handlers without
     // re-subscribing the device-auth event listener every time the account
@@ -4354,6 +4463,14 @@ function TraktSection({
     useEffect(() => {
         hasBuiltinRef.current = acct?.has_builtin_client_id !== false;
     }, [acct]);
+
+    // Latest configured Client ID, readable from the device-auth event
+    // listener without re-subscribing (which would briefly drop events) every
+    // time the config refreshes.
+    const traktClientIdRef = useRef(cfg.trakt_client_id);
+    useEffect(() => {
+        traktClientIdRef.current = cfg.trakt_client_id;
+    }, [cfg.trakt_client_id]);
 
     /**
      * Wording for a rejected Client ID. Only promise the one-click switch to
@@ -4368,8 +4485,10 @@ function TraktSection({
     );
 
     const refreshAccount = useCallback(async () => {
+        const req = ++accountReqRef.current;
         try {
             const status = await invoke<TraktAccountStatus>("get_trakt_account_status");
+            if (req !== accountReqRef.current) return;
             setAcct(status);
             if (status.authorized) {
                 if (status.username) {
@@ -4392,6 +4511,20 @@ function TraktSection({
             }
             // No compile-time built-in Client ID: surface the manual fields.
             if (!status.has_builtin_client_id) setAdvancedOpen(true);
+            // Username lookup is network-bound: populate it asynchronously so
+            // it can never delay the credential row or login state.
+            if (status.authorized) {
+                void invoke<string | null>("fetch_trakt_username")
+                    .then((username) => {
+                        if (req !== accountReqRef.current || !username) return;
+                        writeCachedTraktUsername(username);
+                        setCachedUsername(username);
+                        setAcct((prev) =>
+                            prev && prev.authorized ? { ...prev, username } : prev,
+                        );
+                    })
+                    .catch(() => {});
+            }
         } catch {
             /* ignore: older backend without the command */
         }
@@ -4411,19 +4544,35 @@ function TraktSection({
         let unlisten: (() => void) | undefined;
         listen<TraktDeviceAuthStatus>("trakt-device-auth-status", (event) => {
             const payload = event.payload;
+            authGenRef.current += 1;
             setStarting(false);
             setAwaiting(false);
             setDeviceCode(null);
             if (payload.status === "cancelled") {
-                authGenRef.current += 1;
                 return;
             }
             if (payload.status === "authorized") {
+                // Optimistically mark the account connected before the status
+                // refresh so the login button never flashes back while local
+                // account data is reloaded.
+                accountReqRef.current += 1;
                 setInvalidClient(false);
-                if (payload.username) {
-                    writeCachedTraktUsername(payload.username);
-                    setCachedUsername(payload.username);
-                }
+                // Authorization may belong to a different account; clear any
+                // cached name when this event could not fetch the new one.
+                writeCachedTraktUsername(payload.username ?? null);
+                setCachedUsername(payload.username ?? null);
+                const optimisticUsername = payload.username ?? null;
+                setAcct((prev) => ({
+                    has_builtin_client_id:
+                        prev?.has_builtin_client_id ?? hasBuiltinRef.current,
+                    using_custom_client_id:
+                        prev?.using_custom_client_id ??
+                        traktClientIdRef.current.trim() !== "",
+                    has_effective_client_id: prev?.has_effective_client_id ?? true,
+                    authorized: true,
+                    username: optimisticUsername,
+                    pending_auth: null,
+                }));
                 addToast(
                     payload.username
                         ? t("trakt_connected_user", { username: payload.username })
@@ -4457,8 +4606,13 @@ function TraktSection({
 
     const startLogin = useCallback(async () => {
         if (awaiting || starting) return;
+        if (switching || savingClientId || credentialBusyRef.current) {
+            pendingActionRef.current = "login";
+            return;
+        }
         const gen = ++authGenRef.current;
         setStarting(true);
+        setDeviceCode(null);
         setInvalidClient(false);
         try {
             const start = await invoke<TraktDeviceAuthStart>("start_trakt_device_auth");
@@ -4480,7 +4634,7 @@ function TraktSection({
         } finally {
             if (gen === authGenRef.current) setStarting(false);
         }
-    }, [awaiting, starting, addToast, t, invalidClientToast]);
+    }, [awaiting, starting, switching, savingClientId, addToast, t, invalidClientToast]);
 
     const cancelLogin = useCallback(async () => {
         authGenRef.current += 1;
@@ -4506,30 +4660,91 @@ function TraktSection({
 
     const switchToBuiltin = useCallback(async () => {
         if (switching || awaiting || starting) return;
-        // The custom credentials are about to be replaced: invalidate any
-        // in-flight device-code poll and drop the waiting UI first so a stale
-        // result can neither land on the new credentials nor leave the panel
-        // stuck in the "waiting for browser" state.
-        authGenRef.current += 1;
-        setStarting(false);
-        setAwaiting(false);
-        setDeviceCode(null);
-        setInvalidClient(false);
+        if (savingClientId || credentialBusyRef.current) {
+            pendingActionRef.current = "switch";
+            return;
+        }
+        credentialBusyRef.current = true;
         setSwitching(true);
+        let succeeded = false;
         try {
             await invoke("switch_trakt_to_builtin");
-            // Keep the optimistic config view in sync with the cleared fields.
-            update("trakt", "client_id", "");
-            update("trakt", "client_secret", "");
-            setInvalidClient(false);
+            succeeded = true;
             addToast(t("trakt_switched_builtin"));
-            await refreshAccount();
         } catch (e) {
             addToast(mapBackendError(e, t), true);
         } finally {
+            authGenRef.current += 1;
+            accountReqRef.current += 1;
+            setStarting(false);
+            if (succeeded) {
+                setAwaiting(false);
+                setDeviceCode(null);
+                setInvalidClient(false);
+            }
+            // The backend may have cleared the fields/cancelled the poll even
+            // when token cleanup returned an error; resync both views.
+            await Promise.all([refreshConfig(), refreshAccount()]);
+            credentialBusyRef.current = false;
             setSwitching(false);
         }
-    }, [switching, awaiting, starting, update, addToast, t, refreshAccount]);
+    }, [
+        switching,
+        awaiting,
+        starting,
+        savingClientId,
+        refreshConfig,
+        addToast,
+        t,
+        refreshAccount,
+    ]);
+
+    const commitClientId = useCallback(
+        async (v: string) => {
+            if (savingClientId || switching || credentialBusyRef.current) {
+                return;
+            }
+            credentialBusyRef.current = true;
+            setSavingClientId(true);
+            let saved = false;
+            try {
+                saved = await update("trakt", "client_id", v);
+                authGenRef.current += 1;
+                accountReqRef.current += 1;
+                setStarting(false);
+                if (saved) {
+                    setAwaiting(false);
+                    setDeviceCode(null);
+                    setInvalidClient(false);
+                }
+                // Re-read both views: backend may have cleared client_secret and
+                // removed the token (success), or applied config then reported a
+                // cleanup failure.
+                await Promise.all([refreshConfig(), refreshAccount()]);
+            } finally {
+                if (!saved) {
+                    // Save failed (disk still holds the old Client ID): drop any
+                    // Login/Switch queued while the save was in flight instead
+                    // of running it against the stale ID.
+                    pendingActionRef.current = null;
+                }
+                credentialBusyRef.current = false;
+                setSavingClientId(false);
+            }
+        },
+        [savingClientId, switching, update, refreshConfig, refreshAccount],
+    );
+
+    // If the user clicked Login / Switch while a client_id save or built-in
+    // switch was still in flight, continue that action once the write settles.
+    useEffect(() => {
+        if (savingClientId || switching) return;
+        const pending = pendingActionRef.current;
+        if (!pending) return;
+        pendingActionRef.current = null;
+        if (pending === "login") void startLogin();
+        else void switchToBuiltin();
+    }, [savingClientId, switching, startLogin, switchToBuiltin]);
 
     const testAuth = useCallback(async () => {
         if (testing) return;
@@ -4563,12 +4778,22 @@ function TraktSection({
     const connectedLabel = displayUsername
         ? t("trakt_connected_user", { username: displayUsername })
         : t("trakt_connected");
+    // Derive the custom-credential row from local config immediately so it
+    // never waits on the account-status command.
+    const usingCustomClientId = cfg.trakt_client_id.trim() !== "";
+    const waiting = starting || awaiting;
 
     return (
         <>
             <div className="settings-group">
+                <ToggleRow
+                    label={t("sys_trakt_enabled")}
+                    desc={t("sys_trakt_enabled_desc")}
+                    checked={cfg.trakt_enabled}
+                    onChange={(v) => update("trakt", "enabled", v)}
+                />
                 {/* One-click Trakt connection */}
-                <div className="row">
+                <div className="row trakt-login-row">
                     <div className="row-label">
                         <div>{t("sys_trakt_connection")}</div>
                         <div className="row-desc">
@@ -4576,7 +4801,7 @@ function TraktSection({
                         </div>
                     </div>
                     <div className="row-control">
-                        {awaiting ? (
+                        {waiting ? (
                             <>
                                 <button type="button" className="btn" disabled>
                                     {t("trakt_login_waiting")}
@@ -4584,6 +4809,7 @@ function TraktSection({
                                 <button
                                     type="button"
                                     className="btn-text"
+                                    disabled={switching || savingClientId}
                                     onClick={() => void cancelLogin()}
                                 >
                                     {t("trakt_login_cancel")}
@@ -4622,12 +4848,6 @@ function TraktSection({
                     </div>
                 </div>
 
-                <ToggleRow
-                    label={t("sys_trakt_enabled")}
-                    desc={t("sys_trakt_enabled_desc")}
-                    checked={cfg.trakt_enabled}
-                    onChange={(v) => update("trakt", "enabled", v)}
-                />
                 <HostScopeRow
                     label={t("sync_host_scope")}
                     desc={t("sync_host_scope_desc")}
@@ -4653,7 +4873,7 @@ function TraktSection({
                     </div>
                 )}
 
-                {acct?.using_custom_client_id && (
+                {usingCustomClientId && (
                     <div className="row">
                         <div className="row-label">
                             <div>
@@ -4666,7 +4886,7 @@ function TraktSection({
                                 {t("sys_trakt_custom_client_desc")}
                             </div>
                         </div>
-                        {acct.has_builtin_client_id && (
+                        {acct?.has_builtin_client_id && (
                             <div className="row-control">
                                 <button
                                     type="button"
@@ -4736,20 +4956,8 @@ function TraktSection({
                             value={cfg.trakt_client_id}
                             placeholder={t("sys_trakt_id_placeholder")}
                             mono
-                            onCommit={(v) => {
-                                // Changing the Client ID invalidates the token
-                                // and aborts any device-auth poll backend-side.
-                                authGenRef.current += 1;
-                                setStarting(false);
-                                setAwaiting(false);
-                                setDeviceCode(null);
-                                setInvalidClient(false);
-                                Promise.resolve(update("trakt", "client_id", v)).finally(
-                                    () => {
-                                        void refreshAccount();
-                                    },
-                                );
-                            }}
+                            disabled={savingClientId || switching}
+                            onCommit={(v) => void commitClientId(v)}
                         />
                         <InputRow
                             label={t("sys_trakt_secret")}
@@ -4757,6 +4965,7 @@ function TraktSection({
                             value={cfg.trakt_client_secret}
                             placeholder={t("sys_trakt_secret_placeholder")}
                             mono
+                            disabled={savingClientId || switching}
                             onCommit={(v) => update("trakt", "client_secret", v)}
                         />
                     </>

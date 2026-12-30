@@ -686,6 +686,59 @@ impl BangumiApi {
         Err(SyncError::Api { status, body })
     }
 
+    /// Verify the access token and that the authenticated account matches
+    /// `expected_user` (either the bgm.tv username or numeric UID).
+    ///
+    /// Uses [`crate::curl::read_status_only`] so the `/me` payload (which may
+    /// contain PII such as email) is never written to the log. Returns
+    /// `Ok(false)` when the token is valid but belongs to a different account.
+    pub async fn verify_token_for_user(
+        &self,
+        expected_user: &str,
+    ) -> Result<bool> {
+        let expected = expected_user.trim();
+        if expected.is_empty() {
+            return Ok(false);
+        }
+        debug!(
+            user = %self.username,
+            "bangumi: GET /me (verify token owner)"
+        );
+        let resp = crate::curl::send_logged(
+            DOMAIN,
+            self.http
+                .get(self.url(PATH_ME))
+                .headers(self.auth_headers()),
+        )
+        .await?;
+        let (status, body) =
+            crate::curl::read_status_only(DOMAIN, resp).await?;
+        let status_code = status.as_u16();
+        if status_code == 401 || status_code == 403 {
+            return Err(SyncError::Unauthorized);
+        }
+        if !(200..300).contains(&status_code) {
+            return Err(SyncError::Api {
+                status: status_code,
+                body,
+            });
+        }
+        let me: serde_json::Value =
+            serde_json::from_str(&body).map_err(SyncError::Json)?;
+        let username_matches = me
+            .get("username")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|name| name.trim().eq_ignore_ascii_case(expected));
+        let id_matches = match me.get("id") {
+            Some(serde_json::Value::Number(n)) => {
+                n.as_u64().is_some_and(|id| expected == id.to_string())
+            }
+            Some(serde_json::Value::String(s)) => s.trim() == expected,
+            _ => false,
+        };
+        Ok(username_matches || id_matches)
+    }
+
     fn url(&self, path: &str) -> String {
         format!("{}/{}", self.base_url.trim_end_matches('/'), path)
     }
@@ -4449,6 +4502,42 @@ mod tests {
 
         let api = make_api(&server).await;
         let err = api.verify_token().await.unwrap_err();
+        assert!(matches!(err, SyncError::Unauthorized));
+    }
+
+    #[tokio::test]
+    async fn verify_token_for_user_matches_username_or_uid() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({
+                    "id": 123456,
+                    "username": "TestUser",
+                    "nickname": "Display Name",
+                }),
+            ))
+            .mount(&server)
+            .await;
+
+        let api = make_api(&server).await;
+        assert!(api.verify_token_for_user("testuser").await.unwrap());
+        assert!(api.verify_token_for_user("123456").await.unwrap());
+        assert!(!api.verify_token_for_user("other").await.unwrap());
+        assert!(!api.verify_token_for_user("  ").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn verify_token_for_user_maps_401_to_unauthorized() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+
+        let api = make_api(&server).await;
+        let err = api.verify_token_for_user("testuser").await.unwrap_err();
         assert!(matches!(err, SyncError::Unauthorized));
     }
 

@@ -2,6 +2,13 @@ import { zhCN } from "./zh-CN";
 
 export const de: typeof zhCN = {
     ...zhCN,
+    onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
+    onboarding_bgm_token_invalid:
+        "Bangumi access token validation failed — please check and try again",
+    onboarding_bgm_user_mismatch:
+        "The access token is valid, but the username / UID does not match the account that owns it",
+    ov_addr_copy_failed: "Failed to copy local address",
+    vp_filter_checking: "Checking…",
     ov_recent_sync: "Letzte Synchronisierungen",
     ov_recent_sync_clear: "Leeren",
     ov_recent_sync_clear_failed: "Failed to clear recent sync history",
@@ -222,7 +229,7 @@ export const de: typeof zhCN = {
     sys_trakt_secret_placeholder: "Optional: Client Secret deiner eigenen Trakt-App",
     sys_trakt_host: "Host aktivieren",
     sys_trakt_host_desc:
-        'Kommagetrennte Host-Schlüsselwörter, leer lassen zum Deaktivieren；z. B. emby.local, 192.168.1；"." eingeben um alle zu aktivieren',
+        "Kommagetrennte Host-Schlüsselwörter, leer lassen zum Deaktivieren；z. B. emby.local, 192.168.1",
     sys_trakt_host_placeholder: "z. B. localhost, 192.168., emby.example.com",
     sys_trakt_dup: "Doppeltes Markieren zulassen",
     sys_trakt_dup_desc:
@@ -238,7 +245,7 @@ export const de: typeof zhCN = {
         "Wenn deaktiviert, werden keine Wiedergabedaten an Bangumi synchronisiert",
     sys_bangumi_host: "Host aktivieren",
     sys_bangumi_host_desc:
-        'Kommagetrennte Host-Schlüsselwörter, leer lassen zum Deaktivieren；z. B. emby.local, 192.168.1；"." eingeben um alle zu aktivieren',
+        "Kommagetrennte Host-Schlüsselwörter, leer lassen zum Deaktivieren；z. B. emby.local, 192.168.1",
     sys_bangumi_host_placeholder: "z. B. localhost, 192.168., emby.example.com",
     sys_bangumi_user: "Benutzername / UID",
     sys_bangumi_user_desc: "bgm.tv-Benutzername oder die Ziffern in bgm.tv/user/123456",

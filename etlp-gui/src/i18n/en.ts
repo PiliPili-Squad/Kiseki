@@ -231,7 +231,7 @@ export const en: typeof zhCN = {
     sys_trakt_secret_placeholder: "Optional: Client Secret of your own Trakt app",
     sys_trakt_host: "Enable Host",
     sys_trakt_host_desc:
-        'Comma-separated host keywords; leave empty to disable. e.g. emby.local, 192.168.1 — enter "." to enable all',
+        "Comma-separated host keywords; sync is enabled when any keyword matches. Leave empty to match no server.",
     sys_trakt_host_placeholder: "e.g. localhost, 192.168., emby.example.com",
     sys_trakt_dup: "Allow Duplicate Marking",
     sys_trakt_dup_desc:
@@ -248,7 +248,7 @@ export const en: typeof zhCN = {
     sys_bangumi_enabled_desc: "When off, no viewing data is synced to Bangumi",
     sys_bangumi_host: "Enable Host",
     sys_bangumi_host_desc:
-        'Comma-separated host keywords; sync is enabled when any keyword matches. Leave empty to disable sync for all servers. To enable for every server, type "." in the input box and click Add.',
+        "Comma-separated host keywords; sync is enabled when any keyword matches. Leave empty to match no server.",
     sys_bangumi_host_placeholder: "e.g. localhost, 192.168., emby.example.com",
     sys_bangumi_user: "Username / UID",
     sys_bangumi_user_desc: "bgm.tv username or the digits in bgm.tv/user/123456",
@@ -716,8 +716,15 @@ export const en: typeof zhCN = {
     onboarding_bgm_saved: "Bangumi sync saved and enabled",
     onboarding_bgm_token_required: "Please enter a Bangumi Access Token first",
     ov_addr_copied: "Copied {addr}",
+    ov_addr_copy_failed: "Failed to copy local address",
     ov_copy_addr_tip: "Click to copy {addr}",
     ov_unmatched_short: "Unmatched",
     ov_search_in_bgm: "Search “{title}” on Bangumi",
     logs_latest: "↓ Latest",
+    onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
+    onboarding_bgm_token_invalid:
+        "Bangumi access token validation failed — please check and try again",
+    onboarding_bgm_user_mismatch:
+        "The access token is valid, but the username / UID does not match the account that owns it",
+    vp_filter_checking: "Checking…",
 };

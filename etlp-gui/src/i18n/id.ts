@@ -2,6 +2,13 @@ import { zhCN } from "./zh-CN";
 
 export const id: typeof zhCN = {
     ...zhCN,
+    onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
+    onboarding_bgm_token_invalid:
+        "Bangumi access token validation failed — please check and try again",
+    onboarding_bgm_user_mismatch:
+        "The access token is valid, but the username / UID does not match the account that owns it",
+    ov_addr_copy_failed: "Failed to copy local address",
+    vp_filter_checking: "Checking…",
     ov_recent_sync: "Sinkronisasi Terbaru",
     ov_recent_sync_clear: "Hapus",
     ov_recent_sync_clear_failed: "Failed to clear recent sync history",
@@ -218,7 +225,7 @@ export const id: typeof zhCN = {
     sys_trakt_secret_placeholder: "Opsional: Client Secret aplikasi Anda",
     sys_trakt_host: "Aktifkan Host",
     sys_trakt_host_desc:
-        'Kata kunci host yang dipisahkan koma, kosong untuk menonaktifkan；mis. emby.local, 192.168.1；masukkan "." untuk mengaktifkan semua',
+        "Kata kunci host yang dipisahkan koma, kosong untuk menonaktifkan；mis. emby.local, 192.168.1",
     sys_trakt_host_placeholder: "mis. localhost, 192.168., emby.example.com",
     sys_trakt_dup: "Izinkan Penandaan Ulang",
     sys_trakt_dup_desc:
@@ -234,7 +241,7 @@ export const id: typeof zhCN = {
         "Jika mati, tidak ada data tontonan yang disinkronkan ke Bangumi",
     sys_bangumi_host: "Aktifkan Host",
     sys_bangumi_host_desc:
-        'Kata kunci host yang dipisahkan koma, kosong untuk menonaktifkan；mis. emby.local, 192.168.1；masukkan "." untuk mengaktifkan semua',
+        "Kata kunci host yang dipisahkan koma, kosong untuk menonaktifkan；mis. emby.local, 192.168.1",
     sys_bangumi_host_placeholder: "mis. localhost, 192.168., emby.example.com",
     sys_bangumi_user: "Nama Pengguna / UID",
     sys_bangumi_user_desc: "Nama pengguna bgm.tv atau angka di bgm.tv/user/123456",

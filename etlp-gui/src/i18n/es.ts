@@ -2,6 +2,13 @@ import { zhCN } from "./zh-CN";
 
 export const es: typeof zhCN = {
     ...zhCN,
+    onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
+    onboarding_bgm_token_invalid:
+        "Bangumi access token validation failed — please check and try again",
+    onboarding_bgm_user_mismatch:
+        "The access token is valid, but the username / UID does not match the account that owns it",
+    ov_addr_copy_failed: "Failed to copy local address",
+    vp_filter_checking: "Checking…",
     ov_recent_sync: "Sincronización reciente",
     ov_recent_sync_clear: "Borrar",
     ov_recent_sync_clear_failed: "Failed to clear recent sync history",
@@ -223,7 +230,7 @@ export const es: typeof zhCN = {
     sys_trakt_secret_placeholder: "Opcional: Client Secret de tu propia app",
     sys_trakt_host: "Activar host",
     sys_trakt_host_desc:
-        'Palabras clave de host separadas por comas, vacío para desactivar；ej. emby.local, 192.168.1；ingresa "." para activar todos',
+        "Palabras clave de host separadas por comas, vacío para desactivar；ej. emby.local, 192.168.1",
     sys_trakt_host_placeholder: "p. ej. localhost, 192.168., emby.example.com",
     sys_trakt_dup: "Permitir marcado duplicado",
     sys_trakt_dup_desc:
@@ -239,7 +246,7 @@ export const es: typeof zhCN = {
         "Al desactivarlo, no se sincronizan datos de visualización con Bangumi",
     sys_bangumi_host: "Activar host",
     sys_bangumi_host_desc:
-        'Palabras clave de host separadas por comas, vacío para desactivar；ej. emby.local, 192.168.1；ingresa "." para activar todos',
+        "Palabras clave de host separadas por comas, vacío para desactivar；ej. emby.local, 192.168.1",
     sys_bangumi_host_placeholder: "p. ej. localhost, 192.168., emby.example.com",
     sys_bangumi_user: "Nombre de usuario / UID",
     sys_bangumi_user_desc:

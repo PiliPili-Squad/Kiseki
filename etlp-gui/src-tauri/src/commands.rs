@@ -615,6 +615,9 @@ pub struct GuiState {
     pub trakt_auth_cancel: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     /// Active Trakt device-code authorization session paired with its epoch.
     pub trakt_pending_auth: Mutex<Option<(u64, TraktPendingAuth)>>,
+    /// Last effective Trakt `Client ID` reconciled by this process. A change
+    /// cancels any active device-auth poll, even when no token file exists.
+    pub trakt_effective_client_id: Mutex<Option<String>>,
     /// Set once the one-shot startup session recovery has been launched, so
     /// stop/start and reload cycles never recover/track the same session twice.
     pub session_recovery_started: AtomicBool,
@@ -639,6 +642,15 @@ impl Default for GuiState {
         let data = platform::data_dir().unwrap_or_else(|| PathBuf::from("."));
         let initial_config = platform::config_dir()
             .and_then(|d| etlp_config::Config::load_from_dir(&d).ok());
+        Self::from_initial_config(initial_config, data)
+    }
+}
+
+impl GuiState {
+    fn from_initial_config(
+        initial_config: Option<etlp_config::Config>,
+        data: PathBuf,
+    ) -> Self {
         let initial_port = initial_config
             .as_ref()
             .and_then(|c| u16::try_from(c.server.listen_port).ok())
@@ -651,6 +663,8 @@ impl Default for GuiState {
             .as_ref()
             .map(|c| c.gui.recent_sync_limit)
             .unwrap_or(etlp_config::DEFAULT_RECENT_SYNC_LIMIT);
+        let initial_trakt_client_id =
+            initial_config.as_ref().map(effective_trakt_client_id);
         Self {
             running: AtomicBool::new(false),
             app_state: Mutex::new(None),
@@ -678,14 +692,18 @@ impl Default for GuiState {
             trakt_auth_epoch: AtomicU64::new(0),
             trakt_auth_cancel: Mutex::new(None),
             trakt_pending_auth: Mutex::new(None),
+            trakt_effective_client_id: Mutex::new(initial_trakt_client_id),
             session_recovery_started: AtomicBool::new(false),
             kill_player_done: AtomicBool::new(false),
             startup_update: Mutex::new(None),
         }
     }
-}
 
-impl GuiState {
+    /// State for tests: never reads the host's config dir or data dir.
+    #[cfg(test)]
+    fn new_for_test() -> Self {
+        Self::from_initial_config(None, PathBuf::from("."))
+    }
     /// Return the count of currently active player sessions, or 0 when idle/stopped.
     #[must_use]
     pub fn active_players(&self) -> usize {
@@ -1282,14 +1300,30 @@ async fn start_server_locked(state: &GuiState) -> Result<u16, String> {
     platform::migrate_layout(&data_dir);
     std::fs::create_dir_all(platform::log_dir_in(&data_dir)).ok();
 
-    let config = load_or_default_config(&cfg_dir)?;
-    // External config edits can change the effective Trakt Client ID while
-    // the app was idle; drop a token minted under a different application.
-    // Cleanup failure is non-fatal so a locked token file cannot block server
-    // startup.
-    if let Err(e) = reconcile_trakt_client_id(state, &config).await {
-        warn!("trakt credential reconciliation failed at startup: {e}");
-    }
+    // External config edits can change the effective Trakt Client ID while the
+    // app was idle, and materializing a missing config must cancel any active
+    // device-auth poll. Cleanup/marker failure is non-fatal so a locked token
+    // file cannot block server startup; the token is preserved on failure.
+    let config = match load_or_create_config_with_state(state, &cfg_dir).await {
+        Ok((config, cleanup)) => {
+            if let Some(e) = cleanup {
+                warn!(
+                    "trakt credential reconciliation failed at startup: {e}"
+                );
+            }
+            config
+        }
+        Err(e) if etlp_config::existing_config_path(&cfg_dir).is_none() => {
+            warn!(
+                "cannot persist default config ({e}); running with in-memory defaults"
+            );
+            let defaults = Config::with_defaults(cfg_dir.join("config.toml"));
+            let next = effective_trakt_client_id(&defaults);
+            let _ = sync_trakt_effective_client_id(state, &next);
+            defaults
+        }
+        Err(e) => return Err(e),
+    };
 
     // Apply the configured log level now that we have a running config.
     apply_live_log_settings(state, &config)?;
@@ -1410,15 +1444,18 @@ pub fn get_server_status(state: State<'_, GuiState>) -> serde_json::Value {
 
 /// Return all user-visible config fields, loading from disk.
 ///
-/// If no config file exists, writes a default one first so the UI always has
-/// something to show and subsequent `update_config_field` calls have a file to
-/// patch into.
+/// If no config file exists, writes a default one first (with the
+/// unknown-baseline sentinel) and reconciles Trakt credentials so the UI always
+/// has something to show and subsequent `update_config_field` calls have a file
+/// to patch into.
 #[tauri::command]
-pub async fn get_config() -> Result<ConfigDto, String> {
+pub async fn get_config(
+    state: State<'_, GuiState>,
+) -> Result<ConfigDto, String> {
     let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
     std::fs::create_dir_all(&cfg_dir).map_err(err_create_config_dir)?;
 
-    let config = load_or_default_config(&cfg_dir)?;
+    let config = load_config_for_read(&state, &cfg_dir).await?;
     Ok(ConfigDto::from(&config))
 }
 
@@ -1604,10 +1641,18 @@ pub async fn update_config_field(
     let path = etlp_config::existing_config_path(&cfg_dir)
         .unwrap_or_else(|| cfg_dir.join("config.toml"));
 
+    let config_existed = path.exists();
     // If the file does not exist yet, write the default template so toml_edit
-    // has a valid document to patch into.
-    if !path.exists() {
-        write_default_config(&path)?;
+    // has a valid document to patch into. Going through the state-aware helper
+    // records the unknown-baseline sentinel before publishing, cancels any
+    // active device-auth poll for the new effective Client ID, and reconciles
+    // cached credentials even if a later validation returns early.
+    if !config_existed {
+        let (_config, cleanup) =
+            load_or_create_config_with_state(&state, &cfg_dir).await?;
+        if let Some(e) = cleanup {
+            return Err(e);
+        }
     }
 
     // Refuse to patch a config file that cannot be parsed: a typo elsewhere in
@@ -1645,13 +1690,14 @@ pub async fn update_config_field(
         }
     }
 
-    // Capture the outgoing Trakt Client ID before patching so a change can
-    // invalidate the token that was minted under it.
-    let previous_trakt_client_id = if section == "trakt" && key == "client_id" {
-        Some(configured_trakt_client_id(&cfg_dir))
-    } else {
-        None
-    };
+    // Capture the outgoing Trakt custom Client ID before patching so an
+    // explicit edit/clear can cancel the active poll and drop the old token.
+    let previous_custom_trakt_client_id =
+        if section == "trakt" && key == "client_id" {
+            Some(configured_trakt_client_id(&cfg_dir))
+        } else {
+            None
+        };
 
     match patch_field(&path, &section, &key, &value) {
         Ok(()) => {
@@ -1715,37 +1761,70 @@ pub async fn update_config_field(
                     .unwrap_or(fallback);
                 apply_recent_sync_limit_live(&state, limit);
             }
-            // cannot loop forever. A token cleanup failure is logged but never
-            // turned into a failed config save, because the new config is
-            // already persisted and applied.
-            if previous_trakt_client_id.is_some()
-                && configured_trakt_client_id(&cfg_dir).is_empty()
-                && etlp_config::TraktSection::has_builtin_client_id()
-            {
-                // Clearing a personal Client ID while this build ships the
-                // built-in public one makes any leftover `client_secret`
-                // meaningless (and unsafe to send alongside it): drop it from
-                // disk so the config stays clean.
-                let empty = serde_json::Value::String(String::new());
-                if let Err(e) =
-                    patch_field(&path, "trakt", "client_secret", &empty)
-                {
-                    warn!("clear trakt.client_secret failed: {e}");
-                }
-            }
-            // Re-read the persisted config on every successful patch so an
+            // Re-read the persisted config after every successful patch so an
             // external hand edit (e.g. changing `trakt.client_id`) followed by
-            // saving any unrelated UI field still reconciles the cached token.
+            // saving an unrelated UI field still reconciles the cached token.
+            let mut cleanup_errors: Vec<String> = Vec::new();
             match load_or_default_config(&cfg_dir) {
                 Ok(new_config) => {
-                    if let Err(e) =
-                        reconcile_trakt_client_id(&state, &new_config).await
-                    {
-                        warn!("trakt credential reconciliation failed: {e}");
+                    match trakt_post_save_action(
+                        previous_custom_trakt_client_id.as_deref(),
+                        &new_config.trakt.client_id,
+                        config_existed,
+                    ) {
+                        TraktPostSaveAction::ExplicitChange => {
+                            // Explicitly editing/clearing client_id always stops
+                            // the old poll, whether or not a token binding exists,
+                            // and drops the token minted under the old app.
+                            let token_path = platform::data_dir().map(|dir| {
+                                dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME)
+                            });
+                            cleanup_errors.extend(
+                                apply_explicit_trakt_client_id_change(
+                                    &state,
+                                    &cfg_dir,
+                                    &path,
+                                    &new_config,
+                                    token_path.as_deref(),
+                                )
+                                .await,
+                            );
+                        }
+                        TraktPostSaveAction::Reconcile => {
+                            if let Err(e) =
+                                reconcile_trakt_client_id(&state, &new_config)
+                                    .await
+                            {
+                                warn!(
+                                    "trakt credential reconciliation failed: {e}"
+                                );
+                                cleanup_errors.push(e);
+                            }
+                        }
+                        TraktPostSaveAction::RecordUnknownBaseline => {
+                            // The default config was just materialized: remember
+                            // its effective ID so unrelated saves/restarts keep
+                            // preserving the pre-existing token until the ID
+                            // actually changes.
+                            let next = effective_trakt_client_id(&new_config);
+                            if let Err(e) =
+                                record_trakt_unknown_baseline(&cfg_dir, &next)
+                            {
+                                warn!("{e}");
+                                cleanup_errors.push(e);
+                            }
+                            let _ =
+                                sync_trakt_effective_client_id(&state, &next);
+                            debug!(
+                                "config was missing; preserving cached Trakt token"
+                            );
+                        }
                     }
                 }
                 Err(e) => {
                     warn!("load config after patch failed: {e}");
+                    cleanup_errors
+                        .push(format!("load config after patch: {e}"));
                 }
             }
             let should_reload = if let Some(previous) = previous_listen_port {
@@ -1813,7 +1892,11 @@ pub async fn update_config_field(
                     }
                 }
             }
-            Ok(())
+            if cleanup_errors.is_empty() {
+                Ok(())
+            } else {
+                Err(cleanup_errors.join("; "))
+            }
         }
         Err(e) => {
             error!(
@@ -2279,12 +2362,23 @@ fn open_with_association(path: &std::path::Path) -> bool {
 /// user who set their own editor gets it instead of always landing in Notepad.
 #[tauri::command]
 pub async fn edit_config(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager as _;
+    let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
     let path = config_file_path()?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(err_create_config_dir)?;
     }
     if !path.exists() {
-        write_default_config(&path)?;
+        let state = app.state::<GuiState>();
+        let (_config, cleanup) =
+            load_or_create_config_with_state(&state, &cfg_dir).await?;
+        if let Some(e) = cleanup {
+            // Opening the config is a repair path: never block the editor on
+            // a non-fatal credential cleanup failure.
+            warn!(
+                "trakt credential cleanup failed (opening config anyway): {e}"
+            );
+        }
     }
     #[cfg(target_os = "windows")]
     {
@@ -2357,12 +2451,27 @@ fn build_trakt_api() -> Result<Option<etlp_sync::TraktApi>, String> {
 fn build_bangumi_api() -> Result<Option<etlp_sync::BangumiApi>, String> {
     let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
     let config = load_or_default_config(&cfg_dir)?;
-    if config.bangumi.access_token.is_empty() {
+    build_bangumi_api_with_credentials(
+        &config,
+        &config.bangumi.username,
+        &config.bangumi.access_token,
+    )
+}
+
+/// Build a [`BangumiApi`] for explicit form credentials using the proxy/network
+/// settings from `config`. Used to validate onboarding input before saving it.
+fn build_bangumi_api_with_credentials(
+    config: &Config,
+    username: &str,
+    access_token: &str,
+) -> Result<Option<etlp_sync::BangumiApi>, String> {
+    let token = access_token.trim();
+    if token.is_empty() {
         return Ok(None);
     }
     let api = etlp_sync::BangumiApi::new(
-        &config.bangumi.username,
-        &config.bangumi.access_token,
+        username.trim(),
+        token,
         config.bangumi.private,
         etlp_sync::BangumiApi::DEFAULT_BASE_URL,
         etlp_sync::new_bgm_read_cache(),
@@ -2555,34 +2664,453 @@ fn effective_trakt_client_id(config: &Config) -> String {
 ///
 /// Binding is stored inside the token file by `TraktApi::save_token`, so this
 /// works after offline config edits and restarts without trusting a mutable
-/// in-memory baseline. Legacy tokens without a binding are left untouched.
-/// Cleanup failure is returned so callers can log it without blocking config
-/// application or server startup.
+/// in-memory baseline. Legacy tokens without a binding are adopted for the
+/// current effective `Client ID` instead of forcing a re-login. Cleanup failure
+/// is returned so explicit callers can surface it to the user.
 async fn reconcile_trakt_client_id(
     state: &GuiState,
     config: &Config,
 ) -> Result<(), String> {
-    let next = effective_trakt_client_id(config);
+    let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
     let data_dir = platform::data_dir().ok_or_else(err_no_data_dir)?;
     let token_path = data_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
-    let bound = etlp_sync::trakt::token_client_id_at(&token_path);
-    match bound {
-        Some(bound) if !trakt_client_id_changed(&bound, &next) => Ok(()),
-        Some(bound) => {
-            debug!(
-                bound = %bound,
-                next = %next,
-                "trakt token bound to different client_id; invalidating credentials"
-            );
-            invalidate_trakt_credentials(state).await
+    reconcile_trakt_token_at_with_baseline(
+        state,
+        config,
+        &token_path,
+        Some(&cfg_dir),
+    )
+    .await
+}
+
+/// Cancel any old poll, record the new effective ID, clear a now-meaningless
+/// `client_secret`, remove the old token, and only then clear the unknown
+/// baseline marker after an explicit `client_id` edit. Returns cleanup errors
+/// instead of aborting so the config itself remains applied. The marker is
+/// retained when token removal fails so a later reconcile cannot adopt an
+/// unbound legacy token for the new Client ID.
+async fn apply_explicit_trakt_client_id_change(
+    state: &GuiState,
+    cfg_dir: &Path,
+    config_path: &Path,
+    new_config: &Config,
+    token_path: Option<&Path>,
+) -> Vec<String> {
+    let mut errors: Vec<String> = Vec::new();
+    let _ = cancel_trakt_device_auth_task(state);
+    let _ = note_trakt_effective_client_id(
+        state,
+        &effective_trakt_client_id(new_config),
+    );
+    if should_clear_trakt_client_secret(
+        &new_config.trakt.client_id,
+        etlp_config::TraktSection::has_builtin_client_id(),
+    ) {
+        // Clearing a personal Client ID while this build ships the built-in
+        // public one makes leftover `client_secret` meaningless: drop it, but
+        // keep going with token removal if this patch fails.
+        let empty = serde_json::Value::String(String::new());
+        if let Err(e) =
+            patch_field(config_path, "trakt", "client_secret", &empty)
+        {
+            warn!("clear trakt.client_secret failed: {e}");
+            errors.push(format!("clear trakt.client_secret: {e}"));
         }
-        None => Ok(()),
     }
+    let token_error = match token_path {
+        Some(path) => match delete_trakt_token_file_at(path).await {
+            Ok(true) => {
+                info!("trakt token file removed after client_id edit");
+                None
+            }
+            Ok(false) => None,
+            Err(e) => {
+                warn!("cannot remove trakt token file: {e}");
+                Some(format!("remove cached trakt token: {e}"))
+            }
+        },
+        None => {
+            warn!("cannot resolve data directory for trakt token cleanup");
+            Some(
+                "remove cached trakt token: data directory unavailable"
+                    .to_owned(),
+            )
+        }
+    };
+    if let Some(e) = token_error {
+        errors.push(e);
+    } else if let Err(e) = clear_trakt_unknown_baseline(cfg_dir) {
+        warn!("{e}");
+        errors.push(e);
+    } else {
+        debug!("unknown Trakt baseline marker cleared after client_id edit");
+    }
+    errors
+}
+
+const TRAKT_UNKNOWN_BASELINE_FILE: &str = ".trakt-baseline-unknown";
+const TRAKT_UNKNOWN_BASELINE_SENTINEL: &str = "?";
+const TRAKT_UNKNOWN_BASELINE_PREFIX: &str = "id:";
+
+fn trakt_unknown_baseline_path(cfg_dir: &Path) -> PathBuf {
+    cfg_dir.join(TRAKT_UNKNOWN_BASELINE_FILE)
+}
+
+fn write_trakt_baseline_marker(
+    cfg_dir: &Path,
+    content: &str,
+) -> Result<(), String> {
+    let path = trakt_unknown_baseline_path(cfg_dir);
+    match etlp_config::write_config_str(&path, content) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            static NEXT_MARKER_TMP: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(1);
+            let tmp = std::env::temp_dir().join(format!(
+                "etlp-trakt-baseline-{}-{}.toml",
+                std::process::id(),
+                NEXT_MARKER_TMP
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed,)
+            ));
+            etlp_config::write_config_str(&tmp, content)
+                .map_err(|e| format!("write temporary Trakt baseline marker: {e}"))?;
+            let result = crate::elevated_fs::copy_file(&tmp, &path);
+            let _ = std::fs::remove_file(&tmp);
+            result.map_err(|e| {
+                format!(
+                    "record unknown Trakt credential baseline with elevation: {e}"
+                )
+            })
+        }
+        Err(e) => Err(format!(
+            "record unknown Trakt credential baseline {}: {e}",
+            path.display()
+        )),
+    }
+}
+
+/// Mark the baseline as unknown before the default config file is published.
+fn record_trakt_unknown_baseline_sentinel(
+    cfg_dir: &Path,
+) -> Result<(), String> {
+    write_trakt_baseline_marker(cfg_dir, TRAKT_UNKNOWN_BASELINE_SENTINEL)
+}
+
+fn record_trakt_unknown_baseline(
+    cfg_dir: &Path,
+    effective_id: &str,
+) -> Result<(), String> {
+    let encoded = format!("{TRAKT_UNKNOWN_BASELINE_PREFIX}{effective_id}");
+    write_trakt_baseline_marker(cfg_dir, &encoded)
+}
+
+fn clear_trakt_unknown_baseline(cfg_dir: &Path) -> Result<(), String> {
+    let path = trakt_unknown_baseline_path(cfg_dir);
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            crate::elevated_fs::remove_file_if_exists(&path).map_err(|e| {
+                format!(
+                    "clear unknown Trakt credential baseline {} with elevation: {e}",
+                    path.display()
+                )
+            })
+        }
+        Err(e) => Err(format!(
+            "clear unknown Trakt credential baseline {}: {e}",
+            path.display()
+        )),
+    }
+}
+
+/// Outcome of checking the unknown-baseline marker against the effective
+/// `Client ID`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TraktBaselineOutcome {
+    /// No unknown-baseline marker: normal known-baseline reconciliation.
+    Known,
+    /// Preserve the cached token. When `bind_to` is `Some`, an unbound legacy
+    /// token must be bound to that recorded baseline Client ID so a later ID
+    /// change can recognize it as conflicting instead of adopting it.
+    Preserve { bind_to: Option<String> },
+    /// The unknown baseline was superseded by a different effective Client ID.
+    /// The marker stays on disk until the caller has invalidated conflicting
+    /// or unbound tokens, so a failed cleanup retry still rejects them.
+    ChangedFromUnknown,
+}
+
+/// Inspect the unknown-baseline marker. Missing marker means known baseline.
+/// Any readable-but-unrecognized marker, read error, or failure to promote the
+/// sentinel to a concrete baseline fails safe by preserving the token and
+/// reporting the marker error.
+fn trakt_unknown_baseline_state(
+    cfg_dir: &Path,
+    next: &str,
+) -> Result<TraktBaselineOutcome, String> {
+    let path = trakt_unknown_baseline_path(cfg_dir);
+    match std::fs::read_to_string(&path) {
+        Ok(raw) => {
+            let content = raw.strip_prefix('\u{feff}').unwrap_or(&raw).trim();
+            if content.is_empty() || content == TRAKT_UNKNOWN_BASELINE_SENTINEL
+            {
+                record_trakt_unknown_baseline(cfg_dir, next)?;
+                return Ok(TraktBaselineOutcome::Preserve {
+                    bind_to: Some(next.to_owned()),
+                });
+            }
+            let Some(baseline) =
+                content.strip_prefix(TRAKT_UNKNOWN_BASELINE_PREFIX)
+            else {
+                warn!(
+                    path = %path.display(),
+                    "unrecognized unknown Trakt baseline marker; preserving token"
+                );
+                return Ok(TraktBaselineOutcome::Preserve { bind_to: None });
+            };
+            let baseline = baseline.trim();
+            if !trakt_client_id_changed(baseline, next) {
+                return Ok(TraktBaselineOutcome::Preserve {
+                    bind_to: Some(baseline.to_owned()),
+                });
+            }
+            Ok(TraktBaselineOutcome::ChangedFromUnknown)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(TraktBaselineOutcome::Known)
+        }
+        Err(e) => {
+            warn!(
+                path = %path.display(),
+                "cannot read unknown Trakt credential baseline; preserving token: {e}"
+            );
+            Ok(TraktBaselineOutcome::Preserve { bind_to: None })
+        }
+    }
+}
+
+/// Update the in-memory effective Trakt `Client ID` tracker and return whether
+/// it actually changed from a previously known value.
+fn note_trakt_effective_client_id(state: &GuiState, next: &str) -> bool {
+    let mut slot = state
+        .trakt_effective_client_id
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let changed = slot
+        .as_deref()
+        .is_none_or(|previous| trakt_client_id_changed(previous, next));
+    *slot = Some(next.to_owned());
+    changed
+}
+
+/// Note the new effective Client ID and cancel any active device-auth poll
+/// when it changed, regardless of whether a token file exists yet.
+fn sync_trakt_effective_client_id(state: &GuiState, next: &str) -> bool {
+    let changed = note_trakt_effective_client_id(state, next);
+    if changed {
+        let _ = cancel_trakt_device_auth_task(state);
+    }
+    changed
+}
+
+/// Testable core of [`reconcile_trakt_client_id`] operating on an explicit
+/// token path (without an unknown-baseline marker directory).
+#[cfg(test)]
+async fn reconcile_trakt_token_at(
+    state: &GuiState,
+    config: &Config,
+    token_path: &Path,
+) -> Result<(), String> {
+    reconcile_trakt_token_at_with_baseline(state, config, token_path, None)
+        .await
+}
+
+/// Testable core of [`reconcile_trakt_client_id`] operating on explicit token
+/// and optional unknown-baseline marker paths.
+async fn reconcile_trakt_token_at_with_baseline(
+    state: &GuiState,
+    config: &Config,
+    token_path: &Path,
+    baseline_dir: Option<&Path>,
+) -> Result<(), String> {
+    let next = effective_trakt_client_id(config);
+    let _ = sync_trakt_effective_client_id(state, &next);
+    let mut unknown_baseline_changed = false;
+    if let Some(dir) = baseline_dir {
+        match trakt_unknown_baseline_state(dir, &next) {
+            Ok(TraktBaselineOutcome::Known) => {}
+            Ok(TraktBaselineOutcome::Preserve { bind_to }) => {
+                debug!("trakt baseline unknown; preserving cached token");
+                // An unbound legacy token has unknown provenance, but the
+                // recorded baseline ID is the one it was used with. Bind it so
+                // a later effective-ID change recognizes a conflict instead
+                // of adopting it for the new application.
+                if let Some(bind_to) = bind_to
+                    && !bind_to.is_empty()
+                    && token_path.is_file()
+                    && etlp_sync::trakt::token_client_id_at(token_path)
+                        .is_none()
+                {
+                    match etlp_sync::trakt::bind_token_client_id(
+                        token_path,
+                        &bind_to,
+                    )
+                    .await
+                    {
+                        Ok(true) => info!(
+                            client_id = %bind_to,
+                            "trakt legacy token bound to unknown baseline client_id"
+                        ),
+                        Ok(false) => {}
+                        Err(e) => warn!(
+                            "cannot bind legacy trakt token to unknown baseline client_id: {e}"
+                        ),
+                    }
+                }
+                return Ok(());
+            }
+            Ok(TraktBaselineOutcome::ChangedFromUnknown) => {
+                // The config was materialized from an unknown baseline and
+                // the effective ID has since changed. Any unbound token left
+                // behind has unknown provenance and must not be adopted. The
+                // marker is only cleared after token invalidation succeeds so
+                // a failed delete cannot let the next reconcile adopt it.
+                unknown_baseline_changed = true;
+            }
+            Err(e) => {
+                warn!("{e}");
+                return Err(e);
+            }
+        }
+    }
+    let result = if !token_path.is_file() {
+        Ok(())
+    } else {
+        match etlp_sync::trakt::token_client_id_at(token_path) {
+            Some(bound) if !trakt_client_id_changed(&bound, &next) => Ok(()),
+            Some(bound) => {
+                debug!(
+                    bound = %bound,
+                    next = %next,
+                    "trakt token bound to different client_id; invalidating credentials"
+                );
+                invalidate_trakt_credentials(state, token_path).await
+            }
+            None if unknown_baseline_changed => {
+                debug!(
+                    "trakt token provenance unknown after baseline change; invalidating credentials"
+                );
+                invalidate_trakt_credentials(state, token_path).await
+            }
+            None => {
+                if next.is_empty() {
+                    debug!(
+                        "trakt token has no client_id binding and no effective Client ID is configured; leaving untouched"
+                    );
+                    return Ok(());
+                }
+                // Legacy token written before client-id binding existed: adopt
+                // it for the current effective Client ID without re-login.
+                match etlp_sync::trakt::bind_token_client_id(token_path, &next)
+                    .await
+                {
+                    Ok(true) => info!(
+                        client_id = %next,
+                        "trakt legacy token bound to effective client_id"
+                    ),
+                    Ok(false) => {
+                        // A concurrent writer may have bound the token between
+                        // the lock-free read above and the locked bind attempt.
+                        // Re-read under our flow and invalidate if it conflicts.
+                        if legacy_bind_left_conflict(token_path, &next) {
+                            debug!(
+                                "trakt legacy token became bound to a different client_id; invalidating"
+                            );
+                            return invalidate_trakt_credentials(
+                                state,
+                                token_path,
+                            )
+                            .await;
+                        }
+                        debug!(
+                            "trakt legacy token could not be bound (missing or invalid)"
+                        );
+                    }
+                    Err(e) => {
+                        warn!("cannot bind legacy trakt token to client_id: {e}")
+                    }
+                }
+                Ok(())
+            }
+        }
+    };
+    if unknown_baseline_changed
+        && result.is_ok()
+        && let Some(dir) = baseline_dir
+    {
+        let marker_error = clear_trakt_unknown_baseline(dir).err();
+        return combine_cleanup_error(marker_error, result);
+    }
+    result
 }
 
 /// Whether the effective Trakt `Client ID` changed between two values.
 fn trakt_client_id_changed(previous: &str, next: &str) -> bool {
     previous.trim() != next.trim()
+}
+
+/// Combine an optional marker-clear error with a reconciliation result,
+/// preserving both messages when both fail.
+fn combine_cleanup_error(
+    marker_error: Option<String>,
+    reconcile: Result<(), String>,
+) -> Result<(), String> {
+    match (marker_error, reconcile) {
+        (None, result) => result,
+        (Some(marker), Ok(())) => Err(marker),
+        (Some(marker), Err(reconcile)) => Err(format!("{marker}; {reconcile}")),
+    }
+}
+
+/// Whether clearing a personal Client ID should also blank the persisted
+/// `client_secret` (only when this build can fall back to the built-in ID).
+fn should_clear_trakt_client_secret(
+    new_custom_id: &str,
+    has_builtin_client_id: bool,
+) -> bool {
+    new_custom_id.trim().is_empty() && has_builtin_client_id
+}
+
+/// Decision for credential reconciliation after a config patch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TraktPostSaveAction {
+    ExplicitChange,
+    Reconcile,
+    RecordUnknownBaseline,
+}
+
+fn trakt_post_save_action(
+    previous_custom_client_id: Option<&str>,
+    new_custom_client_id: &str,
+    config_existed: bool,
+) -> TraktPostSaveAction {
+    if previous_custom_client_id.is_some_and(|previous| {
+        trakt_client_id_changed(previous, new_custom_client_id)
+    }) {
+        return TraktPostSaveAction::ExplicitChange;
+    }
+    if config_existed {
+        TraktPostSaveAction::Reconcile
+    } else {
+        TraktPostSaveAction::RecordUnknownBaseline
+    }
+}
+
+/// Whether a failed legacy-token bind left behind a token bound to a Client ID
+/// that conflicts with `next`.
+fn legacy_bind_left_conflict(token_path: &Path, next: &str) -> bool {
+    etlp_sync::trakt::token_client_id_at(token_path)
+        .is_some_and(|bound| trakt_client_id_changed(&bound, next))
 }
 
 /// Read `[trakt].client_id` (trimmed) from the config on disk; an unreadable
@@ -2613,23 +3141,31 @@ fn trakt_token_file_present() -> bool {
         .unwrap_or(false)
 }
 
-/// Delete the cached Trakt token bound to the previous `Client ID`.
+/// Delete the cached Trakt token at `path`.
 ///
 /// Uses the sync crate's token lock so an in-flight refresh/authorization
 /// cannot rewrite a stale token after invalidation.
-async fn delete_trakt_token_file() -> Result<bool, String> {
-    let data_dir = platform::data_dir().ok_or_else(err_no_data_dir)?;
-    let path = data_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
-    etlp_sync::trakt::remove_token_file(&path)
+async fn delete_trakt_token_file_at(path: &Path) -> Result<bool, String> {
+    etlp_sync::trakt::remove_token_file(path)
         .await
         .map_err(|e| format!("remove {}: {e}", path.display()))
 }
 
+/// Delete the cached Trakt token.
+async fn delete_trakt_token_file() -> Result<bool, String> {
+    let data_dir = platform::data_dir().ok_or_else(err_no_data_dir)?;
+    let path = data_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
+    delete_trakt_token_file_at(&path).await
+}
+
 /// Abort any in-flight device-auth poll and drop the cached token so it can
 /// never be refreshed against a different `Client ID`.
-async fn invalidate_trakt_credentials(state: &GuiState) -> Result<(), String> {
+async fn invalidate_trakt_credentials(
+    state: &GuiState,
+    token_path: &Path,
+) -> Result<(), String> {
     let _ = cancel_trakt_device_auth_task(state);
-    match delete_trakt_token_file().await {
+    match delete_trakt_token_file_at(token_path).await {
         Ok(true) => {
             info!("trakt token file removed after client_id change");
             Ok(())
@@ -2657,29 +3193,43 @@ pub async fn start_trakt_device_auth(
     use tauri_plugin_opener::OpenerExt as _;
 
     let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
-    let config = load_or_default_config(&cfg_dir)?;
-    let Some(client_id) = config.trakt.effective_client_id() else {
-        return Err("trakt_not_configured".to_owned());
-    };
     let token_dir = platform::data_dir().ok_or_else(err_no_data_dir)?;
     let _ = std::fs::create_dir_all(&token_dir);
     let token_path = token_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
-    let mut api = etlp_sync::TraktApi::new(
-        client_id,
-        config.trakt.effective_client_secret(),
-        &config.trakt.user_name,
-        &token_path,
-        etlp_sync::TraktApi::DEFAULT_BASE_URL,
-        etlp_sync::SyncProxy::new(
-            config.dev.proxy_http.clone(),
-            config.dev.proxy_https.clone(),
-            config.dev.proxy_enabled,
-        ),
-    )
-    .map_err(|e| format!("init trakt client: {e}"))?;
 
-    // Only one poll may be live at a time: abort any previous session first.
-    let epoch = cancel_trakt_device_auth_task(&state);
+    // Serialize only the config read + effective-ID/epoch registration with
+    // `update_config_field` / `switch_trakt_to_builtin`; never hold
+    // `config_lock` across the device-code network request.
+    let (mut api, epoch) = {
+        let _cfg_guard = state.config_lock.lock().await;
+        let config = load_or_default_config(&cfg_dir)?;
+        let Some(client_id) = config.trakt.effective_client_id() else {
+            return Err("trakt_not_configured".to_owned());
+        };
+        let api = etlp_sync::TraktApi::new(
+            client_id,
+            config.trakt.effective_client_secret(),
+            &config.trakt.user_name,
+            &token_path,
+            etlp_sync::TraktApi::DEFAULT_BASE_URL,
+            etlp_sync::SyncProxy::new(
+                config.dev.proxy_http.clone(),
+                config.dev.proxy_https.clone(),
+                config.dev.proxy_enabled,
+            ),
+        )
+        .map_err(|e| format!("init trakt client: {e}"))?;
+        // Remember which effective Client ID this poll belongs to so any
+        // later config reconciliation can cancel it even without a token.
+        let _ = note_trakt_effective_client_id(
+            &state,
+            &effective_trakt_client_id(&config),
+        );
+        // Only one poll may be live at a time: bump the epoch and abort any
+        // previous session before releasing the config lock.
+        let epoch = cancel_trakt_device_auth_task(&state);
+        (api, epoch)
+    };
 
     let code_resp = match api.request_device_code().await {
         Ok(resp) => resp,
@@ -2701,6 +3251,9 @@ pub async fn start_trakt_device_auth(
     let expires_at_ms = now_epoch_ms()
         .saturating_add(code_resp.expires_in.saturating_mul(1000));
     {
+        // Re-acquire config_lock so a concurrent client_id save cannot land
+        // between the epoch check and pending-slot registration.
+        let _cfg_guard = state.config_lock.lock().await;
         let mut slot = state
             .trakt_auth_cancel
             .lock()
@@ -2885,12 +3438,13 @@ pub fn cancel_trakt_device_auth(
     Ok(())
 }
 
-/// Report the Trakt connection state: built-in vs. custom `Client ID`, whether
-/// a usable token exists, and the connected account name when it can be fetched.
+/// Report the locally-known Trakt connection state: built-in vs. custom
+/// `Client ID`, whether a locally saved token matches the effective ID, and
+/// any active device-code authorization.
 ///
-/// Never fails because the account-name lookup failed or the machine is
-/// offline: an authorized token with no reachable `/users/settings` reports
-/// `authorized = true, username = None`.
+/// This command never touches the network so the Settings page can render the
+/// credential row and login state on the first frame. Account-name lookup is a
+/// separate asynchronous command [`fetch_trakt_username`].
 #[tauri::command]
 pub async fn get_trakt_account_status(
     state: State<'_, GuiState>,
@@ -2902,16 +3456,14 @@ pub async fn get_trakt_account_status(
     let using_custom_client_id = config.trakt.using_custom_client_id();
     let has_effective_client_id = config.trakt.effective_client_id().is_some();
 
-    let mut authorized = false;
-    let mut username = None;
-    if has_effective_client_id
-        && let Some(mut api) = build_trakt_api()?
-        && api.load_token().unwrap_or(false)
-        && matches!(api.ensure_auth().await, Ok(true))
-    {
-        authorized = true;
-        username = api.get_user_settings().await.ok().map(|p| p.username);
-    }
+    let authorized = if has_effective_client_id {
+        match build_trakt_api()? {
+            Some(mut api) => api.load_token().unwrap_or_default(),
+            None => false,
+        }
+    } else {
+        false
+    };
 
     let pending_auth = active_trakt_pending_auth_at(&state, now_epoch_ms());
 
@@ -2920,9 +3472,33 @@ pub async fn get_trakt_account_status(
         using_custom_client_id,
         has_effective_client_id,
         authorized,
-        username,
+        username: None,
         pending_auth,
     })
+}
+
+/// Fetch the connected Trakt account name without blocking the initial local
+/// status probe. Returns `None` when unauthorized or offline.
+#[tauri::command]
+pub async fn fetch_trakt_username() -> Result<Option<String>, String> {
+    let Some(mut api) = build_trakt_api()? else {
+        return Ok(None);
+    };
+    let has_token = match api.load_token() {
+        Ok(has_token) => has_token,
+        Err(e) => return Err(format!("{e}")),
+    };
+    if !has_token {
+        return Ok(None);
+    }
+    match api.ensure_auth().await {
+        Ok(true) => Ok(api.get_user_settings().await.ok().map(|p| p.username)),
+        Ok(false) => Ok(None),
+        Err(e) => {
+            debug!("fetch_trakt_username: auth probe failed: {e}");
+            Ok(None)
+        }
+    }
 }
 
 /// Switch Trakt to the built-in Kiseki `Client ID`: cancel any active device
@@ -2946,15 +3522,45 @@ pub async fn switch_trakt_to_builtin(
     let _ = cancel_trakt_device_auth_task(&state);
     let empty = serde_json::Value::String(String::new());
     let mut errors: Vec<String> = Vec::new();
-    if let Err(e) = patch_field(&path, "trakt", "client_id", &empty) {
-        errors.push(format!("clear trakt.client_id: {e}"));
+    let mut client_id_cleared = false;
+    match patch_field(&path, "trakt", "client_id", &empty) {
+        Ok(()) => client_id_cleared = true,
+        Err(e) => errors.push(format!("clear trakt.client_id: {e}")),
     }
     if let Err(e) = patch_field(&path, "trakt", "client_secret", &empty) {
         errors.push(format!("clear trakt.client_secret: {e}"));
     }
+    // The effective Client ID changed whenever client_id was cleared: drop the
+    // old token even if clearing client_secret failed and surface any cleanup
+    // failure to the caller. Keep the unknown-baseline marker until the token
+    // is actually gone, otherwise a later reconcile could adopt an unbound
+    // legacy token for the new Client ID.
+    if client_id_cleared {
+        let token_removed = match delete_trakt_token_file().await {
+            Ok(true) => {
+                info!("trakt token file removed after switch to built-in");
+                true
+            }
+            Ok(false) => true,
+            Err(e) => {
+                warn!("cannot remove trakt token file: {e}");
+                errors.push(format!("remove cached trakt token: {e}"));
+                false
+            }
+        };
+        if token_removed {
+            if let Err(e) = clear_trakt_unknown_baseline(&cfg_dir) {
+                warn!("{e}");
+                errors.push(e);
+            }
+        } else {
+            debug!(
+                "unknown Trakt baseline marker retained until old token is removed"
+            );
+        }
+    }
     // Even if one field patch failed, reload the persisted config so the
-    // running server, disk config, and cached token stay consistent. The
-    // reload path reconciles a token bound to the previous Client ID.
+    // running server, disk config, and cached token stay consistent.
     if let Err(e) = reload_config_locked(&state).await {
         errors.push(format!("reload config: {e}"));
     }
@@ -3042,6 +3648,51 @@ pub async fn test_bangumi_auth() -> Result<bool, String> {
         Err(etlp_sync::SyncError::Unauthorized) => {
             info!("test_bangumi_auth: unauthorized");
             Ok(false)
+        }
+        Err(e) => Err(format!("bangumi auth check failed: {e}")),
+    }
+}
+
+/// Outcome of validating explicit Bangumi onboarding credentials.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BangumiCredentialStatus {
+    Ok,
+    Unauthorized,
+    UsernameMismatch,
+}
+
+/// Test explicit Bangumi credentials from the onboarding form before saving.
+///
+/// Uses the current proxy/network settings but never reads or writes the
+/// stored username/token. Returns `ok` only when the token is accepted and its
+/// `/me` account matches the submitted username/UID; `unauthorized` when the
+/// token is rejected, `username_mismatch` when the token belongs to another
+/// account.
+#[tauri::command]
+pub async fn test_bangumi_credentials(
+    username: String,
+    token: String,
+) -> Result<BangumiCredentialStatus, String> {
+    let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
+    let config = load_or_default_config(&cfg_dir)?;
+    let Some(api) =
+        build_bangumi_api_with_credentials(&config, &username, &token)?
+    else {
+        return Ok(BangumiCredentialStatus::Unauthorized);
+    };
+    match api.verify_token_for_user(&username).await {
+        Ok(true) => {
+            info!("test_bangumi_credentials: ok");
+            Ok(BangumiCredentialStatus::Ok)
+        }
+        Ok(false) => {
+            info!("test_bangumi_credentials: username mismatch");
+            Ok(BangumiCredentialStatus::UsernameMismatch)
+        }
+        Err(etlp_sync::SyncError::Unauthorized) => {
+            info!("test_bangumi_credentials: unauthorized");
+            Ok(BangumiCredentialStatus::Unauthorized)
         }
         Err(e) => Err(format!("bangumi auth check failed: {e}")),
     }
@@ -3890,10 +4541,12 @@ fn resolve_onboarding_state(
 
 /// Report whether the first-run onboarding should be shown.
 #[tauri::command]
-pub async fn get_onboarding_state() -> Result<OnboardingState, String> {
+pub async fn get_onboarding_state(
+    state: State<'_, GuiState>,
+) -> Result<OnboardingState, String> {
     let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
     let existing = etlp_config::existing_config_path(&cfg_dir);
-    let config = load_or_default_config(&cfg_dir)?;
+    let config = load_config_for_read(&state, &cfg_dir).await?;
     Ok(resolve_onboarding_state(existing.as_deref(), &config))
 }
 
@@ -3907,7 +4560,11 @@ pub async fn complete_onboarding(
     let path = etlp_config::existing_config_path(&cfg_dir)
         .unwrap_or_else(|| cfg_dir.join("config.toml"));
     if !path.exists() {
-        write_default_config(&path)?;
+        let (_config, cleanup) =
+            load_or_create_config_with_state(&state, &cfg_dir).await?;
+        if let Some(e) = cleanup {
+            return Err(e);
+        }
     }
     patch_field(
         &path,
@@ -4739,7 +5396,13 @@ pub async fn list_config_backups()
 /// The underlying I/O is synchronous (zip + write); `spawn_blocking` keeps
 /// it off the async executor thread so the Tokio runtime stays responsive.
 #[tauri::command]
-pub async fn backup_config() -> Result<crate::backup::BackupEntry, String> {
+pub async fn backup_config(
+    state: State<'_, GuiState>,
+) -> Result<crate::backup::BackupEntry, String> {
+    let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
+    // Reading/backup paths continue after non-fatal credential cleanup errors
+    // (a warn is logged) so a locked token cannot block backups.
+    let _config = load_config_for_read(&state, &cfg_dir).await?;
     let entry =
         tauri::async_runtime::spawn_blocking(crate::backup::create_backup)
             .await
@@ -4768,15 +5431,25 @@ pub async fn restore_config(
     // the cached token unusable. Reconcile before reloading the server, and
     // surface a cleanup failure instead of leaving a stale token behind.
     let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
+    let clear_error = clear_trakt_unknown_baseline(&cfg_dir).err();
     let restored = load_or_default_config(&cfg_dir)?;
-    if let Err(e) = reconcile_trakt_client_id(&state, &restored).await {
+    let reconcile_result = combine_cleanup_error(
+        clear_error,
+        reconcile_trakt_client_id(&state, &restored).await,
+    );
+    if let Err(e) = &reconcile_result {
         warn!("trakt credential reconciliation failed after restore: {e}");
     }
     // Push the restored config into a running server, if any.
-    reload_config(state)
+    let apply_result = reload_config(state)
         .await
-        .map_err(|e| format!("apply restored config: {e}"))?;
-    Ok(())
+        .map_err(|e| format!("apply restored config: {e}"));
+    match (reconcile_result, apply_result) {
+        (Err(reconcile), Ok(())) => Err(reconcile),
+        (Err(reconcile), Err(apply)) => Err(format!("{reconcile}; {apply}")),
+        (Ok(()), Err(apply)) => Err(apply),
+        (Ok(()), Ok(())) => Ok(()),
+    }
 }
 
 /// Delete a backup archive at `path`.
@@ -4807,12 +5480,17 @@ pub async fn reset_config(state: State<'_, GuiState>) -> Result<(), String> {
     // Resetting drops any personal Trakt Client ID; drop its cached token too
     // and surface cleanup failures before refreshing the running server.
     let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
+    let clear_error = clear_trakt_unknown_baseline(&cfg_dir).err();
     let fresh = load_or_default_config(&cfg_dir)?;
-    if let Err(e) = reconcile_trakt_client_id(&state, &fresh).await {
+    let reconcile_result = combine_cleanup_error(
+        clear_error,
+        reconcile_trakt_client_id(&state, &fresh).await,
+    );
+    if let Err(e) = &reconcile_result {
         warn!("trakt credential reconciliation failed after reset: {e}");
     }
     let _ = reload_config(state).await;
-    Ok(())
+    reconcile_result
 }
 
 // ── App info ───────────────────────────────────────────────────────────────────
@@ -7243,7 +7921,13 @@ fn config_file_path() -> Result<PathBuf, String> {
         .unwrap_or_else(|| dir.join("config.toml")))
 }
 
-/// Load config, writing the default template only when no file exists at all.
+/// Load config, falling back to in-memory defaults when no file exists.
+///
+/// This function never creates or writes config files. Materializing a missing
+/// config must go through [`load_or_create_config_with_state`] so the
+/// unknown-baseline sentinel is recorded, active Trakt device-auth polls are
+/// cancelled when the effective Client ID changes, and cached tokens are
+/// reconciled through [`reconcile_trakt_client_id`].
 ///
 /// IO and parse errors are returned to the caller with the file path and the
 /// underlying reason, and the existing file on disk is left untouched so a
@@ -7257,29 +7941,11 @@ pub(crate) fn load_or_default_config(
         Ok(c) => Ok(c),
         Err(ConfigError::NotFound(_)) => {
             let path = cfg_dir.join("config.toml");
-            // Attempt to persist defaults; failure is non-fatal. This covers
-            // the case where the user cleared the config directory but it still
-            // exists — the app should start with defaults rather than erroring.
-            let _ = write_default_config(&path);
-            match Config::load_file(&path) {
-                Ok(c) => {
-                    debug!(
-                        path = %c.path().display(),
-                        "default config written and loaded"
-                    );
-                    Ok(c)
-                }
-                Err(e) => {
-                    // Write failed (e.g. read-only mount) or the file still
-                    // doesn't exist — continue with in-memory defaults.
-                    warn!(
-                        path = %path.display(),
-                        "cannot persist default config ({e}); running with \
-                         in-memory defaults"
-                    );
-                    Ok(Config::with_defaults(path))
-                }
-            }
+            debug!(
+                path = %path.display(),
+                "config missing; using in-memory defaults"
+            );
+            Ok(Config::with_defaults(path))
         }
         Err(ConfigError::Io { path, source }) => {
             error!(
@@ -7298,11 +7964,106 @@ pub(crate) fn load_or_default_config(
     }
 }
 
+/// Materialize a missing config (with the unknown-baseline sentinel written
+/// first), then reconcile the effective Trakt Client ID: cancel any active
+/// device-auth poll on change and invalidate tokens bound to a different app.
+///
+/// Returns an error when the config cannot be published (including a failure to
+/// record the unknown-baseline sentinel); the default config is never published
+/// without the sentinel. Token-cleanup errors are returned as `Some(error)` so
+/// callers can decide whether they are fatal.
+async fn load_or_create_config_with_state(
+    state: &GuiState,
+    cfg_dir: &std::path::Path,
+) -> Result<(Config, Option<String>), String> {
+    let data_dir = platform::data_dir().ok_or_else(err_no_data_dir)?;
+    load_or_create_config_with_state_at(state, cfg_dir, &data_dir).await
+}
+
+/// Testable core of [`load_or_create_config_with_state`] with explicit config
+/// and data directories.
+async fn load_or_create_config_with_state_at(
+    state: &GuiState,
+    cfg_dir: &std::path::Path,
+    data_dir: &std::path::Path,
+) -> Result<(Config, Option<String>), String> {
+    if etlp_config::existing_config_path(cfg_dir).is_none() {
+        let path = cfg_dir.join("config.toml");
+        write_default_config(&path)?;
+    }
+    let config = load_or_default_config(cfg_dir)?;
+    let next = effective_trakt_client_id(&config);
+    let _ = sync_trakt_effective_client_id(state, &next);
+    let token_path = data_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
+    let cleanup = match reconcile_trakt_token_at_with_baseline(
+        state,
+        &config,
+        &token_path,
+        Some(cfg_dir),
+    )
+    .await
+    {
+        Ok(()) => None,
+        Err(e) => {
+            warn!("trakt credential reconciliation failed: {e}");
+            Some(e)
+        }
+    };
+    Ok((config, cleanup))
+}
+
+/// Read wrapper used by UI startup: log and continue after non-fatal
+/// credential cleanup errors, and when a missing config cannot be published,
+/// run with in-memory defaults while still cancelling any active poll for the
+/// resulting effective Client ID. No token is deleted because no
+/// unknown-baseline marker exists on this fallback path.
+async fn load_config_for_read(
+    state: &GuiState,
+    cfg_dir: &std::path::Path,
+) -> Result<Config, String> {
+    match load_or_create_config_with_state(state, cfg_dir).await {
+        Ok((config, None)) => Ok(config),
+        Ok((config, Some(e))) => {
+            warn!(
+                "trakt credential cleanup failed (continuing with loaded config): {e}"
+            );
+            Ok(config)
+        }
+        Err(e) if etlp_config::existing_config_path(cfg_dir).is_none() => {
+            warn!(
+                "cannot persist default config ({e}); running with in-memory defaults"
+            );
+            let defaults = Config::with_defaults(cfg_dir.join("config.toml"));
+            let next = effective_trakt_client_id(&defaults);
+            let _ = sync_trakt_effective_client_id(state, &next);
+            Ok(defaults)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 pub(crate) fn write_default_config(
     path: &std::path::Path,
 ) -> Result<(), String> {
     let template = default_config_template();
-    match etlp_config::write_config_str(path, &template) {
+    write_default_config_with_template(path, &template)
+}
+
+/// Write a default config, first establishing the unknown-baseline sentinel
+/// when the file does not exist yet. If the sentinel cannot be written, the
+/// config file is not published.
+fn write_default_config_with_template(
+    path: &std::path::Path,
+    template: &str,
+) -> Result<(), String> {
+    if !path.exists() {
+        let cfg_dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        record_trakt_unknown_baseline_sentinel(cfg_dir)?;
+    }
+    match etlp_config::write_config_str(path, template) {
         Ok(()) => {
             debug!(path = %path.display(), "default config written");
             Ok(())
@@ -7312,7 +8073,7 @@ pub(crate) fn write_default_config(
                 "etlp-default-config-{}.toml",
                 std::process::id()
             ));
-            etlp_config::write_config_str(&tmp, &template)
+            etlp_config::write_config_str(&tmp, template)
                 .map_err(|e| format!("write temp default config: {e}"))?;
             let result = crate::elevated_fs::copy_file(&tmp, path);
             let _ = std::fs::remove_file(&tmp);
@@ -7413,7 +8174,7 @@ mod tests {
 
     #[tokio::test]
     async fn lifecycle_lock_serializes_concurrent_port_work() {
-        let state = Arc::new(GuiState::default());
+        let state = Arc::new(GuiState::new_for_test());
         let active = Arc::new(AtomicUsize::new(0));
         let max_active = Arc::new(AtomicUsize::new(0));
         let mut tasks = Vec::new();
@@ -7841,7 +8602,7 @@ mod tests {
 
     #[test]
     fn update_in_progress_guard_prevents_reentry_and_releases_on_drop() {
-        let state = GuiState::default();
+        let state = GuiState::new_for_test();
         let guard = state.try_begin_update();
         assert!(guard.is_some());
         assert!(state.is_update_in_progress());
@@ -7853,7 +8614,7 @@ mod tests {
 
     #[test]
     fn window_hide_epoch_is_monotonic() {
-        let state = GuiState::default();
+        let state = GuiState::new_for_test();
         assert_eq!(state.current_window_hide_epoch(), 0);
         assert_eq!(state.bump_window_hide_epoch(), 1);
         assert_eq!(state.current_window_hide_epoch(), 1);
@@ -7863,7 +8624,7 @@ mod tests {
 
     #[test]
     fn pending_about_flag_is_consumed_once() {
-        let state = GuiState::default();
+        let state = GuiState::new_for_test();
         assert!(!state.take_pending_about_flag());
         state.set_pending_about();
         assert!(state.take_pending_about_flag());
@@ -8659,7 +9420,7 @@ mod tests {
 
     #[test]
     fn disabling_persistence_removes_file_but_keeps_memory() {
-        let state = super::GuiState::default();
+        let state = super::GuiState::new_for_test();
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join(super::SYNC_HISTORY_FILE);
         state.persist_recent_syncs.store(true, Ordering::Release);
@@ -8694,7 +9455,7 @@ mod tests {
 
     #[test]
     fn lowering_recent_sync_limit_trims_memory_and_repersists() {
-        let state = super::GuiState::default();
+        let state = super::GuiState::new_for_test();
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join(super::SYNC_HISTORY_FILE);
         state.persist_recent_syncs.store(true, Ordering::Release);
@@ -9236,7 +9997,7 @@ mod tests {
 
     #[tokio::test]
     async fn cancel_trakt_device_auth_signals_poll_and_bumps_epoch() {
-        let state = super::GuiState::default();
+        let state = super::GuiState::new_for_test();
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         if let Ok(mut slot) = state.trakt_auth_cancel.lock() {
             *slot = Some(tx);
@@ -9254,8 +10015,697 @@ mod tests {
     }
 
     #[test]
+    fn trakt_unknown_baseline_preserves_until_effective_id_changes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert_eq!(
+            super::trakt_unknown_baseline_state(dir.path(), "client-a")
+                .expect("missing marker is known"),
+            super::TraktBaselineOutcome::Known
+        );
+        super::record_trakt_unknown_baseline(dir.path(), "client-a")
+            .expect("record baseline");
+        assert_eq!(
+            super::trakt_unknown_baseline_state(dir.path(), "client-a")
+                .expect("preserve opaque baseline"),
+            super::TraktBaselineOutcome::Preserve {
+                bind_to: Some("client-a".to_owned()),
+            }
+        );
+        assert!(super::trakt_unknown_baseline_path(dir.path()).is_file());
+        assert_eq!(
+            super::trakt_unknown_baseline_state(dir.path(), "client-b")
+                .expect("retire stale baseline"),
+            super::TraktBaselineOutcome::ChangedFromUnknown
+        );
+        assert!(
+            super::trakt_unknown_baseline_path(dir.path()).is_file(),
+            "state probe must leave marker cleanup to a successful reconcile"
+        );
+    }
+
+    #[test]
+    fn trakt_unknown_baseline_sentinel_and_unreadable_marker_fail_safe() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        super::record_trakt_unknown_baseline_sentinel(dir.path())
+            .expect("record sentinel");
+        assert_eq!(
+            super::trakt_unknown_baseline_state(dir.path(), "client-a")
+                .expect("promote sentinel"),
+            super::TraktBaselineOutcome::Preserve {
+                bind_to: Some("client-a".to_owned()),
+            }
+        );
+        assert_eq!(
+            super::trakt_unknown_baseline_state(dir.path(), "client-a")
+                .expect("preserve recorded id"),
+            super::TraktBaselineOutcome::Preserve {
+                bind_to: Some("client-a".to_owned()),
+            }
+        );
+        assert_eq!(
+            super::trakt_unknown_baseline_state(dir.path(), "client-b")
+                .expect("retire on change"),
+            super::TraktBaselineOutcome::ChangedFromUnknown
+        );
+        // An unreadable marker must fail safe and preserve the token without
+        // binding it to a guessed ID.
+        std::fs::remove_file(super::trakt_unknown_baseline_path(dir.path()))
+            .expect("remove recorded marker");
+        std::fs::create_dir(super::trakt_unknown_baseline_path(dir.path()))
+            .expect("marker dir");
+        assert_eq!(
+            super::trakt_unknown_baseline_state(dir.path(), "client-b")
+                .expect("unreadable marker preserves"),
+            super::TraktBaselineOutcome::Preserve { bind_to: None }
+        );
+    }
+
+    #[test]
+    fn materialized_default_config_records_sentinel_and_blocks_publish_on_marker_failure()
+     {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let template = "[server]\nlisten_port = 58000\n";
+        super::write_default_config_with_template(&path, template)
+            .expect("write default config");
+        assert!(path.is_file());
+        let cfg = etlp_config::Config::load_file(&path).expect("load config");
+        let next = super::effective_trakt_client_id(&cfg);
+        assert_eq!(
+            super::trakt_unknown_baseline_state(dir.path(), &next)
+                .expect("promote sentinel"),
+            super::TraktBaselineOutcome::Preserve {
+                bind_to: Some(next),
+            }
+        );
+
+        // A marker that cannot be written must prevent publishing the default
+        // config so a later reconcile cannot mistake it for a known baseline
+        // and delete a pre-existing token. `write_config_str` creates parent
+        // directories, so place a regular file where the config directory
+        // should be: `create_dir_all` then fails with AlreadyExists (never the
+        // PermissionDenied elevation fallback).
+        let blocked = tempfile::tempdir().expect("blocked dir");
+        let blocked_dir = blocked.path().join("missing");
+        std::fs::write(&blocked_dir, b"not a directory")
+            .expect("blocking file");
+        let blocked_cfg = blocked_dir.join("config.toml");
+        assert!(
+            super::write_default_config_with_template(&blocked_cfg, template)
+                .is_err()
+        );
+        assert!(
+            !blocked_cfg.exists(),
+            "config must not be published without the unknown-baseline marker"
+        );
+        assert!(blocked_dir.is_file(), "blocking file must remain untouched");
+    }
+
+    #[test]
+    fn load_or_default_config_does_not_materialize_missing_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        super::load_or_default_config(dir.path()).expect("defaults");
+        assert!(!dir.path().join("config.toml").exists());
+        assert!(!super::trakt_unknown_baseline_path(dir.path()).exists());
+    }
+
+    #[tokio::test]
+    async fn config_materialization_helper_reconciles_legacy_token_without_host_dirs() {
+        let cfg_dir = tempfile::tempdir().expect("cfg dir");
+        let data_dir = tempfile::tempdir().expect("data dir");
+        std::fs::write(
+            cfg_dir.path().join("config.toml"),
+            "[trakt]\nclient_id = \"client-a\"\n",
+        )
+        .expect("write config");
+        let token_path =
+            data_dir.path().join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
+        let legacy = serde_json::json!({
+            "access_token": "acc",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "refresh_token": "ref",
+            "created_at": 1
+        });
+        std::fs::write(
+            &token_path,
+            serde_json::to_string(&legacy).expect("json"),
+        )
+        .expect("write token");
+        let state = super::GuiState::new_for_test();
+        let (config, cleanup) = super::load_or_create_config_with_state_at(
+            &state,
+            cfg_dir.path(),
+            data_dir.path(),
+        )
+        .await
+        .expect("materialize + reconcile");
+        assert!(cleanup.is_none());
+        assert_eq!(config.trakt.client_id, "client-a");
+        assert_eq!(
+            etlp_sync::trakt::token_client_id_at(&token_path).as_deref(),
+            Some("client-a")
+        );
+    }
+
+    #[test]
+    fn sync_trakt_effective_client_id_cancels_active_poll_even_without_token() {
+        let state = super::GuiState::new_for_test();
+        {
+            let mut slot = state
+                .trakt_effective_client_id
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *slot = Some("client-a".to_owned());
+        }
+        let pending = super::TraktPendingAuth {
+            user_code: "ABCD-1234".to_owned(),
+            verification_url: "https://trakt.tv/activate".to_owned(),
+            activation_url: "https://trakt.tv/activate?code=ABCD-1234"
+                .to_owned(),
+            expires_at_ms: 10_000,
+        };
+        super::set_trakt_pending_auth(&state, 7, pending);
+        assert!(super::sync_trakt_effective_client_id(&state, "client-b"));
+        assert!(super::active_trakt_pending_auth_at(&state, 9_999).is_none());
+        let epoch = state.trakt_auth_epoch.load(Ordering::Acquire);
+        assert!(epoch >= 1);
+        // Repeating the same effective ID must not bump the epoch again.
+        assert!(!super::sync_trakt_effective_client_id(&state, "client-b"));
+        assert_eq!(state.trakt_auth_epoch.load(Ordering::Acquire), epoch);
+    }
+
+    #[test]
+    fn legacy_bind_conflict_detects_concurrently_bound_token() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
+        assert!(!super::legacy_bind_left_conflict(&path, "client-b"));
+        let legacy = serde_json::json!({
+            "access_token": "acc",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "refresh_token": "ref",
+            "created_at": 1
+        });
+        std::fs::write(&path, serde_json::to_string(&legacy).expect("json"))
+            .expect("write legacy");
+        assert!(!super::legacy_bind_left_conflict(&path, "client-b"));
+        let bound = serde_json::json!({
+            "access_token": "acc",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "refresh_token": "ref",
+            "created_at": 1,
+            "client_id": "client-a"
+        });
+        std::fs::write(&path, serde_json::to_string(&bound).expect("json"))
+            .expect("write bound");
+        assert!(super::legacy_bind_left_conflict(&path, "client-b"));
+        assert!(!super::legacy_bind_left_conflict(&path, "client-a"));
+    }
+
+    #[tokio::test]
+    async fn reconcile_with_baseline_preserves_unknown_token_until_effective_id_changes()
+     {
+        let cfg_dir = tempfile::tempdir().expect("cfg dir");
+        let data_dir = tempfile::tempdir().expect("data dir");
+        let token_path =
+            data_dir.path().join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
+        let bound_other = serde_json::json!({
+            "access_token": "acc",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "refresh_token": "ref",
+            "created_at": 1,
+            "client_id": "client-old"
+        });
+        std::fs::write(
+            &token_path,
+            serde_json::to_string(&bound_other).expect("json"),
+        )
+        .expect("write token");
+        super::record_trakt_unknown_baseline(cfg_dir.path(), "client-a")
+            .expect("record baseline");
+        let state = super::GuiState::new_for_test();
+        let mut config = etlp_config::Config::with_defaults(
+            cfg_dir.path().join("config.toml"),
+        );
+        config.trakt.client_id = "client-a".to_owned();
+        super::reconcile_trakt_token_at_with_baseline(
+            &state,
+            &config,
+            &token_path,
+            Some(cfg_dir.path()),
+        )
+        .await
+        .expect("baseline preserves token");
+        assert!(token_path.is_file());
+        assert_eq!(
+            etlp_sync::trakt::token_client_id_at(&token_path).as_deref(),
+            Some("client-old")
+        );
+
+        config.trakt.client_id = "client-b".to_owned();
+        super::reconcile_trakt_token_at_with_baseline(
+            &state,
+            &config,
+            &token_path,
+            Some(cfg_dir.path()),
+        )
+        .await
+        .expect("changed effective id invalidates token");
+        assert!(!token_path.exists());
+        assert!(!super::trakt_unknown_baseline_path(cfg_dir.path()).exists());
+    }
+
+    #[tokio::test]
+    async fn unknown_baseline_binds_legacy_token_to_baseline_id() {
+        let cfg_dir = tempfile::tempdir().expect("cfg dir");
+        let data_dir = tempfile::tempdir().expect("data dir");
+        let token_path =
+            data_dir.path().join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
+        let legacy = serde_json::json!({
+            "access_token": "acc",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "refresh_token": "ref",
+            "created_at": 1
+        });
+        std::fs::write(
+            &token_path,
+            serde_json::to_string(&legacy).expect("json"),
+        )
+        .expect("write token");
+        super::record_trakt_unknown_baseline(cfg_dir.path(), "client-a")
+            .expect("record baseline");
+        let state = super::GuiState::new_for_test();
+        let mut config = etlp_config::Config::with_defaults(
+            cfg_dir.path().join("config.toml"),
+        );
+        config.trakt.client_id = "client-a".to_owned();
+        super::reconcile_trakt_token_at_with_baseline(
+            &state,
+            &config,
+            &token_path,
+            Some(cfg_dir.path()),
+        )
+        .await
+        .expect("preserve and bind legacy token");
+        assert!(token_path.is_file());
+        assert_eq!(
+            etlp_sync::trakt::token_client_id_at(&token_path).as_deref(),
+            Some("client-a")
+        );
+
+        config.trakt.client_id = "client-b".to_owned();
+        super::reconcile_trakt_token_at_with_baseline(
+            &state,
+            &config,
+            &token_path,
+            Some(cfg_dir.path()),
+        )
+        .await
+        .expect("changed effective id invalidates bound legacy token");
+        assert!(!token_path.exists());
+        assert!(!super::trakt_unknown_baseline_path(cfg_dir.path()).exists());
+    }
+
+    #[tokio::test]
+    async fn changed_unknown_baseline_keeps_marker_when_token_invalidation_fails() {
+        let cfg_dir = tempfile::tempdir().expect("cfg dir");
+        let data_dir = tempfile::tempdir().expect("data dir");
+        let token_path =
+            data_dir.path().join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
+        let legacy = serde_json::json!({
+            "access_token": "acc",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "refresh_token": "ref",
+            "created_at": 1
+        });
+        std::fs::write(
+            &token_path,
+            serde_json::to_string(&legacy).expect("json"),
+        )
+        .expect("write token");
+        super::record_trakt_unknown_baseline(cfg_dir.path(), "client-a")
+            .expect("record baseline");
+        let state = super::GuiState::new_for_test();
+        let mut config = etlp_config::Config::with_defaults(
+            cfg_dir.path().join("config.toml"),
+        );
+        config.trakt.client_id = "client-b".to_owned();
+
+        {
+            let Some(_lock_guard) = TokenFileLock::lock(&token_path) else {
+                eprintln!(
+                    "skipping changed_unknown_baseline test: directory permissions are not enforced (root/CAP_DAC_OVERRIDE)"
+                );
+                return;
+            };
+            let err = super::reconcile_trakt_token_at_with_baseline(
+                &state,
+                &config,
+                &token_path,
+                Some(cfg_dir.path()),
+            )
+            .await
+            .expect_err("failed token removal must surface an error");
+            assert!(!err.is_empty());
+            assert!(token_path.is_file(), "failed cleanup must keep the token");
+            assert!(
+                super::trakt_unknown_baseline_path(cfg_dir.path()).is_file(),
+                "marker must remain until token invalidation succeeds"
+            );
+        }
+
+        super::reconcile_trakt_token_at_with_baseline(
+            &state,
+            &config,
+            &token_path,
+            Some(cfg_dir.path()),
+        )
+        .await
+        .expect("retry must invalidate the unbound token");
+        assert!(
+            !token_path.exists(),
+            "retry must delete the unbound token instead of binding it to client-b"
+        );
+        assert!(!super::trakt_unknown_baseline_path(cfg_dir.path()).exists());
+    }
+
+    /// Restores token deletion permissions/handles on drop so a failed
+    /// assertion never leaves the tempdir locked or read-only.
+    struct TokenFileLock {
+        #[cfg(windows)]
+        file: Option<std::fs::File>,
+        #[cfg(unix)]
+        dir: std::path::PathBuf,
+        #[cfg(unix)]
+        mode: u32,
+    }
+
+    impl TokenFileLock {
+        #[cfg(windows)]
+        fn lock(path: &std::path::Path) -> Option<Self> {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            // Rust 1.86+ deletes read-only files on Windows via
+            // FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, so the readonly
+            // attribute no longer blocks `remove_file`. Hold an exclusive
+            // handle instead: `remove_file` fails with a sharing violation
+            // until the guard drops and releases it.
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(path)
+                .expect("open token file without sharing");
+            Some(Self { file: Some(file) })
+        }
+
+        #[cfg(unix)]
+        fn lock(path: &std::path::Path) -> Option<Self> {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = path.parent().expect("token parent");
+            let metadata = std::fs::metadata(dir).expect("dir metadata");
+            let original_mode = metadata.permissions().mode() & 0o7777;
+            let locked_mode = original_mode & !0o222;
+            std::fs::set_permissions(
+                dir,
+                std::fs::Permissions::from_mode(locked_mode),
+            )
+            .expect("set dir permissions");
+            let guard = Self {
+                dir: dir.to_path_buf(),
+                mode: original_mode,
+            };
+            // root / CAP_DAC_OVERRIDE (and some filesystems) ignore directory
+            // write bits; probe first and skip instead of relying on a delete
+            // failure that cannot happen there.
+            let probe = dir.join(".kiseki-write-probe");
+            if std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&probe)
+                .is_ok()
+            {
+                let _ = std::fs::remove_file(&probe);
+                drop(guard);
+                return None;
+            }
+            Some(guard)
+        }
+    }
+
+    impl Drop for TokenFileLock {
+        fn drop(&mut self) {
+            #[cfg(windows)]
+            {
+                drop(self.file.take());
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(
+                    &self.dir,
+                    std::fs::Permissions::from_mode(self.mode),
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn explicit_client_id_change_cleanup_cancels_poll_and_reports_failure()
+     {
+        let cfg_dir = tempfile::tempdir().expect("cfg dir");
+        let data_dir = tempfile::tempdir().expect("data dir");
+        let config_path = cfg_dir.path().join("config.toml");
+        // Use a controlled fixture instead of the real Downloads template.
+        std::fs::write(
+            &config_path,
+            "[trakt]\nclient_id = \"\"\nclient_secret = \"secret\"\n",
+        )
+        .expect("write config");
+        let mut config =
+            etlp_config::Config::load_file(&config_path).expect("load config");
+        config.trakt.client_id = String::new();
+        let token_path =
+            data_dir.path().join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
+        let token = serde_json::json!({
+            "access_token": "acc",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "refresh_token": "ref",
+            "created_at": 1,
+            "client_id": "old"
+        });
+        std::fs::write(
+            &token_path,
+            serde_json::to_string(&token).expect("json"),
+        )
+        .expect("write token");
+        super::record_trakt_unknown_baseline(cfg_dir.path(), "old")
+            .expect("record baseline");
+        let state = super::GuiState::new_for_test();
+        let pending = super::TraktPendingAuth {
+            user_code: "ABCD-1234".to_owned(),
+            verification_url: "https://trakt.tv/activate".to_owned(),
+            activation_url: "https://trakt.tv/activate?code=ABCD-1234"
+                .to_owned(),
+            expires_at_ms: 10_000,
+        };
+        super::set_trakt_pending_auth(&state, 11, pending);
+        let before_epoch = state.trakt_auth_epoch.load(Ordering::Acquire);
+        let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
+        if let Ok(mut slot) = state.trakt_auth_cancel.lock() {
+            *slot = Some(cancel_tx);
+        }
+
+        let errors = super::apply_explicit_trakt_client_id_change(
+            &state,
+            cfg_dir.path(),
+            &config_path,
+            &config,
+            Some(&token_path),
+        )
+        .await;
+        assert!(errors.is_empty(), "cleanup failed: {errors:?}");
+        assert!(!token_path.exists());
+        assert!(!super::trakt_unknown_baseline_path(cfg_dir.path()).exists());
+        assert!(super::active_trakt_pending_auth_at(&state, 9_999).is_none());
+        assert!(state.trakt_auth_epoch.load(Ordering::Acquire) > before_epoch);
+        assert!(
+            cancel_rx.await.is_ok(),
+            "active poll must receive the cancel signal"
+        );
+
+        // A token path that cannot be removed must return an error, cancel the
+        // poll, and retain the unknown-baseline marker until token removal
+        // succeeds on a retry.
+        let blocked_path = data_dir.path().join("blocked-token");
+        std::fs::create_dir(&blocked_path).expect("blocked dir");
+        super::record_trakt_unknown_baseline(cfg_dir.path(), "old")
+            .expect("record baseline");
+        let pending2 = super::TraktPendingAuth {
+            user_code: "EFGH-5678".to_owned(),
+            verification_url: "https://trakt.tv/activate".to_owned(),
+            activation_url: "https://trakt.tv/activate?code=EFGH-5678"
+                .to_owned(),
+            expires_at_ms: 10_000,
+        };
+        super::set_trakt_pending_auth(&state, 12, pending2);
+        let before_second = state.trakt_auth_epoch.load(Ordering::Acquire);
+        let (cancel_tx2, cancel_rx2) = tokio::sync::oneshot::channel::<()>();
+        if let Ok(mut slot) = state.trakt_auth_cancel.lock() {
+            *slot = Some(cancel_tx2);
+        }
+        let errors = super::apply_explicit_trakt_client_id_change(
+            &state,
+            cfg_dir.path(),
+            &config_path,
+            &config,
+            Some(&blocked_path),
+        )
+        .await;
+        assert!(
+            !errors.is_empty(),
+            "remove failure must be surfaced to the caller"
+        );
+        assert!(
+            super::trakt_unknown_baseline_path(cfg_dir.path()).is_file(),
+            "failed token removal must retain the unknown-baseline marker"
+        );
+        assert!(super::active_trakt_pending_auth_at(&state, 9_999).is_none());
+        assert!(state.trakt_auth_epoch.load(Ordering::Acquire) > before_second);
+        assert!(
+            cancel_rx2.await.is_ok(),
+            "poll cancellation must still fire when token removal fails"
+        );
+
+        // Retrying once the token can be removed clears the marker.
+        std::fs::remove_dir(&blocked_path).expect("remove blocked dir");
+        let legacy = serde_json::json!({
+            "access_token": "acc",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "refresh_token": "ref",
+            "created_at": 1
+        });
+        std::fs::write(
+            &token_path,
+            serde_json::to_string(&legacy).expect("json"),
+        )
+        .expect("write legacy token");
+        let errors = super::apply_explicit_trakt_client_id_change(
+            &state,
+            cfg_dir.path(),
+            &config_path,
+            &config,
+            Some(&token_path),
+        )
+        .await;
+        assert!(errors.is_empty(), "retry cleanup failed: {errors:?}");
+        assert!(!token_path.exists());
+        assert!(!super::trakt_unknown_baseline_path(cfg_dir.path()).exists());
+    }
+
+    #[test]
+    fn trakt_post_save_action_selects_expected_branch() {
+        use super::TraktPostSaveAction as Action;
+        assert_eq!(
+            super::trakt_post_save_action(Some("a"), "b", true),
+            Action::ExplicitChange
+        );
+        assert_eq!(
+            super::trakt_post_save_action(Some(""), "a", false),
+            Action::ExplicitChange
+        );
+        assert_eq!(
+            super::trakt_post_save_action(Some("a"), "a", true),
+            Action::Reconcile
+        );
+        assert_eq!(
+            super::trakt_post_save_action(None, "a", true),
+            Action::Reconcile
+        );
+        assert_eq!(
+            super::trakt_post_save_action(None, "a", false),
+            Action::RecordUnknownBaseline
+        );
+    }
+
+    #[test]
+    fn clear_client_secret_only_with_builtin_and_empty_custom_id() {
+        assert!(super::should_clear_trakt_client_secret("", true));
+        assert!(super::should_clear_trakt_client_secret("   ", true));
+        assert!(!super::should_clear_trakt_client_secret("abc", true));
+        assert!(!super::should_clear_trakt_client_secret("", false));
+    }
+
+    #[test]
+    fn bangumi_credentials_builder_requires_non_blank_token() {
+        let cfg = etlp_config::Config::with_defaults(std::path::PathBuf::from(
+            "config.toml",
+        ));
+        assert!(matches!(
+            super::build_bangumi_api_with_credentials(&cfg, "user", "   "),
+            Ok(None)
+        ));
+        assert!(matches!(
+            super::build_bangumi_api_with_credentials(&cfg, "user", "token"),
+            Ok(Some(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn reconcile_trakt_token_at_binds_legacy_and_invalidates_changed_client_id()
+     {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let token_path = dir.path().join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
+        let state = super::GuiState::new_for_test();
+        let legacy = serde_json::json!({
+            "access_token": "acc",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "refresh_token": "ref",
+            "created_at": 1
+        });
+        std::fs::write(
+            &token_path,
+            serde_json::to_string(&legacy).expect("json"),
+        )
+        .expect("write token");
+
+        let mut config =
+            etlp_config::Config::with_defaults(dir.path().join("config.toml"));
+        config.trakt.client_id = "client-a".to_owned();
+        super::reconcile_trakt_token_at(&state, &config, &token_path)
+            .await
+            .expect("bind legacy token");
+        assert_eq!(
+            etlp_sync::trakt::token_client_id_at(&token_path).as_deref(),
+            Some("client-a")
+        );
+        assert!(token_path.is_file());
+
+        let pending = super::TraktPendingAuth {
+            user_code: "ABCD-1234".to_owned(),
+            verification_url: "https://trakt.tv/activate".to_owned(),
+            activation_url: "https://trakt.tv/activate?code=ABCD-1234"
+                .to_owned(),
+            expires_at_ms: 10_000,
+        };
+        super::set_trakt_pending_auth(&state, 9, pending);
+        config.trakt.client_id = "client-b".to_owned();
+        super::reconcile_trakt_token_at(&state, &config, &token_path)
+            .await
+            .expect("invalidate mismatched token");
+        assert!(!token_path.exists());
+        assert!(super::active_trakt_pending_auth_at(&state, 9_999).is_none());
+    }
+
+    #[test]
     fn trakt_pending_auth_is_guarded_by_epoch_expiry_and_cancel() {
-        let state = super::GuiState::default();
+        let state = super::GuiState::new_for_test();
         let info = super::TraktPendingAuth {
             user_code: "ABCD-1234".to_owned(),
             verification_url: "https://trakt.tv/activate".to_owned(),
@@ -9435,7 +10885,7 @@ mod tests {
 
     #[test]
     fn recovery_and_kill_cleanup_are_one_shot() {
-        let state = super::GuiState::default();
+        let state = super::GuiState::new_for_test();
         assert!(state.claim_session_recovery());
         assert!(!state.claim_session_recovery());
         assert!(state.claim_kill_players_once());
@@ -9444,7 +10894,7 @@ mod tests {
 
     #[tokio::test]
     async fn stop_server_locked_preserves_app_state_for_reuse() {
-        let state = super::GuiState::default();
+        let state = super::GuiState::new_for_test();
         let dir = tempfile::tempdir().expect("tempdir");
         let cfg =
             etlp_config::Config::with_defaults(dir.path().join("config.toml"));
@@ -9637,7 +11087,7 @@ mod tests {
         assert_eq!(empty.total, 3);
         assert!(empty.records.is_empty());
 
-        let state = super::GuiState::default();
+        let state = super::GuiState::new_for_test();
         if let Ok(mut buf) = state.sync_history.lock() {
             buf.push_back(simple_record(1));
         }

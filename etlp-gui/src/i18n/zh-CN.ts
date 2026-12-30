@@ -220,7 +220,7 @@ export const zhCN = {
     sys_trakt_secret_placeholder: "可选：自建应用的 Client Secret",
     sys_trakt_host: "启用域名",
     sys_trakt_host_desc:
-        '逗号分隔的域名关键词，留空禁用；如 emby.local, 192.168.1；填 "." 启用全部',
+        "逗号分隔的域名关键词，匹配任意一项则启用同步；留空则不匹配任何服务器。",
     sys_trakt_host_placeholder: "例如：localhost, 192.168., emby.example.com",
     sys_trakt_dup: "允许重复标记",
     sys_trakt_dup_desc:
@@ -237,7 +237,7 @@ export const zhCN = {
     sys_bangumi_enabled_desc: "关闭后不再同步任何观看数据到 Bangumi",
     sys_bangumi_host: "启用域名",
     sys_bangumi_host_desc:
-        '逗号分隔的域名关键词，匹配任意一项则启用同步；留空则不同步任何服务器。若要对所有服务器启用，在输入框中填入英文句点 "." 并点击添加即可。',
+        "逗号分隔的域名关键词，匹配任意一项则启用同步；留空则不匹配任何服务器。",
     sys_bangumi_host_placeholder: "例如：localhost, 192.168., emby.example.com",
     sys_bangumi_user: "用户名 / UID",
     sys_bangumi_user_desc: "bgm.tv 用户名，或 bgm.tv/user/123456 中的数字",
@@ -686,8 +686,14 @@ export const zhCN = {
     onboarding_bgm_saved: "Bangumi 同步已保存并启用",
     onboarding_bgm_token_required: "请先填写 Bangumi 访问令牌",
     ov_addr_copied: "已复制 {addr}",
+    ov_addr_copy_failed: "复制本地地址失败",
     ov_copy_addr_tip: "点击复制 {addr}",
     ov_unmatched_short: "未匹配",
     ov_search_in_bgm: "在 Bangumi 搜索「{title}」",
     logs_latest: "↓ 最新",
+    onboarding_bgm_user_required: "请先填写 Bangumi 用户名 / UID",
+    onboarding_bgm_token_invalid: "Bangumi 访问令牌校验失败，请检查后重试",
+    onboarding_bgm_user_mismatch:
+        "访问令牌校验成功，但用户名 / UID 与该令牌所属账号不一致",
+    vp_filter_checking: "正在校验…",
 };

@@ -2,6 +2,13 @@ import { zhCN } from "./zh-CN";
 
 export const it: typeof zhCN = {
     ...zhCN,
+    onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
+    onboarding_bgm_token_invalid:
+        "Bangumi access token validation failed — please check and try again",
+    onboarding_bgm_user_mismatch:
+        "The access token is valid, but the username / UID does not match the account that owns it",
+    ov_addr_copy_failed: "Failed to copy local address",
+    vp_filter_checking: "Checking…",
     ov_recent_sync: "Sincronizzazione recente",
     ov_recent_sync_clear: "Cancella",
     ov_recent_sync_clear_failed: "Failed to clear recent sync history",
@@ -221,7 +228,7 @@ export const it: typeof zhCN = {
     sys_trakt_secret_placeholder: "Opzionale: Client Secret della tua app",
     sys_trakt_host: "Abilita host",
     sys_trakt_host_desc:
-        'Parole chiave host separate da virgole, vuoto per disabilitare；es. emby.local, 192.168.1；inserisci "." per abilitare tutti',
+        "Parole chiave host separate da virgole, vuoto per disabilitare；es. emby.local, 192.168.1",
     sys_trakt_host_placeholder: "es. localhost, 192.168., emby.example.com",
     sys_trakt_dup: "Consenti contrassegno duplicato",
     sys_trakt_dup_desc:
@@ -237,7 +244,7 @@ export const it: typeof zhCN = {
         "Se disattivato, nessun dato di visione viene sincronizzato con Bangumi",
     sys_bangumi_host: "Abilita host",
     sys_bangumi_host_desc:
-        'Parole chiave host separate da virgole, vuoto per disabilitare；es. emby.local, 192.168.1；inserisci "." per abilitare tutti',
+        "Parole chiave host separate da virgole, vuoto per disabilitare；es. emby.local, 192.168.1",
     sys_bangumi_host_placeholder: "es. localhost, 192.168., emby.example.com",
     sys_bangumi_user: "Nome utente / UID",
     sys_bangumi_user_desc: "Nome utente bgm.tv o le cifre in bgm.tv/user/123456",

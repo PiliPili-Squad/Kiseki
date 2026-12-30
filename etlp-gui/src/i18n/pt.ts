@@ -2,6 +2,13 @@ import { zhCN } from "./zh-CN";
 
 export const pt: typeof zhCN = {
     ...zhCN,
+    onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
+    onboarding_bgm_token_invalid:
+        "Bangumi access token validation failed — please check and try again",
+    onboarding_bgm_user_mismatch:
+        "The access token is valid, but the username / UID does not match the account that owns it",
+    ov_addr_copy_failed: "Failed to copy local address",
+    vp_filter_checking: "Checking…",
     ov_recent_sync: "Sincronização recente",
     ov_recent_sync_clear: "Limpar",
     ov_recent_sync_clear_failed: "Failed to clear recent sync history",
@@ -222,7 +229,7 @@ export const pt: typeof zhCN = {
     sys_trakt_secret_placeholder: "Opcional: Client Secret da sua própria app",
     sys_trakt_host: "Ativar anfitrião",
     sys_trakt_host_desc:
-        'Palavras-chave de anfitrião separadas por vírgulas, vazio para desativar；ex. emby.local, 192.168.1；insira "." para ativar todos',
+        "Palavras-chave de anfitrião separadas por vírgulas, vazio para desativar；ex. emby.local, 192.168.1",
     sys_trakt_host_placeholder: "ex. localhost, 192.168., emby.example.com",
     sys_trakt_dup: "Permitir marcação duplicada",
     sys_trakt_dup_desc:
@@ -238,7 +245,7 @@ export const pt: typeof zhCN = {
         "Quando desligado, nenhum dado de visualização é sincronizado com o Bangumi",
     sys_bangumi_host: "Ativar anfitrião",
     sys_bangumi_host_desc:
-        'Palavras-chave de anfitrião separadas por vírgulas, vazio para desativar；ex. emby.local, 192.168.1；insira "." para ativar todos',
+        "Palavras-chave de anfitrião separadas por vírgulas, vazio para desativar；ex. emby.local, 192.168.1",
     sys_bangumi_host_placeholder: "ex. localhost, 192.168., emby.example.com",
     sys_bangumi_user: "Nome de utilizador / UID",
     sys_bangumi_user_desc:

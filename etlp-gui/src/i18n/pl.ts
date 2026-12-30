@@ -2,6 +2,13 @@ import { zhCN } from "./zh-CN";
 
 export const pl: typeof zhCN = {
     ...zhCN,
+    onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
+    onboarding_bgm_token_invalid:
+        "Bangumi access token validation failed — please check and try again",
+    onboarding_bgm_user_mismatch:
+        "The access token is valid, but the username / UID does not match the account that owns it",
+    ov_addr_copy_failed: "Failed to copy local address",
+    vp_filter_checking: "Checking…",
     ov_recent_sync: "Ostatnia synchronizacja",
     ov_recent_sync_clear: "Wyczyść",
     ov_recent_sync_clear_failed: "Failed to clear recent sync history",
@@ -222,7 +229,7 @@ export const pl: typeof zhCN = {
     sys_trakt_secret_placeholder: "Opcjonalnie: Client Secret własnej aplikacji",
     sys_trakt_host: "Włącz hosta",
     sys_trakt_host_desc:
-        'Słowa kluczowe hosta oddzielone przecinkami, puste aby wyłączyć；np. emby.local, 192.168.1；wpisz "." by włączyć wszystkich',
+        "Słowa kluczowe hosta oddzielone przecinkami, puste aby wyłączyć；np. emby.local, 192.168.1",
     sys_trakt_host_placeholder: "np. localhost, 192.168., emby.example.com",
     sys_trakt_dup: "Zezwalaj na ponowne oznaczanie",
     sys_trakt_dup_desc:
@@ -238,7 +245,7 @@ export const pl: typeof zhCN = {
         "Po wyłączeniu żadne dane oglądania nie będą synchronizowane z Bangumi",
     sys_bangumi_host: "Włącz hosta",
     sys_bangumi_host_desc:
-        'Słowa kluczowe hosta oddzielone przecinkami, puste aby wyłączyć；np. emby.local, 192.168.1；wpisz "." by włączyć wszystkich',
+        "Słowa kluczowe hosta oddzielone przecinkami, puste aby wyłączyć；np. emby.local, 192.168.1",
     sys_bangumi_host_placeholder: "np. localhost, 192.168., emby.example.com",
     sys_bangumi_user: "Nazwa użytkownika / UID",
     sys_bangumi_user_desc: "Nazwa użytkownika bgm.tv lub cyfry w bgm.tv/user/123456",

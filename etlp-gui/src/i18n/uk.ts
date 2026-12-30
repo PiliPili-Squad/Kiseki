@@ -2,6 +2,13 @@ import { zhCN } from "./zh-CN";
 
 export const uk: typeof zhCN = {
     ...zhCN,
+    onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
+    onboarding_bgm_token_invalid:
+        "Bangumi access token validation failed — please check and try again",
+    onboarding_bgm_user_mismatch:
+        "The access token is valid, but the username / UID does not match the account that owns it",
+    ov_addr_copy_failed: "Failed to copy local address",
+    vp_filter_checking: "Checking…",
     ov_recent_sync: "Остання синхронізація",
     ov_recent_sync_clear: "Очистити",
     ov_recent_sync_clear_failed: "Failed to clear recent sync history",
@@ -222,7 +229,7 @@ export const uk: typeof zhCN = {
     sys_trakt_secret_placeholder: "Необовʼязково: Client Secret вашого застосунку",
     sys_trakt_host: "Увімкнути хост",
     sys_trakt_host_desc:
-        'Ключові слова хостів через кому, залиште порожнім щоб вимкнути；напр. emby.local, 192.168.1；введіть "." щоб увімкнути всі',
+        "Ключові слова хостів через кому, залиште порожнім щоб вимкнути；напр. emby.local, 192.168.1",
     sys_trakt_host_placeholder: "напр. localhost, 192.168., emby.example.com",
     sys_trakt_dup: "Дозволити повторне позначення",
     sys_trakt_dup_desc:
@@ -238,7 +245,7 @@ export const uk: typeof zhCN = {
         "Якщо вимкнено, дані перегляду не синхронізуються з Bangumi",
     sys_bangumi_host: "Увімкнути хост",
     sys_bangumi_host_desc:
-        'Ключові слова хостів через кому, залиште порожнім щоб вимкнути；напр. emby.local, 192.168.1；введіть "." щоб увімкнути всі',
+        "Ключові слова хостів через кому, залиште порожнім щоб вимкнути；напр. emby.local, 192.168.1",
     sys_bangumi_host_placeholder: "напр. localhost, 192.168., emby.example.com",
     sys_bangumi_user: "Ім'я користувача / UID",
     sys_bangumi_user_desc: "Ім'я користувача bgm.tv або цифри в bgm.tv/user/123456",

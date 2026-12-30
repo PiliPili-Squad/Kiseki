@@ -2,6 +2,13 @@ import { zhCN } from "./zh-CN";
 
 export const ko: typeof zhCN = {
     ...zhCN,
+    onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
+    onboarding_bgm_token_invalid:
+        "Bangumi access token validation failed — please check and try again",
+    onboarding_bgm_user_mismatch:
+        "The access token is valid, but the username / UID does not match the account that owns it",
+    ov_addr_copy_failed: "Failed to copy local address",
+    vp_filter_checking: "Checking…",
     ov_recent_sync: "최근 동기화",
     ov_recent_sync_clear: "지우기",
     ov_recent_sync_clear_failed: "Failed to clear recent sync history",
@@ -214,7 +221,7 @@ export const ko: typeof zhCN = {
     sys_trakt_secret_placeholder: "선택 사항: 직접 등록한 앱의 Client Secret",
     sys_trakt_host: "호스트 활성화",
     sys_trakt_host_desc:
-        '쉼표로 구분된 호스트 키워드, 비우면 비활성화；예: emby.local, 192.168.1；"." 만 입력하면 전체 활성화',
+        "쉼표로 구분된 호스트 키워드, 비우면 비활성화；예: emby.local, 192.168.1",
     sys_trakt_host_placeholder: "예: localhost, 192.168., emby.example.com",
     sys_trakt_dup: "중복 표시 허용",
     sys_trakt_dup_desc:
@@ -229,7 +236,7 @@ export const ko: typeof zhCN = {
     sys_bangumi_enabled_desc: "끄면 시청 데이터가 Bangumi로 동기화되지 않습니다",
     sys_bangumi_host: "호스트 활성화",
     sys_bangumi_host_desc:
-        '쉼표로 구분된 호스트 키워드, 비우면 비활성화；예: emby.local, 192.168.1；"." 만 입력하면 전체 활성화',
+        "쉼표로 구분된 호스트 키워드, 비우면 비활성화；예: emby.local, 192.168.1",
     sys_bangumi_host_placeholder: "예: localhost, 192.168., emby.example.com",
     sys_bangumi_user: "사용자 이름 / UID",
     sys_bangumi_user_desc: "bgm.tv 사용자 이름 또는 bgm.tv/user/123456의 숫자",

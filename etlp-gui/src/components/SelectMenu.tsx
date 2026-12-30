@@ -158,10 +158,17 @@ export function SelectMenu<T extends string = string>({
             <button
                 ref={triggerRef}
                 type="button"
+                role="combobox"
                 className={`select-trigger${open ? " open" : ""}${className ? ` ${className}` : ""}`}
                 aria-haspopup="listbox"
                 aria-expanded={open}
                 aria-controls={open ? listId : undefined}
+                aria-owns={open ? listId : undefined}
+                aria-activedescendant={
+                    open && highlight >= 0 && highlight < options.length
+                        ? `${listId}-opt-${highlight}`
+                        : undefined
+                }
                 aria-label={ariaLabel}
                 disabled={disabled}
                 onClick={toggleOpen}
@@ -206,6 +213,7 @@ export function SelectMenu<T extends string = string>({
                         ref={listRef}
                         id={listId}
                         role="listbox"
+                        aria-label={ariaLabel}
                         className={`select-popover${coords.above ? " above" : ""}`}
                         style={{
                             left: coords.left,
@@ -220,6 +228,7 @@ export function SelectMenu<T extends string = string>({
                             return (
                                 <button
                                     key={opt.value}
+                                    id={`${listId}-opt-${idx}`}
                                     type="button"
                                     role="option"
                                     aria-selected={selected}

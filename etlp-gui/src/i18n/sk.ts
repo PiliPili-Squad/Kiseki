@@ -2,6 +2,13 @@ import { zhCN } from "./zh-CN";
 
 export const sk: typeof zhCN = {
     ...zhCN,
+    onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
+    onboarding_bgm_token_invalid:
+        "Bangumi access token validation failed — please check and try again",
+    onboarding_bgm_user_mismatch:
+        "The access token is valid, but the username / UID does not match the account that owns it",
+    ov_addr_copy_failed: "Failed to copy local address",
+    vp_filter_checking: "Checking…",
     ov_recent_sync: "Posledná synchronizácia",
     ov_recent_sync_clear: "Vymazať",
     ov_recent_sync_clear_failed: "Failed to clear recent sync history",
@@ -220,7 +227,7 @@ export const sk: typeof zhCN = {
     sys_trakt_secret_placeholder: "Voliteľné: Client Secret vlastnej aplikácie",
     sys_trakt_host: "Povoliť hostiteľa",
     sys_trakt_host_desc:
-        'Kľúčové slová hostiteľov oddelené čiarkami, nechajte prázdne na zakázanie；napr. emby.local, 192.168.1；zadajte "." pre povolenie všetkých',
+        "Kľúčové slová hostiteľov oddelené čiarkami, nechajte prázdne na zakázanie；napr. emby.local, 192.168.1",
     sys_trakt_host_placeholder: "napr. localhost, 192.168., emby.example.com",
     sys_trakt_dup: "Povoliť duplicitné označovanie",
     sys_trakt_dup_desc:
@@ -236,7 +243,7 @@ export const sk: typeof zhCN = {
         "Po vypnutí sa žiadne údaje o sledovaní nebudú synchronizovať do Bangumi",
     sys_bangumi_host: "Povoliť hostiteľa",
     sys_bangumi_host_desc:
-        'Kľúčové slová hostiteľov oddelené čiarkami, nechajte prázdne na zakázanie；napr. emby.local, 192.168.1；zadajte "." pre povolenie všetkých',
+        "Kľúčové slová hostiteľov oddelené čiarkami, nechajte prázdne na zakázanie；napr. emby.local, 192.168.1",
     sys_bangumi_host_placeholder: "napr. localhost, 192.168., emby.example.com",
     sys_bangumi_user: "Používateľské meno / UID",
     sys_bangumi_user_desc: "Používateľské meno bgm.tv alebo číslice v bgm.tv/user/123456",

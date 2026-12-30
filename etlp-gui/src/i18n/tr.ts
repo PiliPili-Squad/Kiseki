@@ -2,6 +2,13 @@ import { zhCN } from "./zh-CN";
 
 export const tr: typeof zhCN = {
     ...zhCN,
+    onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
+    onboarding_bgm_token_invalid:
+        "Bangumi access token validation failed — please check and try again",
+    onboarding_bgm_user_mismatch:
+        "The access token is valid, but the username / UID does not match the account that owns it",
+    ov_addr_copy_failed: "Failed to copy local address",
+    vp_filter_checking: "Checking…",
     ov_recent_sync: "Son Eşitleme",
     ov_recent_sync_clear: "Temizle",
     ov_recent_sync_clear_failed: "Failed to clear recent sync history",
@@ -216,7 +223,7 @@ export const tr: typeof zhCN = {
     sys_trakt_secret_placeholder: "İsteğe bağlı: kendi uygulamanızın Client Secret'ı",
     sys_trakt_host: "Ana Bilgisayarı Etkinleştir",
     sys_trakt_host_desc:
-        'Virgülle ayrılmış host anahtar kelimeleri, devre dışı için boş bırakın；örn. emby.local, 192.168.1；tüm hostlar için "." girin',
+        "Virgülle ayrılmış host anahtar kelimeleri, devre dışı için boş bırakın；örn. emby.local, 192.168.1",
     sys_trakt_host_placeholder: "örn. localhost, 192.168., emby.example.com",
     sys_trakt_dup: "Yeniden İşaretlemeye İzin Ver",
     sys_trakt_dup_desc:
@@ -231,7 +238,7 @@ export const tr: typeof zhCN = {
     sys_bangumi_enabled_desc: "Kapalıyken izleme verileri Bangumi ile eşitlenmez",
     sys_bangumi_host: "Ana Bilgisayarı Etkinleştir",
     sys_bangumi_host_desc:
-        'Virgülle ayrılmış host anahtar kelimeleri, devre dışı için boş bırakın；örn. emby.local, 192.168.1；tüm hostlar için "." girin',
+        "Virgülle ayrılmış host anahtar kelimeleri, devre dışı için boş bırakın；örn. emby.local, 192.168.1",
     sys_bangumi_host_placeholder: "örn. localhost, 192.168., emby.example.com",
     sys_bangumi_user: "Kullanıcı Adı / UID",
     sys_bangumi_user_desc: "bgm.tv kullanıcı adı veya bgm.tv/user/123456'daki sayılar",

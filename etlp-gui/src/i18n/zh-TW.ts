@@ -223,7 +223,7 @@ export const zhTW: typeof zhCN = {
     sys_trakt_secret_placeholder: "可選：自建應用程式的 Client Secret",
     sys_trakt_host: "啟用網域",
     sys_trakt_host_desc:
-        '逗號分隔的網域關鍵字，留空停用；如 emby.local, 192.168.1；填 "." 啟用全部',
+        "逗號分隔的網域關鍵字，符合任一項即啟用同步；留空則不匹配任何伺服器。",
     sys_trakt_host_placeholder: "例如：localhost, 192.168., emby.example.com",
     sys_trakt_dup: "允許重複標記",
     sys_trakt_dup_desc:
@@ -240,7 +240,7 @@ export const zhTW: typeof zhCN = {
     sys_bangumi_enabled_desc: "關閉後不再同步任何觀看資料到 Bangumi",
     sys_bangumi_host: "啟用網域",
     sys_bangumi_host_desc:
-        '逗號分隔的網域關鍵字，符合任一項即啟用同步；留空則不同步任何伺服器。若要對所有伺服器啟用，在輸入框中填入英文句點 "." 並點擊新增即可。',
+        "逗號分隔的網域關鍵字，符合任一項即啟用同步；留空則不匹配任何伺服器。",
     sys_bangumi_host_placeholder: "例如：localhost, 192.168., emby.example.com",
     sys_bangumi_user: "使用者名稱 / UID",
     sys_bangumi_user_desc: "bgm.tv 使用者名稱，或 bgm.tv/user/123456 中的數字",
@@ -657,8 +657,14 @@ export const zhTW: typeof zhCN = {
     onboarding_bgm_saved: "Bangumi 同步已儲存並啟用",
     onboarding_bgm_token_required: "請先填寫 Bangumi 存取權杖",
     ov_addr_copied: "已複製 {addr}",
+    ov_addr_copy_failed: "複製本地位址失敗",
     ov_copy_addr_tip: "點擊複製 {addr}",
     ov_unmatched_short: "未匹配",
     ov_search_in_bgm: "在 Bangumi 搜尋「{title}」",
     logs_latest: "↓ 最新",
+    onboarding_bgm_user_required: "請先填寫 Bangumi 使用者名稱 / UID",
+    onboarding_bgm_token_invalid: "Bangumi 存取權杖驗證失敗，請檢查後重試",
+    onboarding_bgm_user_mismatch:
+        "存取權杖驗證成功，但使用者名稱 / UID 與該權杖所屬帳號不一致",
+    vp_filter_checking: "正在驗證…",
 };

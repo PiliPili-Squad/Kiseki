@@ -2,6 +2,13 @@ import { zhCN } from "./zh-CN";
 
 export const ru: typeof zhCN = {
     ...zhCN,
+    onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
+    onboarding_bgm_token_invalid:
+        "Bangumi access token validation failed — please check and try again",
+    onboarding_bgm_user_mismatch:
+        "The access token is valid, but the username / UID does not match the account that owns it",
+    ov_addr_copy_failed: "Failed to copy local address",
+    vp_filter_checking: "Checking…",
     ov_recent_sync: "Последняя синхронизация",
     ov_recent_sync_clear: "Очистить",
     ov_recent_sync_clear_failed: "Failed to clear recent sync history",
@@ -220,7 +227,7 @@ export const ru: typeof zhCN = {
     sys_trakt_secret_placeholder: "Необязательно: Client Secret вашего приложения",
     sys_trakt_host: "Включить хост",
     sys_trakt_host_desc:
-        'Ключевые слова хостов через запятую, оставьте пустым для отключения；напр. emby.local, 192.168.1；введите "." чтобы включить все',
+        "Ключевые слова хостов через запятую, оставьте пустым для отключения；напр. emby.local, 192.168.1",
     sys_trakt_host_placeholder: "напр. localhost, 192.168., emby.example.com",
     sys_trakt_dup: "Разрешить повторную отметку",
     sys_trakt_dup_desc:
@@ -236,7 +243,7 @@ export const ru: typeof zhCN = {
         "Если выключено, данные просмотров не синхронизируются с Bangumi",
     sys_bangumi_host: "Включить хост",
     sys_bangumi_host_desc:
-        'Ключевые слова хостов через запятую, оставьте пустым для отключения；напр. emby.local, 192.168.1；введите "." чтобы включить все',
+        "Ключевые слова хостов через запятую, оставьте пустым для отключения；напр. emby.local, 192.168.1",
     sys_bangumi_host_placeholder: "напр. localhost, 192.168., emby.example.com",
     sys_bangumi_user: "Имя пользователя / UID",
     sys_bangumi_user_desc: "Имя пользователя bgm.tv или цифры в bgm.tv/user/123456",

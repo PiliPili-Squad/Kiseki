@@ -2,6 +2,13 @@ import { zhCN } from "./zh-CN";
 
 export const sr: typeof zhCN = {
     ...zhCN,
+    onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
+    onboarding_bgm_token_invalid:
+        "Bangumi access token validation failed — please check and try again",
+    onboarding_bgm_user_mismatch:
+        "The access token is valid, but the username / UID does not match the account that owns it",
+    ov_addr_copy_failed: "Failed to copy local address",
+    vp_filter_checking: "Checking…",
     ov_recent_sync: "Nedavna sinhronizacija",
     ov_recent_sync_clear: "Očisti",
     ov_recent_sync_clear_failed: "Failed to clear recent sync history",
@@ -217,7 +224,7 @@ export const sr: typeof zhCN = {
     sys_trakt_secret_placeholder: "Opcionalno: Client Secret sopstvene aplikacije",
     sys_trakt_host: "Укључи хост",
     sys_trakt_host_desc:
-        'Кључне речи хоста раздвојене зарезом, оставите празно за онемогућавање；нпр. emby.local, 192.168.1；унесите "." за укључивање свих',
+        "Кључне речи хоста раздвојене зарезом, оставите празно за онемогућавање；нпр. emby.local, 192.168.1",
     sys_trakt_host_placeholder: "нпр. localhost, 192.168., emby.example.com",
     sys_trakt_dup: "Дозволи поновно означавање",
     sys_trakt_dup_desc:
@@ -233,7 +240,7 @@ export const sr: typeof zhCN = {
         "Када је искључено, подаци о гледању се не синхронизују са Bangumi",
     sys_bangumi_host: "Укључи хост",
     sys_bangumi_host_desc:
-        'Кључне речи хоста раздвојене зарезом, оставите празно за онемогућавање；нпр. emby.local, 192.168.1；унесите "." за укључивање свих',
+        "Кључне речи хоста раздвојене зарезом, оставите празно за онемогућавање；нпр. emby.local, 192.168.1",
     sys_bangumi_host_placeholder: "нпр. localhost, 192.168., emby.example.com",
     sys_bangumi_user: "Корисничко ime / UID",
     sys_bangumi_user_desc: "Корисничко ime bgm.tv или бројеви у bgm.tv/user/123456",

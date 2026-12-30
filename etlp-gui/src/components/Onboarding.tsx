@@ -86,10 +86,12 @@ function inferPlayerType(path: string): string {
 export default function Onboarding({
     addToast,
     onDone,
+    onConfigChanged,
     windowControls,
 }: {
     addToast: (msg: string, err?: boolean) => void;
     onDone: (result?: OnboardingResult) => void;
+    onConfigChanged?: () => void;
     windowControls?: ReactNode;
 }) {
     const t = useI18n();
@@ -105,19 +107,27 @@ export default function Onboarding({
     const [bgmOpen, setBgmOpen] = useState(false);
     const [bgmUsername, setBgmUsername] = useState("");
     const [bgmToken, setBgmToken] = useState("");
-    const [bgmHostExisting, setBgmHostExisting] = useState("");
     const [bgmSaved, setBgmSaved] = useState(false);
     const [bgmSaving, setBgmSaving] = useState(false);
 
     const [traktStatus, setTraktStatus] = useState<TraktAccountStatus | null>(null);
-    const traktHostExistingRef = useRef("");
     const [deviceCode, setDeviceCode] = useState<string | null>(null);
     const [startingTrakt, setStartingTrakt] = useState(false);
     const [awaitingTrakt, setAwaitingTrakt] = useState(false);
     const traktGenRef = useRef(0);
+    const step3ReqRef = useRef(0);
+    const traktUsernameRef = useRef<string | null>(null);
+    const aliveRef = useRef(true);
     // Whether this overlay owns the active device-auth flow. Leaving this page
     // must not cancel a background login started elsewhere (e.g. Settings).
     const traktOwnedRef = useRef(false);
+
+    useEffect(() => {
+        aliveRef.current = true;
+        return () => {
+            aliveRef.current = false;
+        };
+    }, []);
 
     useEffect(() => {
         let cancelled = false;
@@ -137,13 +147,34 @@ export default function Onboarding({
     }, []);
 
     const refreshStep3State = useCallback(async () => {
+        const req = ++step3ReqRef.current;
+        // Read local config first so host/token snapshots never wait on a
+        // remote account lookup (and the latest config is always authoritative).
+        void invoke<OnboardingConfigSnapshot>("get_config")
+            .then((cfg) => {
+                if (!cfg || !aliveRef.current || req !== step3ReqRef.current) return;
+                setBgmUsername((prev) => prev || cfg.bangumi_username || "");
+                setBgmToken((prev) => prev || cfg.bangumi_access_token || "");
+                if (cfg.bangumi_enabled && cfg.bangumi_access_token?.trim()) {
+                    setBgmSaved(true);
+                }
+            })
+            .catch(() => {});
         try {
-            const [s, cfg] = await Promise.all([
-                invoke<TraktAccountStatus>("get_trakt_account_status").catch(() => null),
-                invoke<OnboardingConfigSnapshot>("get_config").catch(() => null),
-            ]);
+            const s = await invoke<TraktAccountStatus>("get_trakt_account_status");
+            if (!aliveRef.current || req !== step3ReqRef.current) return;
             if (s) {
-                setTraktStatus(s);
+                if (!s.authorized) {
+                    traktUsernameRef.current = null;
+                } else if (s.username) {
+                    traktUsernameRef.current = s.username;
+                }
+                setTraktStatus({
+                    ...s,
+                    username: s.authorized
+                        ? (s.username ?? traktUsernameRef.current)
+                        : null,
+                });
                 if (!traktOwnedRef.current) {
                     if (s.pending_auth) {
                         setDeviceCode(s.pending_auth.user_code);
@@ -153,19 +184,48 @@ export default function Onboarding({
                         setAwaitingTrakt(false);
                     }
                 }
-            }
-            if (cfg) {
-                setBgmUsername((prev) => prev || cfg.bangumi_username || "");
-                setBgmToken((prev) => prev || cfg.bangumi_access_token || "");
-                setBgmHostExisting(cfg.bangumi_enable_host ?? "");
-                traktHostExistingRef.current = cfg.trakt_enable_host ?? "";
-                if (cfg.bangumi_enabled && cfg.bangumi_access_token?.trim()) {
-                    setBgmSaved(true);
+                if (s.authorized) {
+                    void invoke<string | null>("fetch_trakt_username")
+                        .then((username) => {
+                            if (
+                                !username ||
+                                !aliveRef.current ||
+                                req !== step3ReqRef.current
+                            ) {
+                                return;
+                            }
+                            traktUsernameRef.current = username;
+                            setTraktStatus((prev) =>
+                                prev && prev.authorized ? { ...prev, username } : prev,
+                            );
+                        })
+                        .catch(() => {});
                 }
             }
         } catch {
             /* ignore */
         }
+    }, []);
+
+    const ensureSyncEnabled = useCallback(async (section: "bangumi" | "trakt") => {
+        // Re-read the persisted host list right before enabling so a slow
+        // status probe can never overwrite a non-empty custom host list
+        // with `"."`; an empty (including explicit `""`) value becomes `"."`.
+        const cfg = await invoke<OnboardingConfigSnapshot>("get_config");
+        const host =
+            section === "bangumi" ? cfg.bangumi_enable_host : cfg.trakt_enable_host;
+        if (!host?.trim()) {
+            await invoke("update_config_field", {
+                section,
+                key: "enable_host",
+                value: ".",
+            });
+        }
+        await invoke("update_config_field", {
+            section,
+            key: "enabled",
+            value: true,
+        });
     }, []);
 
     useEffect(() => {
@@ -192,12 +252,30 @@ export default function Onboarding({
             const payload = event.payload;
             const wasOwned = traktOwnedRef.current;
             traktOwnedRef.current = false;
+            // Invalidate any older status probe so a stale `authorized: false`
+            // response cannot overwrite the optimistic transition below.
+            step3ReqRef.current += 1;
             setStartingTrakt(false);
             setAwaitingTrakt(false);
             setDeviceCode(null);
             if (payload.status === "cancelled") {
                 if (wasOwned) traktGenRef.current += 1;
                 return;
+            }
+            if (payload.status === "authorized") {
+                // A completed authorization may belong to a different account:
+                // never carry a previous account name when this event has none.
+                traktUsernameRef.current = payload.username ?? null;
+                // Optimistically mark the account connected so the login button
+                // never flashes back while ensureSyncEnabled/status refresh run.
+                setTraktStatus((prev) => ({
+                    has_builtin_client_id: prev?.has_builtin_client_id ?? true,
+                    using_custom_client_id: prev?.using_custom_client_id ?? false,
+                    has_effective_client_id: prev?.has_effective_client_id ?? true,
+                    authorized: true,
+                    username: traktUsernameRef.current,
+                    pending_auth: null,
+                }));
             }
             if (!wasOwned) {
                 // External login (e.g. started in Settings) finished while
@@ -208,27 +286,20 @@ export default function Onboarding({
             }
             if (payload.status === "authorized") {
                 // Ensure newly authorized onboarding users actually sync by
-                // enabling Trakt and defaulting an empty host list to `"."`.
+                // enabling Trakt and defaulting an empty host list to `"."`
+                // while preserving any existing custom host list.
                 void (async () => {
                     try {
-                        await invoke("update_config_field", {
-                            section: "trakt",
-                            key: "enabled",
-                            value: true,
-                        });
-                        if (!traktHostExistingRef.current.trim()) {
-                            await invoke("update_config_field", {
-                                section: "trakt",
-                                key: "enable_host",
-                                value: ".",
-                            });
-                            traktHostExistingRef.current = ".";
-                        }
-                    } catch {
-                        /* non-fatal: token is already saved */
+                        await ensureSyncEnabled("trakt");
+                        addToast(t("onboarding_sync_trakt_connected"));
+                    } catch (e) {
+                        // Token is already saved; still surface host/switch
+                        // failures instead of silently claiming sync is on.
+                        addToast(String(e), true);
+                    } finally {
+                        onConfigChanged?.();
+                        void refreshStep3State();
                     }
-                    addToast(t("onboarding_sync_trakt_connected"));
-                    void refreshStep3State();
                 })();
             } else if (payload.status === "expired") {
                 addToast(t("trakt_status_expired"), true);
@@ -252,7 +323,7 @@ export default function Onboarding({
             cancelled = true;
             unlisten?.();
         };
-    }, [addToast, t, refreshStep3State]);
+    }, [addToast, t, refreshStep3State, ensureSyncEnabled, onConfigChanged]);
 
     const savePlayer = useCallback(
         async (playerType: string, path: string) => {
@@ -303,48 +374,77 @@ export default function Onboarding({
     );
 
     const saveBangumiInline = useCallback(async () => {
+        if (bgmSaving) return;
         const user = bgmUsername.trim();
         const token = bgmToken.trim();
+        if (!user) {
+            addToast(t("onboarding_bgm_user_required"), true);
+            return;
+        }
         if (!token) {
             addToast(t("onboarding_bgm_token_required"), true);
             return;
         }
         setBgmSaving(true);
+        let wroteConfig = false;
         try {
-            if (user) {
-                await invoke("update_config_field", {
-                    section: "bangumi",
-                    key: "username",
-                    value: user,
-                });
+            let result: "ok" | "unauthorized" | "username_mismatch" = "unauthorized";
+            try {
+                result = await invoke<"ok" | "unauthorized" | "username_mismatch">(
+                    "test_bangumi_credentials",
+                    {
+                        username: user,
+                        token,
+                    },
+                );
+            } catch (e) {
+                if (aliveRef.current) addToast(String(e), true);
+                return;
             }
+            // Closing/skipping the onboarding overlay while the network
+            // validation is in flight aborts the save instead of writing
+            // credentials after the user has already left.
+            if (!aliveRef.current) return;
+            if (result === "username_mismatch") {
+                addToast(t("onboarding_bgm_user_mismatch"), true);
+                return;
+            }
+            if (result !== "ok") {
+                addToast(t("onboarding_bgm_token_invalid"), true);
+                return;
+            }
+            wroteConfig = true;
+            await invoke("update_config_field", {
+                section: "bangumi",
+                key: "username",
+                value: user,
+            });
             await invoke("update_config_field", {
                 section: "bangumi",
                 key: "access_token",
                 value: token,
             });
-            if (!bgmHostExisting.trim()) {
-                await invoke("update_config_field", {
-                    section: "bangumi",
-                    key: "enable_host",
-                    value: ".",
-                });
-                setBgmHostExisting(".");
+            await ensureSyncEnabled("bangumi");
+            if (aliveRef.current) {
+                setBgmSaved(true);
+                setBgmOpen(false);
             }
-            await invoke("update_config_field", {
-                section: "bangumi",
-                key: "enabled",
-                value: true,
-            });
-            setBgmSaved(true);
-            setBgmOpen(false);
             addToast(t("onboarding_bgm_saved"));
         } catch (e) {
-            addToast(String(e), true);
+            if (aliveRef.current) addToast(String(e), true);
         } finally {
-            setBgmSaving(false);
+            if (wroteConfig) onConfigChanged?.();
+            if (aliveRef.current) setBgmSaving(false);
         }
-    }, [bgmUsername, bgmToken, bgmHostExisting, addToast, t]);
+    }, [
+        bgmSaving,
+        bgmUsername,
+        bgmToken,
+        ensureSyncEnabled,
+        onConfigChanged,
+        addToast,
+        t,
+    ]);
 
     const startTrakt = useCallback(async () => {
         if (awaitingTrakt || startingTrakt) return;
@@ -417,6 +517,7 @@ export default function Onboarding({
     ];
 
     const traktAuthorized = traktStatus?.authorized === true;
+    const traktWaiting = startingTrakt || awaitingTrakt;
 
     return (
         <div className="onboarding-overlay">
@@ -611,6 +712,7 @@ export default function Onboarding({
                                                     placeholder={t(
                                                         "sys_bangumi_user_placeholder",
                                                     )}
+                                                    disabled={bgmSaving}
                                                     onChange={(e) =>
                                                         setBgmUsername(e.target.value)
                                                     }
@@ -623,6 +725,7 @@ export default function Onboarding({
                                                     type="password"
                                                     value={bgmToken}
                                                     placeholder="Access Token"
+                                                    disabled={bgmSaving}
                                                     onChange={(e) =>
                                                         setBgmToken(e.target.value)
                                                     }
@@ -667,11 +770,7 @@ export default function Onboarding({
                                                 : t("sys_trakt_connection_desc")}
                                         </div>
                                     </div>
-                                    {traktAuthorized ? (
-                                        <span className="onboarding-item-tag">
-                                            {t("trakt_connected")}
-                                        </span>
-                                    ) : awaitingTrakt ? (
+                                    {traktWaiting ? (
                                         <div className="onboarding-row">
                                             <button
                                                 type="button"
@@ -688,11 +787,14 @@ export default function Onboarding({
                                                 {t("onboarding_sync_cancel")}
                                             </button>
                                         </div>
+                                    ) : traktAuthorized ? (
+                                        <span className="onboarding-item-tag">
+                                            {t("trakt_connected")}
+                                        </span>
                                     ) : (
                                         <button
                                             type="button"
                                             className="btn btn-ink"
-                                            disabled={startingTrakt}
                                             onClick={() => void startTrakt()}
                                         >
                                             {t("onboarding_sync_trakt")}

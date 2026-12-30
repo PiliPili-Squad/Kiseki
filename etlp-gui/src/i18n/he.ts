@@ -2,6 +2,13 @@ import { zhCN } from "./zh-CN";
 
 export const he: typeof zhCN = {
     ...zhCN,
+    onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
+    onboarding_bgm_token_invalid:
+        "Bangumi access token validation failed — please check and try again",
+    onboarding_bgm_user_mismatch:
+        "The access token is valid, but the username / UID does not match the account that owns it",
+    ov_addr_copy_failed: "Failed to copy local address",
+    vp_filter_checking: "Checking…",
     ov_recent_sync: "סנכרון אחרון",
     ov_recent_sync_clear: "נקה",
     ov_recent_sync_clear_failed: "Failed to clear recent sync history",
@@ -212,7 +219,7 @@ export const he: typeof zhCN = {
     sys_trakt_secret_placeholder: "אופציונלי: Client Secret של האפליקציה שלך",
     sys_trakt_host: "הפעל מארח",
     sys_trakt_host_desc:
-        'מילות מפתח מארח מופרדות בפסיקות, השאר ריק להשבתה；לדוג׳ emby.local, 192.168.1；הזן "." להפעלת הכול',
+        "מילות מפתח מארח מופרדות בפסיקות, השאר ריק להשבתה；לדוג׳ emby.local, 192.168.1",
     sys_trakt_host_placeholder: "לדוג׳ localhost, 192.168., emby.example.com",
     sys_trakt_dup: "אפשר סימון מחדש",
     sys_trakt_dup_desc:
@@ -227,7 +234,7 @@ export const he: typeof zhCN = {
     sys_bangumi_enabled_desc: "כאשר כבוי, נתוני צפייה לא יסונכרנו ל-Bangumi",
     sys_bangumi_host: "הפעל מארח",
     sys_bangumi_host_desc:
-        'מילות מפתח מארח מופרדות בפסיקות, השאר ריק להשבתה；לדוג׳ emby.local, 192.168.1；הזן "." להפעלת הכול',
+        "מילות מפתח מארח מופרדות בפסיקות, השאר ריק להשבתה；לדוג׳ emby.local, 192.168.1",
     sys_bangumi_host_placeholder: "לדוג׳ localhost, 192.168., emby.example.com",
     sys_bangumi_user: "שם משתמש / UID",
     sys_bangumi_user_desc: "שם משתמש bgm.tv או המספרים ב-bgm.tv/user/123456",

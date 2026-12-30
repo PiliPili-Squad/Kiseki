@@ -352,7 +352,10 @@ const DEFAULTS_SUB: Record<string, string> = {
 
 const NAV_STATE_KEY = "etlp-nav-state";
 const LEGACY_LAST_TAB_KEY = "etlp-last-tab";
-const COACHMARK_KEY = "kiseki-logo-coachmark-dismissed";
+// v2 key migrates users who only have the legacy `...-dismissed` key: they
+// see the coachmark once after upgrading, then the new key is persisted.
+const COACHMARK_KEY = "kiseki-logo-coachmark-v2";
+const LEGACY_COACHMARK_KEY = "kiseki-logo-coachmark-dismissed";
 
 /** Map a legacy leaf tab id onto the new section + sub-tab pair. */
 function migrateLegacyTab(tab: string): { section: SectionId; sub?: string } {
@@ -673,6 +676,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         setCoachmarkOpen(false);
         try {
             localStorage.setItem(COACHMARK_KEY, "1");
+            localStorage.removeItem(LEGACY_COACHMARK_KEY);
         } catch {
             /* ignore */
         }
@@ -737,6 +741,10 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             setSection("sync");
             setSubs((prev) => ({ ...prev, sync: "bangumi" }));
         }
+    }, []);
+
+    const handleOnboardingConfigChanged = useCallback(() => {
+        setConfigRev((n) => n + 1);
     }, []);
 
     // ── Startup update result ──────────────────────────────────────────────────
@@ -1345,6 +1353,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                             staticMotion={staticMotion}
                             onOpenBangumiMapping={handleOpenBangumiMapping}
                             onOpenSync={handleOpenBangumiSync}
+                            configRev={configRev}
                         />
                     )}
 
@@ -1439,6 +1448,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                 <Onboarding
                     addToast={addToast}
                     onDone={handleOnboardingDone}
+                    onConfigChanged={handleOnboardingConfigChanged}
                     windowControls={isWindows ? <WindowControls /> : null}
                 />
             )}
