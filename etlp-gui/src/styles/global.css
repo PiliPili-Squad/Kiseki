@@ -2688,13 +2688,21 @@ body.platform-unknown .right-area {
 }
 
 .accent-dot.is-mono {
-    background: linear-gradient(135deg, var(--ink) 50%, var(--ink-inv) 50%);
+    /* Keep both diagonal halves visible against either surface: --ink-inv
+       matches --bg and made the swatch read as a hollow ring/frame. */
+    background: linear-gradient(
+        135deg,
+        var(--ink) 50%,
+        color-mix(in srgb, var(--ink) 22%, var(--bg)) 50%
+    );
+    border-color: transparent;
 }
 
 .accent-dot.active {
+    border-color: transparent;
     box-shadow:
         0 0 0 2px var(--bg),
-        0 0 0 3.5px var(--text-1);
+        0 0 0 3.5px var(--accent);
 }
 
 .accent-wheel {
