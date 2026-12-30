@@ -1983,6 +1983,10 @@ fn strip_trakt_season_designators(
     let tokens: Vec<&str> = raw.split_whitespace().collect();
     let mut kept: Vec<String> = Vec::with_capacity(tokens.len());
     let mut removed = false;
+    // Only clean leading separators when the designator itself was removed
+    // from the start of the title (e.g. `S1 - Show` -> `Show`), never an
+    // original leading separator elsewhere (`- Show S1` keeps `- Show`).
+    let mut removed_leading_designator = false;
     // Whether the final kept token still abuts a trailing designator that
     // was removed, so only then should its dangling trailing punctuation be
     // trimmed (e.g. `Show: S1` -> `Show`, but `Show S1 Part:` keeps `Part:`).
@@ -1994,16 +1998,29 @@ fn strip_trakt_season_designators(
         {
             removed = true;
             trim_after_removal = true;
+            if prefix.is_empty() && kept.is_empty() {
+                removed_leading_designator = true;
+            }
             if !prefix.is_empty() {
                 kept.push(format!("{prefix}{suffix}"));
-            } else if !suffix.is_empty()
-                && let Some(last) = kept.last_mut()
-            {
-                // Outer closing brackets / trailing punctuation that sat
-                // immediately after the removed group belong to the previous
-                // kept token, e.g. `Show (Sub (S1))` -> `Show (Sub)` and
-                // `Show (S1): Subtitle` -> `Show: Subtitle`.
-                last.push_str(&suffix);
+            } else if !suffix.is_empty() {
+                // Drop any dangling separator immediately before the removed
+                // group so punctuation/closing brackets never glue onto it
+                // (`Show - (S1): Subtitle` -> `Show: Subtitle`,
+                // `Show (Part 1 - (S1))` -> `Show (Part 1)`).
+                while kept
+                    .last()
+                    .is_some_and(|tok| is_trakt_dangling_separator(tok))
+                {
+                    let _ = kept.pop();
+                }
+                if let Some(last) = kept.last_mut() {
+                    // Outer closing brackets / trailing punctuation that sat
+                    // immediately after the removed group belong to the
+                    // previous kept token, e.g. `Show (Sub (S1))` -> `Show (Sub)`
+                    // and `Show (S1): Subtitle` -> `Show: Subtitle`.
+                    last.push_str(&suffix);
+                }
             }
             index = end.saturating_add(1);
             continue;
@@ -2011,6 +2028,9 @@ fn strip_trakt_season_designators(
         if canonical_trakt_season(token) == target {
             removed = true;
             trim_after_removal = true;
+            if kept.is_empty() {
+                removed_leading_designator = true;
+            }
             index = index.saturating_add(1);
             continue;
         }
@@ -2023,6 +2043,9 @@ fn strip_trakt_season_designators(
             if canonical_trakt_season(&combined) == target {
                 removed = true;
                 trim_after_removal = true;
+                if kept.is_empty() {
+                    removed_leading_designator = true;
+                }
                 index = index.saturating_add(2);
                 continue;
             }
@@ -2034,11 +2057,13 @@ fn strip_trakt_season_designators(
         index = index.saturating_add(1);
     }
     if removed {
-        let leading = kept
-            .iter()
-            .take_while(|tok| is_trakt_dangling_separator(tok))
-            .count();
-        kept.drain(..leading);
+        if removed_leading_designator {
+            let leading = kept
+                .iter()
+                .take_while(|tok| is_trakt_dangling_separator(tok))
+                .count();
+            kept.drain(..leading);
+        }
         while kept
             .last()
             .is_some_and(|tok| is_trakt_dangling_separator(tok))
@@ -3198,6 +3223,26 @@ mod tests {
                 Some("S1")
             ),
             "Leading Season"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title("- Show S1", "Fallback", Some("S1")),
+            "- Show"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title(
+                "Show - (S1): Subtitle",
+                "Fallback",
+                Some("S1")
+            ),
+            "Show: Subtitle"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title(
+                "Show (Part 1 - (S1))",
+                "Fallback",
+                Some("S1")
+            ),
+            "Show (Part 1)"
         );
         assert_eq!(
             clean_trakt_toast_target_title(
