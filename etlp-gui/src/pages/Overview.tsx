@@ -1533,11 +1533,19 @@ export default function Overview({
                                             onFocus={
                                                 hasLink
                                                     ? undefined
-                                                    : (e) =>
+                                                    : (e) => {
+                                                          if (
+                                                              !e.currentTarget.matches(
+                                                                  ":focus-visible",
+                                                              )
+                                                          ) {
+                                                              return;
+                                                          }
                                                           showFocusTip(
                                                               e.currentTarget,
                                                               tipPrimary,
-                                                          )
+                                                          );
+                                                      }
                                             }
                                             onBlur={
                                                 hasLink
@@ -1582,6 +1590,13 @@ export default function Overview({
                                                             if (row) hideHoverTip(row);
                                                         }}
                                                         onFocus={(e) => {
+                                                            if (
+                                                                !e.currentTarget.matches(
+                                                                    ":focus-visible",
+                                                                )
+                                                            ) {
+                                                                return;
+                                                            }
                                                             const row =
                                                                 e.currentTarget.closest<HTMLDivElement>(
                                                                     ".tl-row",
