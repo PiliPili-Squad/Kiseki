@@ -1171,6 +1171,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
 
     // ── Render ─────────────────────────────────────────────────────────────────
     const isWindows = platform === "windows";
+    const isHome = section === "overview";
 
     const appClass = [
         "app",
@@ -1342,8 +1343,11 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                 {!isWindows && <div className="right-area" aria-hidden="true" />}
             </header>
 
-            <main className="viewport" ref={viewportRef}>
-                <div className="canvas">
+            <main
+                className={`viewport${isHome ? " viewport--home" : ""}`}
+                ref={viewportRef}
+            >
+                <div className={`canvas${isHome ? " canvas--home" : ""}`}>
                     {updateBanner}
 
                     {section === "overview" && (

@@ -475,7 +475,7 @@ export const ja: typeof zhCN = {
     sys_tmdb_key_placeholder: "",
 
     // ── Brand refresh (v7) ────────────────────────────────────────────────────
-    nav_top_overview: "軌跡",
+    nav_top_overview: "ホーム",
     nav_top_play: "再生",
     nav_top_sync: "同期",
     nav_top_logs: "ログ",
@@ -543,6 +543,9 @@ export const ja: typeof zhCN = {
     ov_empty_waiting_title: "視聴の軌跡を待っています",
     ov_empty_waiting_sub:
         "Emby または Jellyfin のブラウザ再生を始めると、同期の軌跡がここに記録されます。",
+    ov_home_facade_records_sub: "幕が下りた後も、この瞬間はここに。",
+    ov_home_timeline_lift: "Timeline を見る",
+    ov_home_curtain_pull: "ダイヤルを表示",
     ov_empty_ready_title: "ローカル待機中",
     ov_empty_ready_sub:
         "ブラウザで再生を押すと、そのままローカルプレーヤーを起動します。",

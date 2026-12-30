@@ -482,7 +482,7 @@ export const zhTW: typeof zhCN = {
     sys_tmdb_key_placeholder: "",
 
     // ── Brand refresh (v7) ────────────────────────────────────────────────────
-    nav_top_overview: "軌跡",
+    nav_top_overview: "首頁",
     nav_top_play: "播放",
     nav_top_sync: "同步",
     nav_top_logs: "日誌",
@@ -543,6 +543,9 @@ export const zhTW: typeof zhCN = {
     ov_empty_stopped_sub: "點按左上角 Kiseki 圖示即可隨時重新啟動本機服務。",
     ov_empty_waiting_title: "等待觀影軌跡",
     ov_empty_waiting_sub: "在 Emby 或 Jellyfin 網頁端開始播放，同步軌跡會匯聚在這裡。",
+    ov_home_facade_records_sub: "落幕之後，此刻停留。",
+    ov_home_timeline_lift: "查看 Timeline",
+    ov_home_curtain_pull: "展開儀盤",
     ov_empty_ready_title: "本機已就緒",
     ov_empty_ready_sub: "在瀏覽器中點播，將直接喚起本機播放器。",
     ov_empty_ready_cta: "開啟 Bangumi / Trakt 自動同步 →",

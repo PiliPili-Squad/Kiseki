@@ -497,7 +497,7 @@ export const zhCN = {
 
     // ── Brand refresh (v7) ────────────────────────────────────────────────────
     // Topbar navigation
-    nav_top_overview: "轨迹",
+    nav_top_overview: "首页",
     nav_top_play: "播放",
     nav_top_sync: "同步",
     nav_top_logs: "日志",
@@ -566,6 +566,9 @@ export const zhCN = {
     ov_empty_stopped_sub: "点按左上角 Kiseki 图标即可随时重新启动本地服务。",
     ov_empty_waiting_title: "等待观影轨迹",
     ov_empty_waiting_sub: "在 Emby 或 Jellyfin 网页端开始播放，同步轨迹会汇聚在这里。",
+    ov_home_facade_records_sub: "落幕之后，此刻停留。",
+    ov_home_timeline_lift: "查看 Timeline",
+    ov_home_curtain_pull: "展开仪盘",
     ov_empty_ready_title: "本地已就绪",
     ov_empty_ready_sub: "在浏览器中点播，将直接唤起本地播放器。",
     ov_empty_ready_cta: "开启 Bangumi / Trakt 自动同步 →",

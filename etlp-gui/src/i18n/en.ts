@@ -526,7 +526,7 @@ export const en: typeof zhCN = {
     sys_tmdb_key_placeholder: "",
 
     // ── Brand refresh (v7) ────────────────────────────────────────────────────
-    nav_top_overview: "Trail",
+    nav_top_overview: "Home",
     nav_top_play: "Play",
     nav_top_sync: "Sync",
     nav_top_logs: "Logs",
@@ -592,6 +592,9 @@ export const en: typeof zhCN = {
     ov_empty_waiting_title: "Waiting for your trail",
     ov_empty_waiting_sub:
         "Start playing on Emby or Jellyfin in your browser and sync entries will appear here.",
+    ov_home_facade_records_sub: "After the curtain falls, this moment stays.",
+    ov_home_timeline_lift: "View Timeline",
+    ov_home_curtain_pull: "Show dial",
     ov_empty_ready_title: "Ready locally",
     ov_empty_ready_sub:
         "Press play in your browser to hand off directly to your local player.",
