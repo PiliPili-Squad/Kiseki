@@ -690,11 +690,9 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             if (status.running) {
                 await invoke("stop_server");
                 setStatus((s) => ({ ...s, running: false, uptime_secs: null }));
-                addToast(t("toast_stopped"));
             } else {
                 const port = await invoke<number>("start_server");
                 setStatus({ running: true, port, uptime_secs: 0 });
-                addToast(t("toast_started", { port }));
             }
         } catch (e) {
             addToast(
