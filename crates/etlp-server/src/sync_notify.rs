@@ -1845,12 +1845,12 @@ fn is_trakt_trailing_punct(ch: char) -> bool {
 fn is_trakt_dangling_separator(token: &str) -> bool {
     !token.is_empty()
         && token.chars().all(|ch| {
-            matches!(ch, '-' | '–' | '—' | ':' | '：' | '/' | '·' | '|')
+            matches!(ch, '-' | '－' | '–' | '—' | ':' | '：' | '/' | '·' | '|')
         })
 }
 
 fn trim_trakt_dangling_trailing_sep(token: &str) -> &str {
-    token.trim_end_matches([':', '：', '-', '–', '—'])
+    token.trim_end_matches([':', '：', '-', '－', '–', '—'])
 }
 
 /// Match a bracket-wrapped season designator starting anywhere in
@@ -1919,7 +1919,8 @@ fn bracket_season_match(
         let valid_suffix = suffix.is_empty()
             || suffix.chars().all(|ch| {
                 let norm = normalize_trakt_char(ch);
-                matches!(norm, ')' | ']' | '】') || is_trakt_trailing_punct(ch)
+                matches!(norm, ')' | ']' | '】')
+                    || is_trakt_trailing_punct(norm)
             });
         if !valid_suffix {
             continue;
@@ -1982,21 +1983,34 @@ fn strip_trakt_season_designators(
     let tokens: Vec<&str> = raw.split_whitespace().collect();
     let mut kept: Vec<String> = Vec::with_capacity(tokens.len());
     let mut removed = false;
+    // Whether the final kept token still abuts a trailing designator that
+    // was removed, so only then should its dangling trailing punctuation be
+    // trimmed (e.g. `Show: S1` -> `Show`, but `Show S1 Part:` keeps `Part:`).
+    let mut trim_after_removal = false;
     let mut index = 0usize;
     while let Some(token) = tokens.get(index).copied() {
         if let Some((prefix, suffix, end)) =
             bracket_season_match(&tokens, index, target)
         {
             removed = true;
-            let combined = format!("{prefix}{suffix}");
-            if !combined.is_empty() {
-                kept.push(combined);
+            trim_after_removal = true;
+            if !prefix.is_empty() {
+                kept.push(format!("{prefix}{suffix}"));
+            } else if !suffix.is_empty()
+                && let Some(last) = kept.last_mut()
+            {
+                // Outer closing brackets / trailing punctuation that sat
+                // immediately after the removed group belong to the previous
+                // kept token, e.g. `Show (Sub (S1))` -> `Show (Sub)` and
+                // `Show (S1): Subtitle` -> `Show: Subtitle`.
+                last.push_str(&suffix);
             }
             index = end.saturating_add(1);
             continue;
         }
         if canonical_trakt_season(token) == target {
             removed = true;
+            trim_after_removal = true;
             index = index.saturating_add(1);
             continue;
         }
@@ -2008,21 +2022,30 @@ fn strip_trakt_season_designators(
             let combined = format!("{token} {next}");
             if canonical_trakt_season(&combined) == target {
                 removed = true;
+                trim_after_removal = true;
                 index = index.saturating_add(2);
                 continue;
             }
+        }
+        if !is_trakt_dangling_separator(token) {
+            trim_after_removal = false;
         }
         kept.push(token.to_owned());
         index = index.saturating_add(1);
     }
     if removed {
+        let leading = kept
+            .iter()
+            .take_while(|tok| is_trakt_dangling_separator(tok))
+            .count();
+        kept.drain(..leading);
         while kept
             .last()
             .is_some_and(|tok| is_trakt_dangling_separator(tok))
         {
             let _ = kept.pop();
         }
-        if let Some(last) = kept.last_mut() {
+        if trim_after_removal && let Some(last) = kept.last_mut() {
             let trimmed = trim_trakt_dangling_trailing_sep(last);
             if trimmed.len() != last.len() {
                 *last = trimmed.to_owned();
@@ -3135,6 +3158,54 @@ mod tests {
                 Some("S1")
             ),
             "Show(S1)Extra"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title(
+                "Show (Sub (S1))",
+                "Fallback",
+                Some("S1")
+            ),
+            "Show (Sub)"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title(
+                "Show (Director's Cut (S1))",
+                "Fallback",
+                Some("S1")
+            ),
+            "Show (Director's Cut)"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title(
+                "Show (S1): Subtitle",
+                "Fallback",
+                Some("S1")
+            ),
+            "Show: Subtitle"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title(
+                "Show（S1）－",
+                "Fallback",
+                Some("S1")
+            ),
+            "Show"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title(
+                "S1 - Leading Season",
+                "Fallback",
+                Some("S1")
+            ),
+            "Leading Season"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title(
+                "Show S1 Part:",
+                "Fallback",
+                Some("S1")
+            ),
+            "Show Part:"
         );
         assert!(has_trakt_season_designator("铁旅！邂逅铁道少女 S1", "S1"));
     }

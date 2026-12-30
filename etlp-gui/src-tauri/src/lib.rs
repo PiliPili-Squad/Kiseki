@@ -278,14 +278,25 @@ fn materialize_notification_icon(
         );
         return None;
     }
-    // Best-effort cleanup of stale content-hashed toast icons from prior builds.
+    Some(path)
+}
+
+/// Best-effort removal of content-hashed toast icons other than `keep_file_name`.
+///
+/// Runs only after `register_hkcu_aumid` succeeds so the previous AUMID
+/// `IconUri` target stays valid when registry registration fails.
+#[cfg(any(target_os = "windows", test))]
+fn cleanup_stale_notification_icons(
+    dir: &std::path::Path,
+    keep_file_name: &str,
+) {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(name_str) = name.to_str() else {
                 continue;
             };
-            if name_str != file_name
+            if name_str != keep_file_name
                 && name_str.starts_with("toast_icon_")
                 && name_str.ends_with(".png")
             {
@@ -293,7 +304,6 @@ fn materialize_notification_icon(
             }
         }
     }
-    Some(path)
 }
 
 /// On Windows, lazily ensure `HKCU\Software\Classes\AppUserModelId\{identifier}`
@@ -309,13 +319,28 @@ fn ensure_windows_aumid(app: &tauri::AppHandle) {
         let cfg = app.config();
         let identifier = cfg.identifier.as_str();
         let display_name = cfg.product_name.as_deref().unwrap_or("Kiseki");
-        let icon_uri = etlp_server::platform::data_dir()
-            .and_then(|dir| materialize_notification_icon(&dir))
+        let data_dir = etlp_server::platform::data_dir();
+        let icon_path =
+            data_dir.as_deref().and_then(materialize_notification_icon);
+        let icon_uri = icon_path
+            .as_ref()
             .map(|path| path.to_string_lossy().into_owned());
-        if let Err(e) =
-            register_hkcu_aumid(identifier, display_name, icon_uri.as_deref())
+        match register_hkcu_aumid(identifier, display_name, icon_uri.as_deref())
         {
-            tracing::warn!("windows AUMID registration failed: {e}");
+            Ok(()) => {
+                if let (Some(dir), Some(file_name)) = (
+                    data_dir.as_deref(),
+                    icon_path
+                        .as_deref()
+                        .and_then(|path| path.file_name())
+                        .and_then(|name| name.to_str()),
+                ) {
+                    cleanup_stale_notification_icons(dir, file_name);
+                }
+            }
+            Err(e) => {
+                tracing::warn!("windows AUMID registration failed: {e}");
+            }
         }
     });
 }
@@ -2470,18 +2495,25 @@ mod autostart_migration_tests {
         std::fs::write(&unrelated, b"keep").expect("write unrelated file");
         let first = super::materialize_notification_icon(dir.path())
             .expect("icon should materialize in tempdir");
-        assert!(!stale.exists(), "stale toast_icon_*.png must be cleaned up");
-        assert!(unrelated.exists(), "unrelated files must be preserved");
+        assert!(
+            stale.exists(),
+            "stale icons must stay valid until AUMID registration succeeds"
+        );
         let name = first
             .file_name()
             .and_then(|name| name.to_str())
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .to_owned();
+        super::cleanup_stale_notification_icons(dir.path(), &name);
+        assert!(!stale.exists(), "stale toast_icon_*.png must be cleaned up");
+        assert!(unrelated.exists(), "unrelated files must be preserved");
         assert!(
             name.starts_with("toast_icon_") && name.ends_with(".png"),
             "unexpected icon file name: {name}"
         );
         assert_ne!(
-            name, "app_icon.png",
+            name.as_str(),
+            "app_icon.png",
             "notification icon must use a versioned path so Windows refreshes cached AUMID icons"
         );
         let bytes = std::fs::read(&first).expect("read icon");
