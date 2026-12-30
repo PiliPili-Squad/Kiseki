@@ -1495,7 +1495,11 @@ pub fn format_notification(
             {
                 let stripped = strip_toast_prefix_and_symbols(&line, "Trakt");
                 let clean_value = clean_trakt_non_merged_value(
-                    rec, outcome, chinese, &stripped,
+                    rec,
+                    outcome,
+                    single_show,
+                    chinese,
+                    &stripped,
                 );
                 trakt_entries.push(ToastLineEntry {
                     line,
@@ -1828,101 +1832,83 @@ fn closing_trakt_bracket(open: char) -> Option<char> {
     }
 }
 
-/// If `token` is a trailing bracket-wrapped season designator (for example
-/// `Show(S1)` or `Show（S1）`), return the original prefix before the bracket.
-/// The returned text keeps the source characters and punctuation unchanged.
-fn trailing_bracket_season_prefix(token: &str, target: &str) -> Option<String> {
+/// Match a bracket-wrapped season designator starting anywhere in
+/// `tokens[start]` (for example `Show(S1)`, `Show(S1`, `1)`, or
+/// `Show( S1 )`), optionally closing in a later token. Returns the original
+/// token prefix before the opening bracket and the closing token index.
+fn bracket_season_match(
+    tokens: &[&str],
+    start: usize,
+    target: &str,
+) -> Option<(String, usize)> {
+    let token = *tokens.get(start)?;
     let original_chars: Vec<char> = token.chars().collect();
-    if original_chars.len() < 3 {
-        return None;
-    }
     let normalized_chars: Vec<char> = original_chars
         .iter()
         .map(|&ch| normalize_trakt_char(ch))
         .collect();
-    let last = *normalized_chars.last()?;
-    let close_index = normalized_chars.len().checked_sub(1)?;
-    let open_needed = match last {
-        ')' => '(',
-        ']' => '[',
-        '】' => '【',
-        _ => return None,
-    };
-    let open_pos =
-        normalized_chars.iter().rposition(|&ch| ch == open_needed)?;
-    if open_pos.saturating_add(1) >= close_index {
-        return None;
-    }
-    let inner_len = close_index.saturating_sub(open_pos).saturating_sub(1);
-    let inner: String = normalized_chars
-        .iter()
-        .skip(open_pos.saturating_add(1))
-        .take(inner_len)
-        .copied()
-        .collect();
-    if canonical_trakt_season(&inner) != target {
-        return None;
-    }
-    let prefix: String =
-        original_chars.iter().take(open_pos).copied().collect();
-    Some(prefix)
-}
-
-/// Match a bracket-wrapped season designator that may span multiple tokens,
-/// such as `(S1)`, `（S1）`, `(Season 1)`, or `【S1】`.
-fn bracket_wrapped_season_end(
-    tokens: &[&str],
-    start: usize,
-    target: &str,
-) -> Option<usize> {
-    let token = *tokens.get(start)?;
-    let first = token.chars().next().map(normalize_trakt_char)?;
-    let close = closing_trakt_bracket(first)?;
-    let mut end = start;
-    while let Some(candidate) = tokens.get(end).copied() {
-        let Some(last_char) = candidate.chars().last() else {
-            end = end.saturating_add(1);
+    for (open_pos, open_norm) in normalized_chars.iter().copied().enumerate() {
+        let Some(close) = closing_trakt_bracket(open_norm) else {
             continue;
         };
-        if normalize_trakt_char(last_char) != close {
-            end = end.saturating_add(1);
-            continue;
-        }
-        let inner = if end == start {
-            let mut chars = candidate.chars();
-            let _ = chars.next();
-            let _ = chars.next_back();
-            chars.as_str().to_owned()
-        } else {
-            let mut parts: Vec<&str> = Vec::new();
-            let mut first_chars = token.chars();
-            let _ = first_chars.next();
-            let first_rest = first_chars.as_str();
-            if !first_rest.is_empty() {
-                parts.push(first_rest);
-            }
-            let mut middle = start.saturating_add(1);
-            while middle < end {
-                if let Some(part) = tokens.get(middle).copied()
-                    && !part.is_empty()
+        let mut end = start;
+        while let Some(candidate) = tokens.get(end).copied() {
+            let Some(last_original) = candidate.chars().last() else {
+                end = end.saturating_add(1);
+                continue;
+            };
+            if normalize_trakt_char(last_original) == close {
+                let inner = if end == start {
+                    let last_index = original_chars.len().saturating_sub(1);
+                    let inner_len =
+                        last_index.saturating_sub(open_pos.saturating_add(1));
+                    if inner_len == 0 {
+                        String::new()
+                    } else {
+                        original_chars
+                            .iter()
+                            .skip(open_pos.saturating_add(1))
+                            .take(inner_len)
+                            .copied()
+                            .collect()
+                    }
+                } else {
+                    let mut parts: Vec<String> = Vec::new();
+                    let first_rest: String = original_chars
+                        .iter()
+                        .skip(open_pos.saturating_add(1))
+                        .copied()
+                        .collect();
+                    if !first_rest.is_empty() {
+                        parts.push(first_rest);
+                    }
+                    let mut middle = start.saturating_add(1);
+                    while middle < end {
+                        if let Some(part) = tokens.get(middle).copied()
+                            && !part.is_empty()
+                        {
+                            parts.push(part.to_owned());
+                        }
+                        middle = middle.saturating_add(1);
+                    }
+                    let candidate_chars = candidate.chars().count();
+                    let prefix_len = candidate_chars.saturating_sub(1);
+                    let last_prefix: String =
+                        candidate.chars().take(prefix_len).collect();
+                    if !last_prefix.is_empty() {
+                        parts.push(last_prefix);
+                    }
+                    parts.join(" ")
+                };
+                if !inner.is_empty() && canonical_trakt_season(&inner) == target
                 {
-                    parts.push(part);
+                    let prefix: String =
+                        original_chars.iter().take(open_pos).copied().collect();
+                    return Some((prefix, end));
                 }
-                middle = middle.saturating_add(1);
             }
-            let last_len = candidate.chars().last().map_or(0, char::len_utf8);
-            let last_prefix = candidate
-                .get(..candidate.len().saturating_sub(last_len))
-                .unwrap_or("");
-            if !last_prefix.is_empty() {
-                parts.push(last_prefix);
-            }
-            parts.join(" ")
-        };
-        if !inner.is_empty() && canonical_trakt_season(&inner) == target {
-            return Some(end);
+            end = end.saturating_add(1);
         }
-        end = end.saturating_add(1);
     }
     None
 }
@@ -1939,21 +1925,18 @@ fn strip_trakt_season_designators(
     let mut removed = false;
     let mut index = 0usize;
     while let Some(token) = tokens.get(index).copied() {
-        if let Some(end) = bracket_wrapped_season_end(&tokens, index, target) {
+        if let Some((prefix, end)) =
+            bracket_season_match(&tokens, index, target)
+        {
             removed = true;
+            if !prefix.is_empty() {
+                kept.push(prefix);
+            }
             index = end.saturating_add(1);
             continue;
         }
         if canonical_trakt_season(token) == target {
             removed = true;
-            index = index.saturating_add(1);
-            continue;
-        }
-        if let Some(prefix) = trailing_bracket_season_prefix(token, target) {
-            removed = true;
-            if !prefix.is_empty() {
-                kept.push(prefix);
-            }
             index = index.saturating_add(1);
             continue;
         }
@@ -2039,6 +2022,7 @@ fn stripped_has_show_prefix(stripped: &str, show: &str) -> bool {
 fn clean_trakt_non_merged_value(
     rec: &SyncRecord,
     outcome: &SyncOutcome,
+    single_show: bool,
     chinese: bool,
     stripped: &str,
 ) -> String {
@@ -2099,8 +2083,12 @@ fn clean_trakt_non_merged_value(
         }
         None => (stripped.to_owned(), false),
     };
-    let remainder = split_trakt_show_prefix(&without_season, &show)
-        .unwrap_or_else(|| without_season.trim().to_owned());
+    let remainder = if single_show {
+        without_season.trim().to_owned()
+    } else {
+        split_trakt_show_prefix(&without_season, &show)
+            .unwrap_or_else(|| without_season.trim().to_owned())
+    };
     let mut parts: Vec<String> = vec![show];
     if let Some(season) = season_label.map(str::trim).filter(|s| !s.is_empty())
     {
@@ -2923,6 +2911,33 @@ mod tests {
         assert!(has_trakt_season_designator("Show(S1)", "S1"));
         assert!(has_trakt_season_designator("Show [S1]", "S1"));
         assert!(has_trakt_season_designator("Show【S1】", "S1"));
+        assert!(has_trakt_season_designator("Show(Season 1)", "S1"));
+        assert!(has_trakt_season_designator("Show（Season 1）", "S1"));
+        assert!(has_trakt_season_designator("Show( S1 )", "S1"));
+        assert_eq!(
+            clean_trakt_toast_target_title(
+                "Show(Season 1)",
+                "Fallback",
+                Some("S1")
+            ),
+            "Show"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title(
+                "Show（Season 1）",
+                "Fallback",
+                Some("S1")
+            ),
+            "Show"
+        );
+        assert_eq!(
+            clean_trakt_toast_target_title(
+                "Show( S1 )",
+                "Fallback",
+                Some("S1")
+            ),
+            "Show"
+        );
         assert!(has_trakt_season_designator("铁旅！邂逅铁道少女 S1", "S1"));
     }
 
@@ -3220,6 +3235,9 @@ mod tests {
             "Show [S1]",
             "Show【S1】",
             "Show (Season 1)",
+            "Show(Season 1)",
+            "Show（Season 1）",
+            "Show( S1 )",
         ] {
             let batch = SyncBatchSummary {
                 timestamp_ms: 9,
@@ -3285,6 +3303,91 @@ mod tests {
                 "clean rows for variant {variant}"
             );
         }
+    }
+
+    #[test]
+    fn trakt_single_show_episode_title_not_eaten() {
+        let succeeded_batch = SyncBatchSummary {
+            timestamp_ms: 15,
+            items: vec![SyncRecord {
+                id: 28,
+                bangumi_diagnostic: None,
+                playback: None,
+                timestamp_ms: 15,
+                title: "E1 S1".to_owned(),
+                series_title: "E1".to_owned(),
+                season_label: Some("S1".to_owned()),
+                watched_summary: "E1".to_owned(),
+                backfill_count: 0,
+                is_movie: false,
+                results: vec![
+                    SyncPlatformResult {
+                        platform: SyncPlatform::Trakt,
+                        outcome: mk_succeeded("E1", &[1], &[], false, None),
+                    },
+                    SyncPlatformResult {
+                        platform: SyncPlatform::Trakt,
+                        outcome: SyncOutcome::Failed {
+                            target_title: "E1".to_owned(),
+                            reason: "请求超时".to_owned(),
+                            url: None,
+                            open_mapping: false,
+                            mapping_hint: None,
+                            search_url: None,
+                        },
+                    },
+                ],
+            }],
+        };
+        let succeeded =
+            format_notification(&succeeded_batch, SyncNotifyMode::All, true)
+                .expect("expected mixed E1 notification");
+        assert!(succeeded.body.contains("Trakt ✓ S1 E1"));
+        let succeeded_values: Vec<&str> = succeeded
+            .rows
+            .iter()
+            .map(|row| row.value.as_str())
+            .collect();
+        assert_eq!(succeeded_values, vec!["S1 · 请求超时", "E1 S1 E1"]);
+
+        let already_batch = SyncBatchSummary {
+            timestamp_ms: 16,
+            items: vec![SyncRecord {
+                id: 29,
+                bangumi_diagnostic: None,
+                playback: None,
+                timestamp_ms: 16,
+                title: "E1 S1".to_owned(),
+                series_title: "E1".to_owned(),
+                season_label: Some("S1".to_owned()),
+                watched_summary: "E1".to_owned(),
+                backfill_count: 0,
+                is_movie: false,
+                results: vec![
+                    SyncPlatformResult {
+                        platform: SyncPlatform::Trakt,
+                        outcome: mk_succeeded("E1", &[1], &[], false, None),
+                    },
+                    SyncPlatformResult {
+                        platform: SyncPlatform::Trakt,
+                        outcome: SyncOutcome::AlreadyWatched {
+                            target_title: "E1".to_owned(),
+                            current_summary: "E1".to_owned(),
+                            episodes_summary: "E1".to_owned(),
+                            url: None,
+                        },
+                    },
+                ],
+            }],
+        };
+        let already =
+            format_notification(&already_batch, SyncNotifyMode::All, true)
+                .expect("expected E1 already-watched notification");
+        assert!(already.body.contains("Trakt ✓ S1 E1"));
+        assert!(already.body.contains("Trakt ✓ S1 E1 · 已看过"));
+        let already_values: Vec<&str> =
+            already.rows.iter().map(|row| row.value.as_str()).collect();
+        assert_eq!(already_values, vec!["E1 S1 E1", "E1 S1 E1 · 已看过"]);
     }
 
     #[test]
@@ -3484,6 +3587,7 @@ mod tests {
                 &already_movie_record,
                 &already_movie_outcome,
                 true,
+                true,
                 "已看过",
             ),
             "疯狂动物城2 · 已看过"
@@ -3492,6 +3596,7 @@ mod tests {
             clean_trakt_non_merged_value(
                 &already_movie_record,
                 &already_movie_outcome,
+                true,
                 false,
                 "Already watched",
             ),
@@ -3501,6 +3606,7 @@ mod tests {
             clean_trakt_non_merged_value(
                 &already_movie_record,
                 &already_movie_outcome,
+                true,
                 true,
                 "电影 · 已看过",
             ),
