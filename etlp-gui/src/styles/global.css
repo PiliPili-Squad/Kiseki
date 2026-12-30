@@ -2011,7 +2011,6 @@ body.platform-unknown .right-area {
     flex: 1 1 auto;
     min-height: 0;
     overflow: hidden;
-    background: var(--bg);
 }
 
 .ov-trail {
@@ -2043,8 +2042,42 @@ body.platform-unknown .right-area {
     overflow: hidden;
 }
 
+/* The curtain is opaque to hide the timeline, so repeat the app-level
+   background atmosphere recipes on it instead of covering them. */
+[data-bg="corners"][data-mode="dark"] .ov-curtain {
+    background:
+        radial-gradient(
+            500px 280px at 6% 4%,
+            rgba(103, 191, 164, 0.045),
+            transparent 72%
+        ),
+        radial-gradient(
+            500px 280px at 94% 96%,
+            rgba(152, 128, 214, 0.045),
+            transparent 72%
+        ),
+        var(--bg);
+}
+
+[data-bg="corners"][data-mode="light"] .ov-curtain {
+    background:
+        radial-gradient(
+            460px 260px at 6% 4%,
+            rgba(103, 191, 164, 0.055),
+            transparent 72%
+        ),
+        radial-gradient(
+            460px 260px at 94% 96%,
+            rgba(152, 128, 214, 0.055),
+            transparent 72%
+        ),
+        var(--bg);
+}
+
+/* Align the cloned mist with the app-level `.mist-top` (-120px above the
+   topbar; this layer starts 50px below it). */
 .ov-curtain .mist-top {
-    top: -120px;
+    top: -170px;
     pointer-events: none;
 }
 
