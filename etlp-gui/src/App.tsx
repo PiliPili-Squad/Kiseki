@@ -35,7 +35,7 @@ import {
     prefersReducedMotion,
     resolveThemeMode,
 } from "./display";
-import Overview from "./pages/Overview";
+import Overview, { HOME_CURTAIN_KEY } from "./pages/Overview";
 import Settings, { type SectionTab } from "./pages/Settings";
 import Logs from "./pages/Logs";
 import { formatUptimeShort } from "./uptime";
@@ -561,6 +561,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     const [configRev, setConfigRev] = useState(0);
     const [mappingJump, setMappingJump] = useState<MappingJumpIntent | null>(null);
     const mappingJumpSeqRef = useRef(0);
+    const [timelineJumpSeq, setTimelineJumpSeq] = useState(0);
     const [update, setUpdate] = useState<UpdateInfo | null>(null);
     const [downloadingUpdate, setDownloadingUpdate] = useState(false);
     const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(
@@ -973,6 +974,16 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         if (id !== "sync") setMappingJump(null);
     }, []);
 
+    const handleNotificationTimeline = useCallback(() => {
+        try {
+            localStorage.setItem(HOME_CURTAIN_KEY, "open");
+        } catch {
+            /* ignore */
+        }
+        handleSectionChange("overview");
+        setTimelineJumpSeq((seq) => seq + 1);
+    }, [handleSectionChange]);
+
     const handleSubChange = useCallback(
         (sub: string) => {
             if (section === "overview") return;
@@ -1012,7 +1023,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     useEffect(() => {
         let cancelled = false;
         let unlisten: (() => void) | undefined;
-        const goOverview = () => handleSectionChange("overview");
+        const goOverview = () => handleNotificationTimeline();
 
         listen("navigate-overview", goOverview)
             .then((fn) => {
@@ -1042,7 +1053,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             cancelled = true;
             unlisten?.();
         };
-    }, [handleSectionChange]);
+    }, [handleNotificationTimeline]);
 
     // ── Sliding indicators ─────────────────────────────────────────────────────
     const navShellRef = useRef<HTMLElement>(null);
@@ -1350,6 +1361,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
 
                     {section === "overview" && (
                         <Overview
+                            key={timelineJumpSeq}
                             addToast={addToast}
                             status={status}
                             staticMotion={staticMotion}

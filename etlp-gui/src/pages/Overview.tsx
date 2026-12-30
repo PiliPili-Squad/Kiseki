@@ -108,7 +108,7 @@ interface SyncConfigFlags {
 
 const BGM_SEARCH_PREFIX = "https://bgm.tv/subject_search/";
 const PAGE_STEP = 30;
-const HOME_CURTAIN_KEY = "etlp-home-curtain";
+export const HOME_CURTAIN_KEY = "kiseki-home-curtain";
 
 type CurtainPref = "open" | "closed" | null;
 
