@@ -1300,21 +1300,14 @@ body.platform-unknown .right-area {
     padding: 3px 8px;
     border-radius: 5px;
     font-size: 11px;
-    color: var(--ink-inv);
-    background: var(--ink);
+    color: var(--text-1);
+    background: var(--bg-rail);
+    background: color-mix(in srgb, var(--bg-rail) 88%, var(--text-1) 12%);
     border: 1px solid var(--line-strong);
     box-shadow: var(--shadow-md);
     opacity: 1;
     transform: translateY(0);
     animation: tipFadeIn 0.14s ease;
-}
-
-/* Dark themes flip --ink to a light color; keep the tooltip surface dark with
-   light text (derived from each dark style's own rail/text tokens). */
-:root[data-mode="dark"] .tl-tip {
-    color: var(--text-1);
-    background: var(--bg-rail);
-    background: color-mix(in srgb, var(--bg-rail) 88%, var(--text-1) 12%);
 }
 
 .tl-main {
