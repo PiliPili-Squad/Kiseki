@@ -20,12 +20,28 @@
 :root {
     color-scheme: light;
 
-    --font-sans:
-        "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC",
-        "Microsoft YaHei UI", "Noto Sans", sans-serif;
-    --font-mono:
-        "Cascadia Code", "JetBrains Mono", "SF Mono", "Noto Sans Mono", Consolas,
-        monospace;
+    /* A custom UI font (--app-font) must also reach components that opt into
+       --font-sans / --font-mono explicitly (controls, logs, timeline chips). */
+    --font-sans: var(
+        --app-font,
+        "Segoe UI Variable",
+        "Segoe UI",
+        -apple-system,
+        BlinkMacSystemFont,
+        "PingFang SC",
+        "Microsoft YaHei UI",
+        "Noto Sans",
+        sans-serif
+    );
+    --font-mono: var(
+        --app-font,
+        "Cascadia Code",
+        "JetBrains Mono",
+        "SF Mono",
+        "Noto Sans Mono",
+        Consolas,
+        monospace
+    );
     --k-mint: #67bfa4;
     --k-rose: #fce7e9;
     --k-lav: #9880d6;
