@@ -38,9 +38,19 @@ export async function loadMessages(lang: LangMode): Promise<Messages> {
     return (await LOADERS[locale]?.()) ?? zhCN;
 }
 
-export function makeT(messages: Messages): T {
+// Locales that explicitly provide `*_one` singular overrides. Other locales
+// fall back to their existing plural/base string until they add singular forms.
+const PLURAL_ONE_LOCALES: Record<string, true> = { en: true };
+
+export function makeT(messages: Messages, locale = "zh-CN"): T {
+    const usePluralOne = PLURAL_ONE_LOCALES[locale] === true;
     return (key, vars) => {
-        let str = (messages[key] ?? zhCN[key] ?? key) as string;
+        let msgKey = key;
+        if (usePluralOne && vars && Number(vars.count) === 1) {
+            const oneKey = `${key}_one` as I18nKey;
+            if (oneKey in messages) msgKey = oneKey;
+        }
+        let str = (messages[msgKey] ?? zhCN[msgKey] ?? key) as string;
         if (vars) {
             for (const [k, v] of Object.entries(vars)) {
                 str = str.replace(`{${k}}`, String(v));

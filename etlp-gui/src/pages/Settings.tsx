@@ -444,7 +444,7 @@ function NumberRow({
     value: number;
     min?: number;
     max?: number;
-    unit?: string;
+    unit?: string | ((count: number) => string);
     disabled?: boolean;
     onCommit: (v: number) => void;
     /** Called when out-of-range input is corrected, so the caller can warn. */
@@ -456,6 +456,8 @@ function NumberRow({
         setPrevNumValue(value);
         setLocal(String(value));
     }
+    const shownCount = Number.isFinite(parseInt(local, 10)) ? parseInt(local, 10) : value;
+    const unitText = typeof unit === "function" ? unit(shownCount) : unit;
     return (
         <div className={`row${disabled ? " row-disabled" : ""}`}>
             <div className="row-label">
@@ -463,7 +465,7 @@ function NumberRow({
                 {desc && <div className="row-desc">{desc}</div>}
             </div>
             <div className="row-control">
-                <div className={`num-input-wrap${unit ? " has-unit" : ""}`}>
+                <div className={`num-input-wrap${unitText ? " has-unit" : ""}`}>
                     <input
                         className="input narrow num-input"
                         type="number"
@@ -492,7 +494,7 @@ function NumberRow({
                             if (e.key === "Enter") (e.target as HTMLInputElement).blur();
                         }}
                     />
-                    {unit && <span className="num-unit">{unit}</span>}
+                    {unitText && <span className="num-unit">{unitText}</span>}
                 </div>
             </div>
         </div>
@@ -1844,7 +1846,7 @@ function VersionPreferSection({
                     desc={t("vp_max_eps_desc")}
                     value={cfg.item_limit}
                     min={0}
-                    unit={t("unit_eps")}
+                    unit={(count) => t("unit_eps", { count })}
                     onCommit={(v) => update("playlist", "item_limit", v)}
                 />
                 <TextareaRow
@@ -2833,7 +2835,7 @@ function SystemSection({
                         desc={t("sys_recent_sync_limit_desc")}
                         value={cfg.recent_sync_limit ?? 100}
                         min={0}
-                        unit={t("unit_items")}
+                        unit={(count) => t("unit_items", { count })}
                         onCommit={(v) => update("gui", "recent_sync_limit", v)}
                     />
                 )}
@@ -3061,7 +3063,7 @@ function SystemSection({
                     value={cfg.log_max_files}
                     min={1}
                     max={LOG_MAX_FILES_MAX}
-                    unit={t("unit_files")}
+                    unit={(count) => t("unit_files", { count })}
                     onCommit={(v) => update("dev", "log_max_files", v)}
                     onClamp={(bound) => {
                         if (bound === "max") addToast(t("sys_log_max_files_capped"));

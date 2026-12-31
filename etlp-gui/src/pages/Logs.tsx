@@ -545,7 +545,7 @@ export default function Logs({
                 <div className="log-toolbar-leading">
                     {lines.length > 0 && (
                         <span className="log-line-count">
-                            {lines.length} {t("logs_lines")}
+                            {lines.length} {t("logs_lines", { count: lines.length })}
                         </span>
                     )}
                     {!autoScroll && lines.length > 0 && (

@@ -582,7 +582,9 @@ export default function Overview({
     const [expanded, setExpanded] = useState<Record<number, boolean>>({});
     const [copyingId, setCopyingId] = useState<number | null>(null);
     const [flashId, setFlashId] = useState<number | null>(null);
+    const [confirmClearSyncs, setConfirmClearSyncs] = useState(false);
     const syncsEpochRef = useRef(0);
+    const confirmClearTimerRef = useRef<number | undefined>(undefined);
     const syncsSigRef = useRef("");
     const visibleCountRef = useRef(PAGE_STEP);
     const lastConfigErrorRef = useRef<string | null>(null);
@@ -1302,6 +1304,17 @@ export default function Overview({
         return () => clearTimeout(id);
     }, [configRev, documentVisible, refreshConfig]);
 
+    const resetConfirmClearSyncs = useCallback(() => {
+        window.clearTimeout(confirmClearTimerRef.current);
+        confirmClearTimerRef.current = undefined;
+        setConfirmClearSyncs(false);
+    }, []);
+    useEffect(() => {
+        return () => {
+            window.clearTimeout(confirmClearTimerRef.current);
+        };
+    }, []);
+
     const handleClearSyncs = useCallback(async () => {
         syncsEpochRef.current += 1;
         try {
@@ -1313,10 +1326,25 @@ export default function Overview({
             setTotalSyncs(0);
             setTodayTotal(null);
             setTodayCutoff(startOfTodayMs());
+            resetConfirmClearSyncs();
         } catch (e) {
             addToast(`${t("ov_recent_sync_clear_failed")}: ${String(e)}`, true);
         }
-    }, [addToast, t]);
+    }, [addToast, resetConfirmClearSyncs, t]);
+
+    const handleClearSyncsClick = useCallback(() => {
+        if (!confirmClearSyncs) {
+            setConfirmClearSyncs(true);
+            window.clearTimeout(confirmClearTimerRef.current);
+            confirmClearTimerRef.current = window.setTimeout(() => {
+                confirmClearTimerRef.current = undefined;
+                setConfirmClearSyncs(false);
+            }, 3000);
+            return;
+        }
+        resetConfirmClearSyncs();
+        void handleClearSyncs();
+    }, [confirmClearSyncs, handleClearSyncs, resetConfirmClearSyncs]);
 
     const handleLoadMore = useCallback(async () => {
         const nextLimit = visibleCountRef.current + PAGE_STEP;
@@ -1684,7 +1712,7 @@ export default function Overview({
             >
                 <div className="canvas">
                     <div className="view-enter">
-                        {dayGroups.map((group, groupIdx) => {
+                        {dayGroups.map((group) => {
                             const groupFailures = group.records.filter(recordHasFailure);
                             return (
                                 <div className="day-block" key={group.key}>
@@ -1727,15 +1755,6 @@ export default function Overview({
                                                 )}
                                             </span>
                                         </div>
-                                        {groupIdx === 0 && (
-                                            <button
-                                                type="button"
-                                                className="btn-text dim"
-                                                onClick={() => void handleClearSyncs()}
-                                            >
-                                                {t("ov_recent_sync_clear")}
-                                            </button>
-                                        )}
                                     </div>
 
                                     <div className="day-rows">
@@ -2878,6 +2897,25 @@ export default function Overview({
                                     onClick={() => void handleLoadMore()}
                                 >
                                     {`${t("ov_load_more")} (${totalSyncs - recentSyncs.length})`}
+                                </button>
+                            </div>
+                        )}
+
+                        {recentSyncs.length > 0 && (
+                            <div className="tl-clear-row">
+                                <button
+                                    type="button"
+                                    className={`btn-text dim tl-clear-btn${
+                                        confirmClearSyncs ? " btn-danger" : ""
+                                    }`}
+                                    onClick={handleClearSyncsClick}
+                                    onBlur={() => {
+                                        if (confirmClearSyncs) resetConfirmClearSyncs();
+                                    }}
+                                >
+                                    {confirmClearSyncs
+                                        ? t("logs_clear_confirm")
+                                        : t("ov_recent_sync_clear")}
                                 </button>
                             </div>
                         )}

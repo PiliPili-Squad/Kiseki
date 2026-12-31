@@ -43,6 +43,7 @@ export const zhCN = {
     ov_recent_sync_movie: "电影",
     ov_recent_sync_backfill_eps: "回补 {range}",
     ov_recent_sync_plus_eps: "回补 {count} 集",
+    ov_recent_sync_plus_eps_one: "回补 {count} 集",
 
     // Toasts
     toast_started: "服务已在端口 {port} 启动",
@@ -445,6 +446,7 @@ export const zhCN = {
     logs_empty: "等待日志输出…",
     logs_no_mpv: "未检测到 mpv 日志，点击「选择 mpv 日志」加载",
     logs_lines: "行",
+    logs_lines_one: "行",
     logs_loading_older: "正在加载更早的日志…",
     logs_scroll_older: "向上滚动加载更早的日志",
     logs_open_folder: "打开日志文件夹",
@@ -677,8 +679,11 @@ export const zhCN = {
     vp_filter_empty: "未配置规则",
     vp_filter_edit: "展开编辑",
     unit_eps: "集",
+    unit_eps_one: "集",
     unit_items: "条",
+    unit_items_one: "条",
     unit_files: "份",
+    unit_files_one: "份",
     trakt_limit_hint:
         "若浏览器提示授权应用已达上限，请前往 Trakt「Connected Apps」清理旧授权后重新登录。",
     onboarding_bgm_configured: "已配置",
@@ -717,10 +722,13 @@ export const zhCN = {
     side_collapse: "收起侧栏",
     side_expand: "展开侧栏",
     ov_day_meta: "{date} · {count} 条",
+    ov_day_meta_one: "{date} · {count} 条",
     ov_day_count: "{count} 条",
+    ov_day_count_one: "{count} 条",
     ov_day_fail_count: "{count} 条失败",
     ov_day_fail_jump_tip: "跳到当天的失败记录",
     ov_today_digest: "今日",
     ov_today_tick_failed: "同步失败",
     ov_recent_sync_extra_items: "回补 {count} 条",
+    ov_recent_sync_extra_items_one: "回补 {count} 条",
 };

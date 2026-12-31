@@ -47,6 +47,7 @@ export const en: typeof zhCN = {
     ov_recent_sync_movie: "Movie",
     ov_recent_sync_backfill_eps: "Backfill {range}",
     ov_recent_sync_plus_eps: "Backfill {count} eps",
+    ov_recent_sync_plus_eps_one: "Backfill {count} ep",
 
     // Toasts
     toast_started: "Service started on port {port}",
@@ -474,6 +475,7 @@ export const en: typeof zhCN = {
     logs_empty: "Waiting for log output…",
     logs_no_mpv: "No mpv log found — click “Choose mpv Log” to load one",
     logs_lines: "lines",
+    logs_lines_one: "line",
     logs_loading_older: "Loading older logs…",
     logs_scroll_older: "Scroll up to load older logs",
     logs_open_folder: "Open Log Folder",
@@ -708,8 +710,11 @@ export const en: typeof zhCN = {
     vp_filter_empty: "Not configured",
     vp_filter_edit: "Edit rule",
     unit_eps: "eps",
+    unit_eps_one: "ep",
     unit_items: "items",
+    unit_items_one: "item",
     unit_files: "files",
+    unit_files_one: "file",
     trakt_limit_hint:
         "If Trakt says you hit the connected-apps limit, revoke an old app under Trakt Connected Apps and try again.",
     onboarding_bgm_configured: "Configured",
@@ -751,10 +756,13 @@ export const en: typeof zhCN = {
     side_collapse: "Collapse sidebar",
     side_expand: "Expand sidebar",
     ov_day_meta: "{date} · {count} items",
+    ov_day_meta_one: "{date} · {count} item",
     ov_day_count: "{count} items",
+    ov_day_count_one: "{count} item",
     ov_day_fail_count: "{count} failed",
     ov_day_fail_jump_tip: "Jump to that day's failed records",
     ov_today_digest: "Today",
     ov_today_tick_failed: "Sync failed",
     ov_recent_sync_extra_items: "Backfill {count} items",
+    ov_recent_sync_extra_items_one: "Backfill {count} item",
 };
