@@ -108,6 +108,7 @@ interface SyncConfigFlags {
 const BGM_SEARCH_PREFIX = "https://bgm.tv/subject_search/";
 const PAGE_STEP = 30;
 export const HOME_CURTAIN_KEY = "kiseki-home-curtain";
+const MAX_TODAY_TICKS = 16;
 const CURTAIN_PULL_TRIGGER_HEIGHT = 24;
 const CURTAIN_PULL_TRIGGER_HALF_WIDTH = 36;
 
@@ -1405,6 +1406,10 @@ export default function Overview({
             isSameDay(new Date(rec.timestamp_ms), today),
         );
     }, [visibleRecords]);
+    // Keep the quiet digest bounded: show the newest ticks and summarize the
+    // rest as "+N" so a busy day cannot push the count/failure jump off-row.
+    const todayTickRecords = todayRecords.slice(0, MAX_TODAY_TICKS);
+    const hiddenTodayTicks = todayRecords.length - todayTickRecords.length;
 
     const todayFailures = useMemo(
         () => todayRecords.filter(recordHasFailure),
@@ -1540,7 +1545,7 @@ export default function Overview({
                     <div className="digest-row">
                         <span className="digest-label">{t("ov_today_digest")}</span>
                         <span className="tick-track">
-                            {todayRecords.map((rec) => {
+                            {todayTickRecords.map((rec) => {
                                 const tone = recordTone(rec);
                                 const baseTitle = rec.series_title?.trim() || rec.title;
                                 const ep = recordEpisodeLabel(
@@ -1578,6 +1583,11 @@ export default function Overview({
                                 );
                             })}
                         </span>
+                        {hiddenTodayTicks > 0 && (
+                            <span className="tick-more" aria-hidden="true">
+                                +{hiddenTodayTicks}
+                            </span>
+                        )}
                         <span className="digest-count">
                             {t("ov_day_count", { count: todayRecords.length })}
                         </span>

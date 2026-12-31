@@ -2314,6 +2314,13 @@ body.platform-unknown .right-area {
     font-variant-numeric: tabular-nums;
 }
 
+.tick-more {
+    font: 500 10.5px / 1.2 var(--font-mono);
+    color: var(--text-4);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
 .digest-fail-btn {
     display: inline-flex;
     align-items: baseline;
