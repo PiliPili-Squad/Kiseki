@@ -1670,8 +1670,8 @@ body.platform-unknown .right-area {
 }
 
 .chev-mini {
-    width: 10px;
-    height: 10px;
+    width: 8px;
+    height: 8px;
     opacity: 0.65;
     transition: transform 0.2s var(--ease-out);
 }

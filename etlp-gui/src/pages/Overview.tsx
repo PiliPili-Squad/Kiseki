@@ -368,9 +368,9 @@ function ChevronGlyph() {
     return (
         <svg
             className="chev-mini"
-            width="10"
-            height="10"
-            viewBox="0 0 12 12"
+            width="8"
+            height="8"
+            viewBox="2 3 8 7"
             fill="none"
             aria-hidden="true"
         >

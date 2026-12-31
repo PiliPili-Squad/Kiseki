@@ -42,7 +42,7 @@ export const zhCN = {
     ov_recent_sync_multi_bgm: "命中 {count} 个 Bangumi 条目",
     ov_recent_sync_movie: "电影",
     ov_recent_sync_backfill_eps: "回补 {range}",
-    ov_recent_sync_plus_eps: "回补 {count} 集",
+    ov_recent_sync_plus_eps: "回补{count}集",
 
     // Toasts
     toast_started: "服务已在端口 {port} 启动",
@@ -725,5 +725,5 @@ export const zhCN = {
     ov_day_fail_jump_tip: "跳到当天的失败记录",
     ov_today_digest: "今日",
     ov_today_tick_failed: "同步失败",
-    ov_recent_sync_extra_items: "回补 {count} 条",
+    ov_recent_sync_extra_items: "回补{count}条",
 };
