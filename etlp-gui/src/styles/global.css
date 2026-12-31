@@ -2649,6 +2649,14 @@ body.platform-unknown .right-area {
     border-radius: 12px;
 }
 
+/* In the 581-667px stage range the layout above the lift is a fixed 16px gap;
+   use most of it instead of collapsing to the 4px floor. */
+@container (min-height: 581px) and (max-height: 667px) {
+    .curtain-lift::before {
+        top: -12px;
+    }
+}
+
 .ov-stage.is-dragging .curtain-lift {
     cursor: grabbing;
 }
