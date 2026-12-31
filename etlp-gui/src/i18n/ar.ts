@@ -676,4 +676,31 @@ export const ar: typeof zhCN = {
     ov_unmatched_short: "Unmatched",
     ov_search_in_bgm: "Search “{title}” on Bangumi",
     logs_latest: "↓ Latest",
+
+    // Navigation shell, timeline polish & appearance options
+    sys_nav_layout: "تخطيط التنقل",
+    sys_nav_layout_desc:
+        "الشريط العلوي افتراضيًا، أو شريط جانبي للوحة تحكم قابل للطي (204 ↔ 64 شريط أيقونات)",
+    sys_nav_layout_topbar: "الشريط العلوي",
+    sys_nav_layout_console: "لوحة التحكم · قابلة للطي",
+    sys_platform_columns: "أعمدة المنصات",
+    sys_platform_columns_desc:
+        "تدفق مضغوط داخل السطر افتراضيًا، أو أعمدة ثابتة مصطفّة حسب Bangumi / Trakt",
+    sys_platform_columns_compact: "مضغوط",
+    sys_platform_columns_equal: "أعمدة متساوية",
+    sys_air_depth: "العمق الهوائي",
+    sys_air_depth_desc:
+        "إبراز محايد في الأعلى وأجواء خفيفة جدًا في الأسفل، دون مسحة خضراء",
+    sys_readability: "قابلية القراءة",
+    sys_readability_desc:
+        "يبرز النصوص الثانوية داخل مناطق المحتوى؛ يبقى الشريط العلوي دون تغيير",
+    side_collapse: "طي الشريط الجانبي",
+    side_expand: "توسيع الشريط الجانبي",
+    ov_day_meta: "{date} · {count} عناصر",
+    ov_day_count: "{count} عناصر",
+    ov_day_fail_count: "فشل {count}",
+    ov_day_fail_jump_tip: "الانتقال إلى سجلات اليوم الفاشلة",
+    ov_today_digest: "اليوم",
+    ov_today_tick_failed: "فشلت المزامنة",
+    ov_recent_sync_extra_items: "استكمال {count} عنصر",
 };

@@ -679,4 +679,31 @@ export const ja: typeof zhCN = {
     ov_unmatched_short: "未一致",
     ov_search_in_bgm: "Bangumi で「{title}」を検索",
     logs_latest: "↓ 最新",
+
+    // Navigation shell, timeline polish & appearance options
+    sys_nav_layout: "ナビゲーションの配置",
+    sys_nav_layout_desc:
+        "既定ではトップバー、または折りたたみ式のコンソールサイドバー（204 ↔ 64 アイコンレール）",
+    sys_nav_layout_topbar: "トップバー",
+    sys_nav_layout_console: "コンソール · 折りたたみ",
+    sys_platform_columns: "プラットフォーム列",
+    sys_platform_columns_desc:
+        "既定ではコンパクトなインライン配置、または Bangumi / Trakt で揃えた固定 2 列",
+    sys_platform_columns_compact: "コンパクト",
+    sys_platform_columns_equal: "等幅 2 列",
+    sys_air_depth: "空気の奥行き",
+    sys_air_depth_desc:
+        "ニュートラルな上部のハイライトとごく淡い下部の雰囲気、緑色かぶりなし",
+    sys_readability: "可読性",
+    sys_readability_desc:
+        "コンテンツ領域内の補助テキストを明るく表示。トップバーは変更しません",
+    side_collapse: "サイドバーを折りたたむ",
+    side_expand: "サイドバーを展開",
+    ov_day_meta: "{date} · {count} 件",
+    ov_day_count: "{count} 件",
+    ov_day_fail_count: "{count} 件失敗",
+    ov_day_fail_jump_tip: "今日の失敗レコードへジャンプ",
+    ov_today_digest: "今日",
+    ov_today_tick_failed: "同期に失敗",
+    ov_recent_sync_extra_items: "{count} 件を補完",
 };

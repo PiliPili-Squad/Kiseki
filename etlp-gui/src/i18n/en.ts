@@ -734,4 +734,30 @@ export const en: typeof zhCN = {
     onboarding_bgm_user_mismatch:
         "The access token is valid, but the username / UID does not match the account that owns it",
     vp_filter_checking: "Checking…",
+
+    // Navigation shell, timeline polish & appearance options
+    sys_nav_layout: "Navigation Layout",
+    sys_nav_layout_desc:
+        "Topbar by default, or a collapsible console sidebar (204 ↔ 64 icon rail)",
+    sys_nav_layout_topbar: "Topbar",
+    sys_nav_layout_console: "Console · collapsible",
+    sys_platform_columns: "Platform Columns",
+    sys_platform_columns_desc:
+        "Compact inline flow by default, or fixed columns aligned by Bangumi / Trakt",
+    sys_platform_columns_compact: "Compact",
+    sys_platform_columns_equal: "Equal columns",
+    sys_air_depth: "Air Depth",
+    sys_air_depth_desc: "Neutral top highlight and faint bottom ambience, no green cast",
+    sys_readability: "Readability",
+    sys_readability_desc:
+        "Lifts secondary text inside content areas; topbar stays unchanged",
+    side_collapse: "Collapse sidebar",
+    side_expand: "Expand sidebar",
+    ov_day_meta: "{date} · {count} items",
+    ov_day_count: "{count} items",
+    ov_day_fail_count: "{count} failed",
+    ov_day_fail_jump_tip: "Jump to that day's failed records",
+    ov_today_digest: "Today",
+    ov_today_tick_failed: "Sync failed",
+    ov_recent_sync_extra_items: "Backfill {count} items",
 };

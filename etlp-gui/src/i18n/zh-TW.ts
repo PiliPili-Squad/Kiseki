@@ -674,4 +674,27 @@ export const zhTW: typeof zhCN = {
     onboarding_bgm_user_mismatch:
         "存取權杖驗證成功，但使用者名稱 / UID 與該權杖所屬帳號不一致",
     vp_filter_checking: "正在驗證…",
+
+    // Navigation shell, timeline polish & appearance options
+    sys_nav_layout: "導覽形態",
+    sys_nav_layout_desc: "預設頂欄，或可收起的儀表側欄（204 ↔ 64 圖示軌）",
+    sys_nav_layout_topbar: "頂欄",
+    sys_nav_layout_console: "儀表·可收起",
+    sys_platform_columns: "平台欄佈局",
+    sys_platform_columns_desc: "預設緊湊行內排列，或依 Bangumi / Trakt 固定兩欄對齊",
+    sys_platform_columns_compact: "緊湊",
+    sys_platform_columns_equal: "等寬兩欄",
+    sys_air_depth: "空氣縱深",
+    sys_air_depth_desc: "中性頂部微亮與底部極淡氛圍，不偏綠",
+    sys_readability: "可讀性",
+    sys_readability_desc: "提亮內容區次要文字，頂欄保持不變",
+    side_collapse: "收起側欄",
+    side_expand: "展開側欄",
+    ov_day_meta: "{date} · {count} 筆",
+    ov_day_count: "{count} 筆",
+    ov_day_fail_count: "{count} 筆失敗",
+    ov_day_fail_jump_tip: "跳到當天的失敗記錄",
+    ov_today_digest: "今日",
+    ov_today_tick_failed: "同步失敗",
+    ov_recent_sync_extra_items: "回補 {count} 筆",
 };

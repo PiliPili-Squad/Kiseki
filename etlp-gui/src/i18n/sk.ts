@@ -688,4 +688,31 @@ export const sk: typeof zhCN = {
     ov_unmatched_short: "Unmatched",
     ov_search_in_bgm: "Search “{title}” on Bangumi",
     logs_latest: "↓ Latest",
+
+    // Navigation shell, timeline polish & appearance options
+    sys_nav_layout: "Rozloženie navigácie",
+    sys_nav_layout_desc:
+        "Predvolene horná lišta alebo sklopná bočná lišta konzoly (204 ↔ 64 pruh ikon)",
+    sys_nav_layout_topbar: "Horná lišta",
+    sys_nav_layout_console: "Konzola · sklopná",
+    sys_platform_columns: "Stĺpce platforiem",
+    sys_platform_columns_desc:
+        "Predvolene kompaktné usporiadanie v riadku alebo pevné stĺpce zarovnané podľa Bangumi / Trakt",
+    sys_platform_columns_compact: "Kompaktné",
+    sys_platform_columns_equal: "Rovnaké stĺpce",
+    sys_air_depth: "Hĺbka vzduchu",
+    sys_air_depth_desc:
+        "Neutrálne horné zvýraznenie a jemná spodná atmosféra, bez zeleného odtieňa",
+    sys_readability: "Čitateľnosť",
+    sys_readability_desc:
+        "Zvýrazní sekundárny text v oblastiach obsahu; horná lišta zostáva nezmenená",
+    side_collapse: "Zbaliť bočnú lištu",
+    side_expand: "Rozbaliť bočnú lištu",
+    ov_day_meta: "{date} · {count} položiek",
+    ov_day_count: "{count} položiek",
+    ov_day_fail_count: "{count} zlyhaných",
+    ov_day_fail_jump_tip: "Prejsť na dnešné zlyhané záznamy",
+    ov_today_digest: "Dnes",
+    ov_today_tick_failed: "Synchronizácia zlyhala",
+    ov_recent_sync_extra_items: "Doplnených {count} položiek",
 };

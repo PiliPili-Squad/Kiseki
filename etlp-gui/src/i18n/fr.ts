@@ -703,4 +703,31 @@ export const fr: typeof zhCN = {
     ov_unmatched_short: "Unmatched",
     ov_search_in_bgm: "Search “{title}” on Bangumi",
     logs_latest: "↓ Latest",
+
+    // Navigation shell, timeline polish & appearance options
+    sys_nav_layout: "Disposition de la navigation",
+    sys_nav_layout_desc:
+        "Barre supérieure par défaut, ou barre latérale de console repliable (204 ↔ 64 rail d'icônes)",
+    sys_nav_layout_topbar: "Barre supérieure",
+    sys_nav_layout_console: "Console · repliable",
+    sys_platform_columns: "Colonnes de plateforme",
+    sys_platform_columns_desc:
+        "Flux compact en ligne par défaut, ou colonnes fixes alignées par Bangumi / Trakt",
+    sys_platform_columns_compact: "Compact",
+    sys_platform_columns_equal: "Colonnes égales",
+    sys_air_depth: "Profondeur de l'air",
+    sys_air_depth_desc:
+        "Reflet supérieur neutre et ambiance inférieure très légère, sans dominante verte",
+    sys_readability: "Lisibilité",
+    sys_readability_desc:
+        "Met en avant le texte secondaire dans les zones de contenu ; la barre supérieure reste inchangée",
+    side_collapse: "Replier la barre latérale",
+    side_expand: "Déplier la barre latérale",
+    ov_day_meta: "{date} · {count} éléments",
+    ov_day_count: "{count} éléments",
+    ov_day_fail_count: "{count} en échec",
+    ov_day_fail_jump_tip: "Aller aux échecs du jour",
+    ov_today_digest: "Aujourd'hui",
+    ov_today_tick_failed: "Échec de la synchronisation",
+    ov_recent_sync_extra_items: "Rattrapé {count} éléments",
 };

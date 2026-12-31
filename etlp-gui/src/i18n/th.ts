@@ -674,4 +674,30 @@ export const th: typeof zhCN = {
     ov_unmatched_short: "Unmatched",
     ov_search_in_bgm: "Search “{title}” on Bangumi",
     logs_latest: "↓ Latest",
+
+    // Navigation shell, timeline polish & appearance options
+    sys_nav_layout: "เลย์เอาต์การนำทาง",
+    sys_nav_layout_desc:
+        "ค่าเริ่มต้นเป็นแถบด้านบน หรือแถบด้านข้างคอนโซลแบบพับได้ (204 ↔ 64 รางไอคอน)",
+    sys_nav_layout_topbar: "แถบด้านบน",
+    sys_nav_layout_console: "คอนโซล · พับได้",
+    sys_platform_columns: "คอลัมน์แพลตฟอร์ม",
+    sys_platform_columns_desc:
+        "ค่าเริ่มต้นเป็นการไหลแบบกะทัดรัดในบรรทัด หรือคอลัมน์คงที่จัดเรียงตาม Bangumi / Trakt",
+    sys_platform_columns_compact: "กะทัดรัด",
+    sys_platform_columns_equal: "คอลัมน์เท่ากัน",
+    sys_air_depth: "ความลึกของอากาศ",
+    sys_air_depth_desc: "ไฮไลต์ด้านบนแบบกลาง ๆ และบรรยากาศด้านล่างจาง ๆ ไม่มีโทนเขียว",
+    sys_readability: "ความอ่านง่าย",
+    sys_readability_desc:
+        "ทำให้ข้อความรองในพื้นที่เนื้อหาสว่างขึ้น แถบด้านบนไม่เปลี่ยนแปลง",
+    side_collapse: "ยุบแถบด้านข้าง",
+    side_expand: "ขยายแถบด้านข้าง",
+    ov_day_meta: "{date} · {count} รายการ",
+    ov_day_count: "{count} รายการ",
+    ov_day_fail_count: "ล้มเหลว {count} รายการ",
+    ov_day_fail_jump_tip: "ไปยังรายการที่ล้มเหลวของวันนี้",
+    ov_today_digest: "วันนี้",
+    ov_today_tick_failed: "ซิงค์ล้มเหลว",
+    ov_recent_sync_extra_items: "ซิงค์ย้อนหลัง {count} รายการ",
 };

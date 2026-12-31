@@ -675,4 +675,30 @@ export const ko: typeof zhCN = {
     ov_unmatched_short: "Unmatched",
     ov_search_in_bgm: "Search “{title}” on Bangumi",
     logs_latest: "↓ Latest",
+
+    // Navigation shell, timeline polish & appearance options
+    sys_nav_layout: "내비게이션 레이아웃",
+    sys_nav_layout_desc:
+        "기본은 상단 바, 또는 접을 수 있는 콘솔 사이드바(204 ↔ 64 아이콘 레일)",
+    sys_nav_layout_topbar: "상단 바",
+    sys_nav_layout_console: "콘솔 · 접기 가능",
+    sys_platform_columns: "플랫폼 열",
+    sys_platform_columns_desc:
+        "기본은 촘촘한 인라인 배치, 또는 Bangumi / Trakt 기준으로 정렬된 고정 열",
+    sys_platform_columns_compact: "컴팩트",
+    sys_platform_columns_equal: "동일 너비 열",
+    sys_air_depth: "공기 깊이",
+    sys_air_depth_desc: "중립적인 상단 강조와 은은한 하단 분위기, 초록색 기운 없음",
+    sys_readability: "가독성",
+    sys_readability_desc:
+        "콘텐츠 영역의 보조 텍스트를 밝게 표시하며 상단 바는 그대로 유지합니다",
+    side_collapse: "사이드바 접기",
+    side_expand: "사이드바 펼치기",
+    ov_day_meta: "{date} · {count}개 항목",
+    ov_day_count: "{count}개 항목",
+    ov_day_fail_count: "{count}개 실패",
+    ov_day_fail_jump_tip: "오늘의 실패 기록으로 이동",
+    ov_today_digest: "오늘",
+    ov_today_tick_failed: "동기화 실패",
+    ov_recent_sync_extra_items: "{count}개 항목 보충",
 };

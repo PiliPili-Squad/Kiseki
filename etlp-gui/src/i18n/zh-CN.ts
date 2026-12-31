@@ -703,4 +703,27 @@ export const zhCN = {
     onboarding_bgm_user_mismatch:
         "访问令牌校验成功，但用户名 / UID 与该令牌所属账号不一致",
     vp_filter_checking: "正在校验…",
+
+    // Navigation shell, timeline polish & appearance options
+    sys_nav_layout: "导航形态",
+    sys_nav_layout_desc: "默认顶栏，或可收起的仪表侧栏（204 ↔ 64 图标轨）",
+    sys_nav_layout_topbar: "顶栏",
+    sys_nav_layout_console: "仪表·可收起",
+    sys_platform_columns: "平台列布局",
+    sys_platform_columns_desc: "默认紧凑行内排列，或按 Bangumi / Trakt 固定两列对齐",
+    sys_platform_columns_compact: "紧凑",
+    sys_platform_columns_equal: "等宽两列",
+    sys_air_depth: "空气纵深",
+    sys_air_depth_desc: "中性顶部微亮与底部极淡氛围，不偏绿",
+    sys_readability: "可读性",
+    sys_readability_desc: "提亮内容区次级文字，顶栏保持不变",
+    side_collapse: "收起侧栏",
+    side_expand: "展开侧栏",
+    ov_day_meta: "{date} · {count} 条",
+    ov_day_count: "{count} 条",
+    ov_day_fail_count: "{count} 条失败",
+    ov_day_fail_jump_tip: "跳到当天的失败记录",
+    ov_today_digest: "今日",
+    ov_today_tick_failed: "同步失败",
+    ov_recent_sync_extra_items: "回补 {count} 条",
 };

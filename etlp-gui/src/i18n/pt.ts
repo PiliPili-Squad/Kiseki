@@ -693,4 +693,31 @@ export const pt: typeof zhCN = {
     ov_unmatched_short: "Unmatched",
     ov_search_in_bgm: "Search “{title}” on Bangumi",
     logs_latest: "↓ Latest",
+
+    // Navigation shell, timeline polish & appearance options
+    sys_nav_layout: "Layout de navegação",
+    sys_nav_layout_desc:
+        "Barra superior por padrão, ou barra lateral de console recolhível (204 ↔ 64 trilho de ícones)",
+    sys_nav_layout_topbar: "Barra superior",
+    sys_nav_layout_console: "Console · recolhível",
+    sys_platform_columns: "Colunas de plataforma",
+    sys_platform_columns_desc:
+        "Fluxo compacto em linha por padrão, ou colunas fixas alinhadas por Bangumi / Trakt",
+    sys_platform_columns_compact: "Compacto",
+    sys_platform_columns_equal: "Colunas iguais",
+    sys_air_depth: "Profundidade do ar",
+    sys_air_depth_desc:
+        "Destaque superior neutro e ambiente inferior tênue, sem tom esverdeado",
+    sys_readability: "Legibilidade",
+    sys_readability_desc:
+        "Destaca o texto secundário nas áreas de conteúdo; a barra superior permanece igual",
+    side_collapse: "Recolher barra lateral",
+    side_expand: "Expandir barra lateral",
+    ov_day_meta: "{date} · {count} itens",
+    ov_day_count: "{count} itens",
+    ov_day_fail_count: "{count} com falha",
+    ov_day_fail_jump_tip: "Ir para os registros com falha de hoje",
+    ov_today_digest: "Hoje",
+    ov_today_tick_failed: "Falha na sincronização",
+    ov_recent_sync_extra_items: "Preenchidos {count} itens",
 };

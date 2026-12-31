@@ -692,4 +692,31 @@ export const pl: typeof zhCN = {
     ov_unmatched_short: "Unmatched",
     ov_search_in_bgm: "Search “{title}” on Bangumi",
     logs_latest: "↓ Latest",
+
+    // Navigation shell, timeline polish & appearance options
+    sys_nav_layout: "Układ nawigacji",
+    sys_nav_layout_desc:
+        "Domyślnie górny pasek lub zwijany pasek boczny konsoli (204 ↔ 64 pasek ikon)",
+    sys_nav_layout_topbar: "Górny pasek",
+    sys_nav_layout_console: "Konsola · zwijana",
+    sys_platform_columns: "Kolumny platform",
+    sys_platform_columns_desc:
+        "Domyślnie zwarty układ w linii lub stałe kolumny wyrównane według Bangumi / Trakt",
+    sys_platform_columns_compact: "Zwarty",
+    sys_platform_columns_equal: "Równe kolumny",
+    sys_air_depth: "Głębia powietrza",
+    sys_air_depth_desc:
+        "Neutralne podświetlenie u góry i delikatna atmosfera u dołu, bez zielonego odcienia",
+    sys_readability: "Czytelność",
+    sys_readability_desc:
+        "Wyróżnia tekst drugorzędny w obszarach treści; górny pasek pozostaje bez zmian",
+    side_collapse: "Zwiń pasek boczny",
+    side_expand: "Rozwiń pasek boczny",
+    ov_day_meta: "{date} · {count} elementów",
+    ov_day_count: "{count} elementów",
+    ov_day_fail_count: "{count} nieudanych",
+    ov_day_fail_jump_tip: "Przejdź do dzisiejszych nieudanych zapisów",
+    ov_today_digest: "Dzisiaj",
+    ov_today_tick_failed: "Synchronizacja nie powiodła się",
+    ov_recent_sync_extra_items: "Uzupełniono {count} elementów",
 };

@@ -688,4 +688,31 @@ export const uk: typeof zhCN = {
     ov_unmatched_short: "Unmatched",
     ov_search_in_bgm: "Search “{title}” on Bangumi",
     logs_latest: "↓ Latest",
+
+    // Navigation shell, timeline polish & appearance options
+    sys_nav_layout: "Розташування навігації",
+    sys_nav_layout_desc:
+        "За замовчуванням верхня панель або згортувана бічна панель консолі (204 ↔ 64 панель іконок)",
+    sys_nav_layout_topbar: "Верхня панель",
+    sys_nav_layout_console: "Консоль · згортувана",
+    sys_platform_columns: "Колонки платформ",
+    sys_platform_columns_desc:
+        "За замовчуванням компактний потік у рядку або фіксовані колонки з вирівнюванням за Bangumi / Trakt",
+    sys_platform_columns_compact: "Компактний",
+    sys_platform_columns_equal: "Рівні колонки",
+    sys_air_depth: "Глибина повітря",
+    sys_air_depth_desc:
+        "Нейтральний верхній блиск і ледь помітна нижня атмосфера, без зеленого відтінку",
+    sys_readability: "Читабельність",
+    sys_readability_desc:
+        "Робить яскравішим другорядний текст в областях контенту; верхня панель не змінюється",
+    side_collapse: "Згорнути бічну панель",
+    side_expand: "Розгорнути бічну панель",
+    ov_day_meta: "{date} · {count} елементів",
+    ov_day_count: "{count} елементів",
+    ov_day_fail_count: "{count} з помилкою",
+    ov_day_fail_jump_tip: "Перейти до сьогоднішніх невдалих записів",
+    ov_today_digest: "Сьогодні",
+    ov_today_tick_failed: "Синхронізація не вдалася",
+    ov_recent_sync_extra_items: "Доповнено {count} елементів",
 };

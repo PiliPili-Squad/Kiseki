@@ -685,4 +685,31 @@ export const id: typeof zhCN = {
     ov_unmatched_short: "Unmatched",
     ov_search_in_bgm: "Search “{title}” on Bangumi",
     logs_latest: "↓ Latest",
+
+    // Navigation shell, timeline polish & appearance options
+    sys_nav_layout: "Tata Letak Navigasi",
+    sys_nav_layout_desc:
+        "Bilah atas secara bawaan, atau bilah samping konsol yang dapat diciutkan (204 ↔ 64 rel ikon)",
+    sys_nav_layout_topbar: "Bilah atas",
+    sys_nav_layout_console: "Konsol · dapat diciutkan",
+    sys_platform_columns: "Kolom Platform",
+    sys_platform_columns_desc:
+        "Alur sebaris ringkas secara bawaan, atau kolom tetap sejajar menurut Bangumi / Trakt",
+    sys_platform_columns_compact: "Ringkas",
+    sys_platform_columns_equal: "Kolom sama lebar",
+    sys_air_depth: "Kedalaman Udara",
+    sys_air_depth_desc:
+        "Sorotan atas netral dan suasana bawah samar, tanpa semburat hijau",
+    sys_readability: "Keterbacaan",
+    sys_readability_desc:
+        "Mencerahkan teks sekunder di area konten; bilah atas tetap sama",
+    side_collapse: "Ciutkan bilah samping",
+    side_expand: "Bentangkan bilah samping",
+    ov_day_meta: "{date} · {count} item",
+    ov_day_count: "{count} item",
+    ov_day_fail_count: "{count} gagal",
+    ov_day_fail_jump_tip: "Loncat ke catatan gagal hari ini",
+    ov_today_digest: "Hari ini",
+    ov_today_tick_failed: "Sinkronisasi gagal",
+    ov_recent_sync_extra_items: "Diisi ulang {count} item",
 };

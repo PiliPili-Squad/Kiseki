@@ -681,4 +681,30 @@ export const tr: typeof zhCN = {
     ov_unmatched_short: "Unmatched",
     ov_search_in_bgm: "Search “{title}” on Bangumi",
     logs_latest: "↓ Latest",
+
+    // Navigation shell, timeline polish & appearance options
+    sys_nav_layout: "Gezinme Yerleşimi",
+    sys_nav_layout_desc:
+        "Varsayılan olarak üst çubuk veya daraltılabilir konsol kenar çubuğu (204 ↔ 64 simge rayı)",
+    sys_nav_layout_topbar: "Üst çubuk",
+    sys_nav_layout_console: "Konsol · daraltılabilir",
+    sys_platform_columns: "Platform Sütunları",
+    sys_platform_columns_desc:
+        "Varsayılan olarak kompakt satır içi akış veya Bangumi / Trakt'a göre hizalanmış sabit sütunlar",
+    sys_platform_columns_compact: "Kompakt",
+    sys_platform_columns_equal: "Eşit sütunlar",
+    sys_air_depth: "Hava Derinliği",
+    sys_air_depth_desc: "Nötr üst vurgu ve hafif alt atmosfer, yeşil ton yok",
+    sys_readability: "Okunabilirlik",
+    sys_readability_desc:
+        "İçerik alanlarındaki ikincil metni belirginleştirir; üst çubuk değişmez",
+    side_collapse: "Kenar çubuğunu daralt",
+    side_expand: "Kenar çubuğunu genişlet",
+    ov_day_meta: "{date} · {count} öğe",
+    ov_day_count: "{count} öğe",
+    ov_day_fail_count: "{count} başarısız",
+    ov_day_fail_jump_tip: "Bugünün başarısız kayıtlarına atla",
+    ov_today_digest: "Bugün",
+    ov_today_tick_failed: "Senkronizasyon başarısız",
+    ov_recent_sync_extra_items: "Tamamlanan {count} öğe",
 };

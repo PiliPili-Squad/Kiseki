@@ -694,4 +694,31 @@ export const de: typeof zhCN = {
     ov_unmatched_short: "Unmatched",
     ov_search_in_bgm: "Search “{title}” on Bangumi",
     logs_latest: "↓ Latest",
+
+    // Navigation shell, timeline polish & appearance options
+    sys_nav_layout: "Navigationslayout",
+    sys_nav_layout_desc:
+        "Standardmäßig obere Leiste oder einklappbare Konsolen-Seitenleiste (204 ↔ 64 Symbolleiste)",
+    sys_nav_layout_topbar: "Obere Leiste",
+    sys_nav_layout_console: "Konsole · einklappbar",
+    sys_platform_columns: "Plattformspalten",
+    sys_platform_columns_desc:
+        "Standardmäßig kompakter Fluss inline oder feste Spalten, ausgerichtet nach Bangumi / Trakt",
+    sys_platform_columns_compact: "Kompakt",
+    sys_platform_columns_equal: "Gleiche Spalten",
+    sys_air_depth: "Lufttiefe",
+    sys_air_depth_desc:
+        "Neutrale Aufhellung oben und dezente Atmosphäre unten, ohne Grünstich",
+    sys_readability: "Lesbarkeit",
+    sys_readability_desc:
+        "Hebt sekundären Text in Inhaltsbereichen hervor; die obere Leiste bleibt unverändert",
+    side_collapse: "Seitenleiste einklappen",
+    side_expand: "Seitenleiste ausklappen",
+    ov_day_meta: "{date} · {count} Einträge",
+    ov_day_count: "{count} Einträge",
+    ov_day_fail_count: "{count} fehlgeschlagen",
+    ov_day_fail_jump_tip: "Zu den heutigen fehlgeschlagenen Einträgen springen",
+    ov_today_digest: "Heute",
+    ov_today_tick_failed: "Synchronisierung fehlgeschlagen",
+    ov_recent_sync_extra_items: "Nachgeholt {count} Einträge",
 };

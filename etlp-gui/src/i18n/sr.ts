@@ -681,4 +681,31 @@ export const sr: typeof zhCN = {
     ov_unmatched_short: "Unmatched",
     ov_search_in_bgm: "Search “{title}” on Bangumi",
     logs_latest: "↓ Latest",
+
+    // Navigation shell, timeline polish & appearance options
+    sys_nav_layout: "Распоред навигације",
+    sys_nav_layout_desc:
+        "Подразумевано горња трака или склопива бочна трака конзоле (204 ↔ 64 трака икона)",
+    sys_nav_layout_topbar: "Горња трака",
+    sys_nav_layout_console: "Конзола · склопива",
+    sys_platform_columns: "Колоне платформи",
+    sys_platform_columns_desc:
+        "Подразумевано компактан ток у реду или фиксне колоне поравнате по Bangumi / Trakt",
+    sys_platform_columns_compact: "Компактно",
+    sys_platform_columns_equal: "Једнаке колоне",
+    sys_air_depth: "Дубина ваздуха",
+    sys_air_depth_desc:
+        "Неутралан горњи сјај и веома блага доња атмосфера, без зеленог призвука",
+    sys_readability: "Читљивост",
+    sys_readability_desc:
+        "Истиче секундарни текст у областима садржаја; горња трака остаје непромењена",
+    side_collapse: "Скупи бочну траку",
+    side_expand: "Прошири бочну траку",
+    ov_day_meta: "{date} · {count} ставки",
+    ov_day_count: "{count} ставки",
+    ov_day_fail_count: "{count} неуспелих",
+    ov_day_fail_jump_tip: "Пређи на данашње неуспеле записе",
+    ov_today_digest: "Данас",
+    ov_today_tick_failed: "Синхронизација није успела",
+    ov_recent_sync_extra_items: "Допуњено {count} ставки",
 };
