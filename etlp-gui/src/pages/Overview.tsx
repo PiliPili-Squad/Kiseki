@@ -618,10 +618,12 @@ export default function Overview({
     const recordsExist = recentSyncs.length > 0;
     const isOpen = initialLoaded && recordsExist && curtainPref !== "closed";
     const isOpenRef = useRef(isOpen);
+    const recordsExistRef = useRef(recordsExist);
 
     useEffect(() => {
         isOpenRef.current = isOpen;
-    }, [isOpen]);
+        recordsExistRef.current = recordsExist;
+    }, [isOpen, recordsExist]);
 
     const clearAnimTimer = useCallback(() => {
         if (animTimerRef.current !== null) {
@@ -1162,23 +1164,25 @@ export default function Overview({
         }
     }, [addToast]);
 
-    const refreshSyncs = useCallback(async (): Promise<boolean> => {
+    const refreshSyncs = useCallback(async (): Promise<
+        "ok" | "empty" | "error" | "stale"
+    > => {
         const epoch = syncsEpochRef.current;
         try {
             const page = await invoke<RecentSyncsPage>("get_recent_syncs_page", {
                 offset: 0,
                 limit: visibleCountRef.current,
             });
-            if (epoch !== syncsEpochRef.current) return false;
+            if (epoch !== syncsEpochRef.current) return "stale";
             const hasRecords = page.records.length > 0;
             const sig = `${page.total}|${syncsSignature(page.records)}`;
-            if (sig === syncsSigRef.current) return hasRecords;
+            if (sig === syncsSigRef.current) return hasRecords ? "ok" : "empty";
             syncsSigRef.current = sig;
             setRecentSyncs(page.records);
             setTotalSyncs(page.total);
-            return hasRecords;
+            return hasRecords ? "ok" : "empty";
         } catch {
-            return false;
+            return "error";
         }
     }, []);
 
@@ -1205,8 +1209,18 @@ export default function Overview({
         };
 
         const run = async () => {
-            const hasRecords = await refreshSyncs();
+            const refreshed = await refreshSyncs();
             if (cancelled) return;
+            // Errors and epoch races are not proof of an empty history: fall
+            // back to the already loaded records so a notification click can
+            // never close an open timeline or drop its jump on a transient IPC
+            // failure. Only a confirmed empty refresh keeps the dial.
+            const hasRecords =
+                refreshed === "ok"
+                    ? true
+                    : refreshed === "empty"
+                      ? false
+                      : recordsExistRef.current;
             if (!hasRecords) {
                 settleCurtain(0, false);
                 finish();
@@ -1564,7 +1578,9 @@ export default function Overview({
                                 );
                             })}
                         </span>
-                        <span className="digest-count">{todayRecords.length}</span>
+                        <span className="digest-count">
+                            {t("ov_day_count", { count: todayRecords.length })}
+                        </span>
                         {todayFailures.length > 0 && (
                             <button
                                 type="button"

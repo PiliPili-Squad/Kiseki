@@ -417,6 +417,31 @@ describe("Overview notification timeline jump", () => {
         await unmount();
     });
 
+    it("uses loaded records when the notification refresh fails instead of closing", async () => {
+        localStorage.setItem(HOME_CURTAIN_KEY, "closed");
+        setupInvoke([makeRecord()]);
+        const apiRef: { current: JumpApi | null } = { current: null };
+
+        await mount(<Harness apiRef={apiRef} />);
+        await waitFor(() => expect(stage()?.classList.contains("is-closed")).toBe(true));
+
+        // Make the post-click refresh fail while the already loaded record exists.
+        invokeMock.mockImplementation((command: string) => {
+            if (command === "get_recent_syncs_page") {
+                return Promise.reject(new Error("ipc down"));
+            }
+            return Promise.resolve(null);
+        });
+
+        await act(async () => {
+            apiRef.current?.jump();
+        });
+        await waitFor(() => expect(stage()?.classList.contains("is-open")).toBe(true));
+        await waitFor(() => expect(consumedSeqs).toEqual([1]), 1500);
+        expect(curtain()?.style.transform ?? "").toContain("-100%");
+        await unmount();
+    });
+
     it("keeps the dial and consumes the intent when a refresh returns no records", async () => {
         localStorage.setItem(HOME_CURTAIN_KEY, "closed");
         setupInvoke([]);
