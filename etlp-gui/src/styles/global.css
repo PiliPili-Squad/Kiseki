@@ -3084,8 +3084,12 @@ body.platform-unknown .right-area {
     padding-top: 52px;
 }
 
+/* Start the scroll box below the reserved titlebar strip instead of padding
+   inside it: scrolled rows clip naturally at the strip while the Home stage
+   atmosphere stays visible edge-to-edge behind the windows controls. */
 .app.nav-console .ov-trail {
-    padding-top: 52px;
+    top: 52px;
+    padding-top: 0;
 }
 
 /* Opaque top mask so scrolled page content cannot show through the
@@ -3112,6 +3116,13 @@ body.platform-unknown .right-area {
 [dir="rtl"] .app.nav-console .console-top-mask {
     left: 0;
     right: var(--sidebar-w);
+}
+
+/* Home hides the opaque mask so the air-depth gradient reaches the top edge
+   (as in the approved prototype); the clipped .ov-trail above keeps scrolled
+   content out of the window-control strip. */
+.app.nav-console .viewport--home .console-top-mask {
+    display: none;
 }
 
 .app.nav-console .curtain-pull {
@@ -3145,6 +3156,9 @@ body.platform-macos .app.nav-console .sidebar {
     border-bottom: 1px solid var(--line);
     margin-bottom: 18px;
     gap: 12px;
+    /* Keep a 2px opaque bleed under the hairline so a scrolling row's
+       descender tip cannot peek out below the sticky header as a stray dot. */
+    box-shadow: 0 2px 0 var(--bg);
 }
 
 .subnav-tabs {
