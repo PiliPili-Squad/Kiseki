@@ -1189,7 +1189,10 @@ function TextareaRow({
                         {desc && <div className="row-desc">{desc}</div>}
                     </div>
                     <div className="row-control">
-                        <span className={`regex-status-pill ${dotClass}`}>
+                        <span
+                            className={`regex-status-pill ${dotClass}`}
+                            data-tip={summaryText}
+                        >
                             <span className="regex-status-dot" aria-hidden="true" />
                             <span>{summaryText}</span>
                         </span>

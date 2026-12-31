@@ -2585,6 +2585,7 @@ export default function Overview({
                                                                             ? " open"
                                                                             : ""
                                                                     }`}
+                                                                    inert={!expandedNow}
                                                                 >
                                                                     <div className="bf-collapse-inner">
                                                                         <div className="bf-drawer">
