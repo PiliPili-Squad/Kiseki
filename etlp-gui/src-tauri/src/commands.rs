@@ -67,61 +67,28 @@ fn err_icon_too_small(width: u32, height: u32) -> String {
 
 /// Start a native window move from a JS drag gesture.
 ///
-/// Tauri's `startDragging()` dispatches an asynchronous IPC message; a quick
-/// click can release the left button before the move loop begins. On Windows
-/// tao then leaves the window's `dragging` flag latched or lets the window stay
-/// attached to the cursor (tao #1470/#1472). Sample the real button state and
-/// send `WM_NCLBUTTONDOWN` on the main thread instead, synchronously and with
-/// packed screen coordinates, so a released press is ignored and a live press
-/// enters the stock Windows move loop without touching tao's latched state.
+/// Tauri's `startDragging()` dispatches asynchronously; a quick click can
+/// release the left button before the move loop begins, leaving tao's Windows
+/// `dragging` state latched or sticking the window to the cursor (tao
+/// #1470/#1472). This command runs in the IPC handler and re-checks the live
+/// button state immediately before delegating to Tauri's native drag path, so
+/// a press that already released is ignored while a held drag starts normally.
 #[tauri::command]
-pub async fn start_window_drag(
-    window: tauri::WebviewWindow,
-) -> Result<(), String> {
+pub fn start_window_drag(window: tauri::WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
         use windows::Win32::UI::Input::KeyboardAndMouse::{
-            GetAsyncKeyState, ReleaseCapture, VK_LBUTTON,
-        };
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GetCursorPos, HTCAPTION, SendMessageW, WM_NCLBUTTONDOWN,
+            GetAsyncKeyState, VK_LBUTTON,
         };
 
-        let hwnd_raw = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
-        // Cross-thread SendMessageW is delivered to the main window proc in
-        // normal message dispatch (no Tauri user-event reentrancy while the
-        // modal move loop runs) and blocks only this worker until the drag ends.
-        drop(tauri::async_runtime::spawn_blocking(move || {
-            let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
-            let pressed = unsafe {
-                (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
-            };
-            if !pressed {
-                return;
-            }
-            let mut pos = POINT::default();
-            if unsafe { GetCursorPos(&mut pos) }.is_err() {
-                return;
-            }
-            let packed = (pos.x as i16 as u16 as i32)
-                | ((pos.y as i16 as u16 as i32) << 16);
-            let _ = unsafe { ReleaseCapture() };
-            unsafe {
-                SendMessageW(
-                    hwnd,
-                    WM_NCLBUTTONDOWN,
-                    Some(WPARAM(HTCAPTION as usize)),
-                    Some(LPARAM(packed as isize)),
-                );
-            }
-        }));
-        Ok(())
+        let pressed = unsafe {
+            (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
+        };
+        if !pressed {
+            return Ok(());
+        }
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        window.start_dragging().map_err(|e| e.to_string())
-    }
+    window.start_dragging().map_err(|e| e.to_string())
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
