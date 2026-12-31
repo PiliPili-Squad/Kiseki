@@ -1845,6 +1845,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                 onMouseDown={handleMainChromeMouseDown}
                 onDoubleClick={handleMainChromeDoubleClick}
             >
+                {isConsole && <div className="console-top-mask" aria-hidden="true" />}
                 <div className={`canvas${isHome ? " canvas--home" : ""}`}>
                     {updateBanner}
 

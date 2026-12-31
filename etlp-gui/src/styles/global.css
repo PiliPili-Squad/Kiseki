@@ -1601,7 +1601,9 @@ body.platform-unknown .right-area {
 .ep-compound {
     display: inline-flex;
     align-items: stretch;
+    flex-shrink: 0;
     height: 22px;
+    white-space: nowrap;
     border-radius: 5px;
     border: 1px solid var(--line);
     font-family: var(--font-mono);
@@ -1617,21 +1619,27 @@ body.platform-unknown .right-area {
     background: var(--bg-active);
     color: var(--text-1);
     border-radius: 4px 0 0 4px;
+    white-space: nowrap;
 }
 
+/* Both halves of the pill share the same filled surface and primary text
+   color so the clickable backfill label does not look washed out or like a
+   hole next to the filled episode code. */
 .ep-c-right,
 .bf-standalone-btn {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    flex-shrink: 0;
     padding: 0 7px;
-    background: transparent;
-    color: var(--text-2);
+    background: var(--bg-active);
+    color: var(--text-1);
     border: none;
     border-left: 1px solid var(--line-strong);
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-size: 11.5px;
     font-weight: 500;
+    white-space: nowrap;
     cursor: pointer;
     border-radius: 0 4px 4px 0;
     transition:
@@ -2997,6 +3005,36 @@ body.platform-unknown .right-area {
 
 .app.nav-console .ov-trail {
     padding-top: 52px;
+}
+
+/* Opaque top mask so scrolled page content cannot show through the
+   frameless drag/window-control strip in sidebar mode. Sticky inside the
+   scroll container so it stays over content while scrolling, and sits below
+   window controls (z 30) and the home curtain pull (z 9 below). */
+.console-top-mask {
+    display: none;
+}
+
+.app.nav-console .console-top-mask {
+    display: block;
+    position: fixed;
+    top: 0;
+    left: var(--sidebar-w);
+    right: 0;
+    z-index: 20;
+    height: 52px;
+    background: var(--bg);
+    pointer-events: auto;
+    transition: left 0.22s var(--ease-out);
+}
+
+[dir="rtl"] .app.nav-console .console-top-mask {
+    left: 0;
+    right: var(--sidebar-w);
+}
+
+.app.nav-console .curtain-pull {
+    z-index: 25;
 }
 
 .app.nav-console .subnav-bar {
