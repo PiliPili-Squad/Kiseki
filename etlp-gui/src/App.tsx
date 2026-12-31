@@ -931,10 +931,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
 
     // The live per-second uptime lives inside `<TopbarStatus>` (and in the
     // Overview empty state), so `AppInner` and the kept-mounted `<Logs>` panel
-    // never re-render on a 1s tick. Here we only need a poll-accurate label for
-    // the brand-button hover tooltip.
-    const uptimeLabel = formatUptimeWithSeconds(status.uptime_secs ?? 0);
-    const serviceAddr = `127.0.0.1:${status.port}`;
+    // never re-render on a 1s tick.
 
     // Cold-start anti-flash guard: the first backend status load establishes
     // the baseline (no animation), only a subsequent user-driven change plays
@@ -988,11 +985,9 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         }
     }, [status.running, serverBusy, addToast, t, dismissCoachmark]);
 
-    // The service status + address stay reachable on hover even when the
-    // optional topbar readout is turned off.
-    const brandTooltip = status.running
-        ? t("topbar_brand_running_tip", { addr: serviceAddr, uptime: uptimeLabel })
-        : `${t("topbar_brand_stopped_tip")} · ${serviceAddr}`;
+    // Keep the brand hover hint to the single action it performs; the address
+    // and uptime stay visible in the topbar/sidebar status readouts.
+    const brandTooltip = status.running ? t("ov_dial_stop_tip") : t("ov_dial_start_tip");
 
     // ── First-run onboarding ───────────────────────────────────────────────────
     useEffect(() => {
