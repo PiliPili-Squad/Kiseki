@@ -38,7 +38,7 @@ import {
 import Overview, { HOME_CURTAIN_KEY } from "./pages/Overview";
 import Settings, { type SectionTab } from "./pages/Settings";
 import Logs from "./pages/Logs";
-import { formatUptimeShort } from "./uptime";
+import { formatUptimeWithSeconds } from "./uptime";
 import { mapUpdateError } from "./updateHelpers";
 
 export type { ThemeMode, LangMode, DisplaySettings } from "./display";
@@ -528,7 +528,7 @@ const TopbarStatus = memo(function TopbarStatus({
             <span className={`svc-dot${running ? "" : " off"}`} />
             <span>
                 {running
-                    ? `${addr} · ${formatUptimeShort(uptime)}`
+                    ? `${addr} · ${formatUptimeWithSeconds(uptime)}`
                     : `${addr} · ${t("ov_stopped")}`}
             </span>
         </div>
@@ -650,7 +650,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     // Overview empty state), so `AppInner` and the kept-mounted `<Logs>` panel
     // never re-render on a 1s tick. Here we only need a poll-accurate label for
     // the brand-button hover tooltip.
-    const uptimeLabel = formatUptimeShort(status.uptime_secs ?? 0);
+    const uptimeLabel = formatUptimeWithSeconds(status.uptime_secs ?? 0);
     const serviceAddr = `127.0.0.1:${status.port}`;
 
     // Cold-start anti-flash guard: the first backend status load establishes
