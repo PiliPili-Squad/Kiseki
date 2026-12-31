@@ -1909,6 +1909,8 @@ body.platform-unknown .right-area {
     grid-template-columns: minmax(0, 188px) minmax(0, 1fr);
     align-items: center;
     column-gap: 16px;
+    width: fit-content;
+    max-width: 100%;
     padding: 4.5px 8px;
     margin-left: -8px;
     border-radius: 6px;
@@ -3127,8 +3129,11 @@ body.platform-unknown .right-area {
     display: none;
 }
 
+/* Console mode has no 50px topbar: keep the pull handle below the 52px
+   titlebar drag strip so the strip stays fully draggable. */
 .app.nav-console .curtain-pull {
     z-index: 25;
+    top: 52px;
 }
 
 /* Mirror the topbar's sticky pattern (-24px for the 24px viewport padding):

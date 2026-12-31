@@ -1472,12 +1472,10 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     }, []);
 
     // Sidebar-mode top drag strip implemented through viewport events instead
-    // of a blocking overlay. The top 52px of the main viewport matches the
-    // reserved titlebar strip (opaque mask on non-Home pages, clipped trail
-    // with the stage atmosphere kept visible on Home): buttons and the
-    // centered curtain pull handle keep their own gestures; the dial/ticks
-    // and the rest of the page stay clickable. The curtain itself no longer
-    // swallows the strip on Home.
+    // of a blocking overlay. The whole top 52px of the main viewport is window
+    // drag chrome except for actual interactive targets (buttons, inputs and
+    // the visible curtain pull handle); in console mode the pull handle sits
+    // below this strip so it never reserves a dead zone inside the titlebar.
     const isShellDragZone = useCallback(
         (event: MouseEvent<HTMLElement>): boolean => {
             if (display.navLayout !== "console") return false;
@@ -1490,10 +1488,6 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                     "button, a, input, select, textarea, label, .curtain-pull",
                 )
             ) {
-                return false;
-            }
-            const centerX = rect.left + rect.width / 2;
-            if (Math.abs(event.clientX - centerX) <= 48 && offsetY <= 36) {
                 return false;
             }
             return true;

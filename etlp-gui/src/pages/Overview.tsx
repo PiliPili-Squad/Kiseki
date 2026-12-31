@@ -855,9 +855,13 @@ export default function Overview({
                 e.clientY >= pullRect.top &&
                 e.clientY <= pullRect.bottom;
             const dx = e.clientX - (rect.left + rect.width / 2);
+            // In console mode the handle is offset below the 52px titlebar
+            // strip, so probe around its real top rather than the stage top.
+            const pullTop = pullRect?.top ?? rect.top;
             const nearTop =
                 overPull ||
-                (e.clientY - rect.top <= CURTAIN_PULL_TRIGGER_HEIGHT &&
+                (e.clientY >= pullTop &&
+                    e.clientY - pullTop <= CURTAIN_PULL_TRIGGER_HEIGHT &&
                     Math.abs(dx) <= CURTAIN_PULL_TRIGGER_HALF_WIDTH);
             setShowPull((prev) => (prev === nearTop ? prev : nearTop));
         },
