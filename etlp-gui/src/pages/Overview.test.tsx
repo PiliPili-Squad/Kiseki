@@ -370,6 +370,53 @@ describe("Overview notification timeline jump", () => {
         await unmount();
     });
 
+    it("starts curtain drag only from the lift control, not from the dial", async () => {
+        localStorage.setItem(HOME_CURTAIN_KEY, "closed");
+        setupInvoke([makeRecord()]);
+        const apiRef: { current: JumpApi | null } = { current: null };
+
+        await mount(<Harness apiRef={apiRef} />);
+        await waitFor(() => expect(stage()?.classList.contains("is-closed")).toBe(true));
+
+        const pointer = (target: EventTarget, type: string, clientY: number) => {
+            const ev = new MouseEvent(type, {
+                bubbles: true,
+                clientX: 100,
+                clientY,
+                button: 0,
+            });
+            Object.defineProperty(ev, "isPrimary", { value: true });
+            Object.defineProperty(ev, "pointerId", { value: 1 });
+            target.dispatchEvent(ev);
+        };
+
+        // A drag that begins on the dial must not pull the curtain.
+        await act(async () => {
+            pointer(
+                container.querySelector(".dial-core-content") as HTMLElement,
+                "pointerdown",
+                400,
+            );
+            pointer(window, "pointermove", 300);
+        });
+        expect(stage()?.classList.contains("is-dragging")).toBe(false);
+        expect(curtain()?.style.transform ?? "").toMatch(/translate3d\([^,]+,\s*0%/);
+
+        // The same gesture on the lift control does start the curtain pull.
+        await act(async () => {
+            pointer(
+                container.querySelector(".curtain-lift") as HTMLElement,
+                "pointerdown",
+                400,
+            );
+            pointer(window, "pointermove", 300);
+        });
+        await waitFor(() =>
+            expect(stage()?.classList.contains("is-dragging")).toBe(true),
+        );
+        await unmount();
+    });
+
     it("keeps the dial and consumes the intent when a refresh returns no records", async () => {
         localStorage.setItem(HOME_CURTAIN_KEY, "closed");
         setupInvoke([]);

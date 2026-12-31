@@ -1513,19 +1513,21 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         void getCurrentWindow().toggleMaximize();
     }, []);
 
-    // Sidebar-mode 44px top drag shell (v0.4.0 semantics) implemented through
-    // viewport events instead of a blocking overlay, so buttons, the curtain
-    // pull gesture zone and the dial curtain never lose their gestures.
+    // Sidebar-mode top drag strip implemented through viewport events instead
+    // of a blocking overlay. Only the top 28px of the main viewport is a
+    // window-drag surface: buttons and the centered curtain pull handle keep
+    // their own gestures; the dial/ticks and the rest of the page stay
+    // clickable. The curtain itself no longer swallows the strip on Home.
     const isShellDragZone = useCallback(
         (event: MouseEvent<HTMLElement>): boolean => {
             if (display.navLayout !== "console") return false;
             const rect = event.currentTarget.getBoundingClientRect();
             const offsetY = event.clientY - rect.top;
-            if (offsetY > 44) return false;
+            if (offsetY > 28) return false;
             const target = event.target as HTMLElement | null;
             if (
                 target?.closest(
-                    "button, a, input, select, textarea, label, .curtain-pull, .ov-curtain",
+                    "button, a, input, select, textarea, label, .curtain-pull",
                 )
             ) {
                 return false;

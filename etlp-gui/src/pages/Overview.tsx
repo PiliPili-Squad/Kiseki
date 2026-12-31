@@ -909,12 +909,16 @@ export default function Overview({
 
     const handleCurtainPointerDown = useCallback(
         (e: ReactPointerEvent<HTMLElement>) => {
+            // Only the visible "View timeline" lift control starts a curtain
+            // pull. The dial, ticks and blank curtain stay click-only so a
+            // slight pointer move can never be mistaken for an upward drag.
             if (
                 e.button !== 0 ||
                 !e.isPrimary ||
                 !recordsExist ||
                 isOpen ||
-                curtainAnimating
+                curtainAnimating ||
+                !liftRef.current?.contains(e.target as Node)
             ) {
                 return;
             }
@@ -924,7 +928,7 @@ export default function Overview({
                 lastY: e.clientY,
                 lastT: performance.now(),
                 moved: false,
-                fromLift: liftRef.current?.contains(e.target as Node) ?? false,
+                fromLift: true,
                 pid: e.pointerId,
             };
         },
