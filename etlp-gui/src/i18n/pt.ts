@@ -387,9 +387,9 @@ export const pt: typeof zhCN = {
     ov_update_extracting: "Extraindo atualização…",
     ov_update_installing: "Instalando a nova versão…",
     sys_privacy: "Privacidade",
-    sys_no_progress: "Desativar relatório de progresso",
+    sys_no_progress: "Desativar relatório de progresso em tempo real",
     sys_no_progress_desc:
-        "Não comunicar o progresso de reprodução ao servidor Emby/Jellyfin",
+        "Sem heartbeats de progresso para Emby/Jellyfin durante a reprodução; ao sair, a posição final é informada se estiver abaixo do limite de conclusão, caso contrário o item é marcado como visto",
     sys_brand_logo: "Mostrar área da marca",
     sys_brand_logo_desc:
         "Oculta o nome da marca ao lado do ícone Kiseki na barra superior; o ícone continua a ser o botão do serviço local",

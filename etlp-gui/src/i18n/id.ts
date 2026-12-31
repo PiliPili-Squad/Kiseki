@@ -382,8 +382,9 @@ export const id: typeof zhCN = {
     ov_update_extracting: "Mengekstrak pembaruan…",
     ov_update_installing: "Memasang versi baru…",
     sys_privacy: "Privasi",
-    sys_no_progress: "Nonaktifkan Pelaporan Kemajuan",
-    sys_no_progress_desc: "Jangan laporkan kemajuan pemutaran ke server Emby/Jellyfin",
+    sys_no_progress: "Nonaktifkan Pelaporan Kemajuan Real-time",
+    sys_no_progress_desc:
+        "Tidak ada heartbeat kemajuan ke Emby/Jellyfin selama pemutaran; saat keluar posisi akhir dilaporkan bila di bawah ambang selesai, jika tidak item ditandai sebagai ditonton",
     sys_brand_logo: "Tampilkan Area Merek",
     sys_brand_logo_desc:
         "Menyembunyikan teks nama merek di samping ikon Kiseki pada bilah atas; ikonnya sendiri tetap tombol layanan lokal",

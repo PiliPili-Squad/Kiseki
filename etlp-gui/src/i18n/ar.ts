@@ -375,8 +375,9 @@ export const ar: typeof zhCN = {
     ov_update_extracting: "جارٍ فك ضغط التحديث…",
     ov_update_installing: "جارٍ تثبيت الإصدار الجديد…",
     sys_privacy: "الخصوصية",
-    sys_no_progress: "تعطيل تقرير التقدّم",
-    sys_no_progress_desc: "عدم إبلاغ خادم Emby/Jellyfin بتقدّم التشغيل",
+    sys_no_progress: "تعطيل تقرير التقدّم في الوقت الفعلي",
+    sys_no_progress_desc:
+        "لا تُرسل نبضات التقدّم إلى Emby/Jellyfin أثناء التشغيل؛ عند الخروج يُبلَّغ عن الموضع النهائي إن كان دون حد الاكتمال، وإلا فتُعلَّم العناصر كمشاهدة",
     sys_brand_logo: "إظهار منطقة العلامة",
     sys_brand_logo_desc:
         "عند الإيقاف يُخفي اسم العلامة بجوار أيقونة Kiseki في الشريط العلوي، وتبقى الأيقونة نفسها زر تشغيل الخدمة المحلية",

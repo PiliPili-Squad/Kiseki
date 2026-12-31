@@ -373,8 +373,9 @@ export const ko: typeof zhCN = {
     ov_update_extracting: "업데이트 압축 해제 중…",
     ov_update_installing: "새 버전 설치를 시작합니다…",
     sys_privacy: "개인정보",
-    sys_no_progress: "진행률 보고 비활성화",
-    sys_no_progress_desc: "Emby/Jellyfin 서버에 재생 진행률을 보고하지 않습니다",
+    sys_no_progress: "실시간 진행률 보고 비활성화",
+    sys_no_progress_desc:
+        "재생 중 Emby/Jellyfin에 진행률 하트비트를 보내지 않습니다. 종료 시 완료 기준 미만이면 최종 위치를 보고하고, 기준에 도달하면 시청 완료로 표시합니다",
     sys_brand_logo: "브랜드 영역 표시",
     sys_brand_logo_desc:
         "끄면 상단 바의 Kiseki 아이콘 옆 브랜드 이름 텍스트를 숨깁니다. 아이콘 자체는 로컬 서비스 토글 버튼입니다",

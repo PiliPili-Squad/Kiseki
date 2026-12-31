@@ -378,8 +378,9 @@ export const sr: typeof zhCN = {
     ov_update_extracting: "Распакивање ажурирања…",
     ov_update_installing: "Инсталирање нове верзије…",
     sys_privacy: "Приватност",
-    sys_no_progress: "Онемогући извештавање о напретку",
-    sys_no_progress_desc: "Не пријављуј напредак репродукције Emby/Jellyfin серверу",
+    sys_no_progress: "Онемогући извештавање о напретку у реалном времену",
+    sys_no_progress_desc:
+        "Током репродукције не шаљу се откуцаји напретка серверу Emby/Jellyfin; при излазу се пријављује коначна позиција ако је испод прага завршетка, у супротном се ставка означава као гледана",
     sys_brand_logo: "Прикажи област бренда",
     sys_brand_logo_desc:
         "Sakriva naziv brenda pored Kiseki ikone u gornjoj traci; sama ikona ostaje prekidač lokalne usluge",

@@ -395,8 +395,9 @@ export const zhCN = {
     ov_update_checksum_mismatch:
         "安装包完整性校验失败（SHA-256 不匹配），已取消安装，请重试",
     sys_privacy: "隐私",
-    sys_no_progress: "禁止上报播放进度",
-    sys_no_progress_desc: "开启后不向 Emby/Jellyfin 服务器发送播放进度",
+    sys_no_progress: "关闭实时进度上报",
+    sys_no_progress_desc:
+        "播放期间不向 Emby/Jellyfin 发送进度心跳；退出时未达完成阈值会补报最终进度，达到阈值则标记为已看",
     sys_brand_logo: "显示品牌区域",
     sys_brand_logo_desc:
         "关闭后隐藏顶栏 Kiseki 图标旁的品牌名称文字；图标本身仍是本地服务开关",

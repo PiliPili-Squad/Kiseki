@@ -378,8 +378,9 @@ export const tr: typeof zhCN = {
     ov_update_extracting: "Güncelleme çıkarılıyor…",
     ov_update_installing: "Yeni sürüm yükleniyor…",
     sys_privacy: "Gizlilik",
-    sys_no_progress: "İlerleme Raporlamayı Devre Dışı Bırak",
-    sys_no_progress_desc: "Oynatma ilerlemesini Emby/Jellyfin sunucusuna bildirme",
+    sys_no_progress: "Gerçek Zamanlı İlerleme Raporlamayı Kapat",
+    sys_no_progress_desc:
+        "Oynatma sırasında Emby/Jellyfin'e ilerleme sinyali gönderilmez; çıkışta tamamlanma eşiğinin altındaysa son konum bildirilir, aksi halde öğe izlendi olarak işaretlenir",
     sys_brand_logo: "Marka alanını göster",
     sys_brand_logo_desc:
         "Üst çubuktaki Kiseki simgesinin yanındaki marka adı metnini gizler; simgenin kendisi yerel hizmet düğmesi olarak kalır",

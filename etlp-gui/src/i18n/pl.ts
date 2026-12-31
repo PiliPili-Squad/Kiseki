@@ -388,8 +388,9 @@ export const pl: typeof zhCN = {
     ov_update_extracting: "Rozpakowywanie aktualizacji…",
     ov_update_installing: "Instalowanie nowej wersji…",
     sys_privacy: "Prywatność",
-    sys_no_progress: "Wyłącz raportowanie postępu",
-    sys_no_progress_desc: "Nie zgłaszaj postępu odtwarzania do serwera Emby/Jellyfin",
+    sys_no_progress: "Wyłącz raportowanie postępu w czasie rzeczywistym",
+    sys_no_progress_desc:
+        "Podczas odtwarzania brak sygnałów postępu do Emby/Jellyfin; przy wyjściu zgłaszana jest pozycja końcowa, jeśli nie osiągnięto progu ukończenia, w przeciwnym razie element jest oznaczany jako obejrzany",
     sys_brand_logo: "Pokaż obszar marki",
     sys_brand_logo_desc:
         "Ukrywa nazwę marki obok ikony Kiseki na górnym pasku; sama ikona nadal przełącza usługę lokalną",

@@ -420,8 +420,9 @@ export const en: typeof zhCN = {
     ov_update_checksum_mismatch:
         "Update package checksum verification failed (SHA-256 mismatch). Installation cancelled; please retry.",
     sys_privacy: "Privacy",
-    sys_no_progress: "Disable Progress Reporting",
-    sys_no_progress_desc: "Do not report playback progress to the Emby/Jellyfin server",
+    sys_no_progress: "Disable Realtime Progress Reporting",
+    sys_no_progress_desc:
+        "No progress heartbeats to Emby/Jellyfin during playback; on exit the final position is reported if below the completion threshold, otherwise the item is marked as watched",
     sys_brand_logo: "Show Brand Header",
     sys_brand_logo_desc:
         "Hide the brand name text next to the Kiseki icon in the topbar; the icon itself stays the local-service toggle",

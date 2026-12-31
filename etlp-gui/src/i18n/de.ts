@@ -390,9 +390,9 @@ export const de: typeof zhCN = {
     ov_update_extracting: "Update wird entpackt…",
     ov_update_installing: "Neue Version wird installiert…",
     sys_privacy: "Datenschutz",
-    sys_no_progress: "Fortschrittsmeldung deaktivieren",
+    sys_no_progress: "Echtzeit-Fortschrittsmeldung deaktivieren",
     sys_no_progress_desc:
-        "Den Wiedergabefortschritt nicht an den Emby/Jellyfin-Server melden",
+        "Während der Wiedergabe keine Fortschritts-Heartbeats an Emby/Jellyfin; beim Beenden wird der endgültige Stand unterhalb der Abschlussschwelle gemeldet, andernfalls der Eintrag als gesehen markiert",
     sys_brand_logo: "Markenbereich anzeigen",
     sys_brand_logo_desc:
         "Blendet den Markennamen neben dem Kiseki-Symbol in der oberen Leiste aus; das Symbol selbst bleibt der Schalter für den lokalen Dienst",

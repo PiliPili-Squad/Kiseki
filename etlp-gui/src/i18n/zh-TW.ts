@@ -383,8 +383,9 @@ export const zhTW: typeof zhCN = {
     ov_update_checksum_mismatch:
         "安裝包完整性校驗失敗（SHA-256 不相符），已取消安裝，請重試",
     sys_privacy: "隱私",
-    sys_no_progress: "停用播放進度回報",
-    sys_no_progress_desc: "開啟後不向 Emby/Jellyfin 伺服器傳送播放進度",
+    sys_no_progress: "關閉即時進度回報",
+    sys_no_progress_desc:
+        "播放期間不向 Emby/Jellyfin 傳送進度心跳；退出時未達完成閾值會補報最終進度，達到閾值則標記為已看",
     sys_brand_logo: "顯示品牌區域",
     sys_brand_logo_desc:
         "關閉後隱藏頂欄 Kiseki 圖示旁的品牌名稱文字；圖示本身仍是本機服務開關",

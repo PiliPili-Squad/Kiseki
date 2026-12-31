@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use etlp_core::{
-    ChaptersPriority, ExternalSubtitle, MediaChapter, PlaybackData,
+    ChaptersPriority, ExternalSubtitle, MediaChapter, PlaybackData, Server,
 };
 use etlp_net::{
     HttpClient, PlaybackEvent, effective_written_stop_sec, mark_as_played,
@@ -228,11 +228,22 @@ pub struct PlayerManager {
     /// `write_progress` can always close it with `Sessions/Playing/Stopped`
     /// even when progress updates are skipped (e.g. quick exit `< 20s`).
     realtime_session: Arc<Mutex<RealtimeSessionState>>,
-    /// When `true`, skip realtime progress reports and `update_progress`; only
-    /// call `mark_as_played` after the completion threshold is reached.
+    /// When `true`, suppress realtime progress heartbeats for Emby/Jellyfin.
+    /// On exit, `write_progress` still reports the final position below the
+    /// completion threshold, or marks the item as played once it reaches the
+    /// threshold. Plex is unaffected.
     pub disable_progress_report: bool,
     /// Strategy for injecting Emby/Jellyfin chapters into mpv on `file-loaded`.
     pub chapters_priority: ChaptersPriority,
+}
+
+/// Whether the privacy toggle suppresses realtime progress reporting for
+/// `server`.
+///
+/// Only Emby/Jellyfin are affected; Plex keeps its normal timeline lifecycle
+/// reporting.
+fn progress_report_suppressed(disable: bool, server: Server) -> bool {
+    disable && matches!(server, Server::Emby | Server::Jellyfin)
 }
 
 impl PlayerManager {
@@ -446,7 +457,10 @@ impl PlayerManager {
 
             let ep = &ep_to_write;
 
-            if self.disable_progress_report {
+            if progress_report_suppressed(
+                self.disable_progress_report,
+                ep.server,
+            ) {
                 if ep.is_complete_at(stop_sec) {
                     // Watched past the completion threshold: mark as played.
                     match mark_as_played(http, ep).await {
@@ -639,7 +653,10 @@ impl PlayerManager {
         let data = self.data.clone();
         let http2 = http.clone();
         let realtime_started = self.realtime_started.clone();
-        let disable_progress_report = self.disable_progress_report;
+        let suppress_realtime = progress_report_suppressed(
+            self.disable_progress_report,
+            self.data.server,
+        );
         let ordered_playlist = self.ordered_playlist.clone();
         let resolved_urls = self.resolved_urls.clone();
 
@@ -664,7 +681,7 @@ impl PlayerManager {
                 resolved_urls.clone(),
             ));
         }
-        if !disable_progress_report {
+        if !suppress_realtime {
             tokio::spawn(realtime_playing_feedback_loop_inner(
                 data,
                 client.clone(),
@@ -3265,6 +3282,145 @@ mod tests {
                 .get(&(data.item_id.clone(), data.play_session_id.clone())),
             Some(&261)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn progress_report_suppression_only_applies_to_emby_like_servers() {
+        assert!(progress_report_suppressed(true, Server::Emby));
+        assert!(progress_report_suppressed(true, Server::Jellyfin));
+        assert!(!progress_report_suppressed(true, Server::Plex));
+        assert!(!progress_report_suppressed(false, Server::Emby));
+    }
+
+    #[tokio::test]
+    async fn write_progress_dpr_incomplete_reports_final_position_once()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use wiremock::matchers::{body_partial_json, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/emby/Sessions/Playing/Progress"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(0)
+            .mount(&mock_server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/emby/Sessions/Playing"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/emby/Sessions/Playing/Stopped"))
+            .and(body_partial_json(serde_json::json!({
+                "ItemId": "item-EP1",
+                "PositionTicks": 1_800 * 10_000_000_i64,
+            })))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/emby/Users/user/PlayedItems/item-EP1"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(0)
+            .mount(&mock_server)
+            .await;
+
+        let host = mock_server.uri().trim_start_matches("http://").to_owned();
+        let mut data = dummy_data("EP1", 0);
+        data.netloc = host;
+
+        let mut mgr = PlayerManager::new(PlayerHandle::Stub, data);
+        mgr.disable_progress_report = true;
+        mgr.stop_times.insert("EP1".into(), 1800);
+
+        let http = HttpClient::new()?;
+        mgr.write_progress(&http).await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn write_progress_dpr_completed_marks_played_without_heartbeat()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/emby/Sessions/Playing/Progress"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(0)
+            .mount(&mock_server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/emby/Sessions/Playing"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(0)
+            .mount(&mock_server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/emby/Sessions/Playing/Stopped"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(0)
+            .mount(&mock_server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/emby/Users/user/PlayedItems/item-EP1"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+
+        let host = mock_server.uri().trim_start_matches("http://").to_owned();
+        let mut data = dummy_data("EP1", 0);
+        data.netloc = host;
+
+        let mut mgr = PlayerManager::new(PlayerHandle::Stub, data);
+        mgr.disable_progress_report = true;
+        // 3500s / 3600s = 97% -> completed.
+        mgr.stop_times.insert("EP1".into(), 3500);
+
+        let http = HttpClient::new()?;
+        mgr.write_progress(&http).await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn write_progress_dpr_leaves_plex_timeline_reporting_intact()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use wiremock::matchers::{method, path, query_param};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            // `HttpClient` percent-encodes ':' in request paths.
+            .and(path("/%3A/timeline"))
+            .and(query_param("ratingKey", "rk1"))
+            .and(query_param("state", "stopped"))
+            .and(query_param("time", "3500000"))
+            .and(query_param("duration", "3600000"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+
+        let host = mock_server.uri().trim_start_matches("http://").to_owned();
+        let mut data = dummy_data("EP1", 0);
+        data.server = Server::Plex;
+        data.netloc = host;
+        data.rating_key = Some("rk1".into());
+        data.client_id = Some("cid".into());
+
+        let mut mgr = PlayerManager::new(PlayerHandle::Stub, data);
+        mgr.disable_progress_report = true;
+        // 3500s / 3600s = 97% -> completed; Plex must still receive timeline.
+        mgr.stop_times.insert("EP1".into(), 3500);
+
+        let http = HttpClient::new()?;
+        mgr.write_progress(&http).await;
         Ok(())
     }
 

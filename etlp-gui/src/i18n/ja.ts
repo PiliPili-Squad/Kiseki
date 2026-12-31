@@ -374,8 +374,9 @@ export const ja: typeof zhCN = {
     ov_update_extracting: "アップデートを展開中…",
     ov_update_installing: "新しいバージョンをインストール中…",
     sys_privacy: "プライバシー",
-    sys_no_progress: "進捗レポートを無効化",
-    sys_no_progress_desc: "Emby/Jellyfin サーバーに再生進捗を報告しません",
+    sys_no_progress: "リアルタイム進捗レポートを無効化",
+    sys_no_progress_desc:
+        "再生中は Emby/Jellyfin に進捗ハートビートを送信しません。終了時に完了しきい値未満なら最終位置を報告し、到達していれば視聴済みとして記録します",
     sys_brand_logo: "ブランド領域を表示",
     sys_brand_logo_desc:
         "オフにすると、トップバーの Kiseki アイコン横のブランド名テキストを隠します。アイコン自体はローカルサービスの切り替えボタンのままです",

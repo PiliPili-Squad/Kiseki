@@ -197,8 +197,10 @@ pub struct DevSection {
     /// Download and prefetch clients always use their own fixed User-Agents
     /// regardless of this setting.
     pub user_agent: Option<String>,
-    /// When true, etlp will not report playback progress back to the
-    /// Emby / Jellyfin server (no `/Sessions/Playing/Progress` calls).
+    /// When true, skip realtime playback progress heartbeats to Emby/Jellyfin.
+    /// On player exit the final stop position is still reported (or the item
+    /// is marked played once the completion threshold is reached). Plex is
+    /// unaffected.
     pub disable_progress_report: bool,
     /// Playback completion threshold percentage (1–100, default 90).
     pub completion_percent: u32,

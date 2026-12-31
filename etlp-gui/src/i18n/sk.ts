@@ -383,8 +383,9 @@ export const sk: typeof zhCN = {
     ov_update_extracting: "Rozbaľovanie aktualizácie…",
     ov_update_installing: "Inštaluje sa nová verzia…",
     sys_privacy: "Súkromie",
-    sys_no_progress: "Zakázať hlásenie priebehu",
-    sys_no_progress_desc: "Nehlásiť priebeh prehrávania serveru Emby/Jellyfin",
+    sys_no_progress: "Vypnúť hlásenie priebehu v reálnom čase",
+    sys_no_progress_desc:
+        "Počas prehrávania sa do Emby/Jellyfin neposielajú srdcové signály priebehu; pri ukončení sa nahlási konečná pozícia, ak je pod prahom dokončenia, inak sa položka označí ako videná",
     sys_brand_logo: "Zobraziť oblasť značky",
     sys_brand_logo_desc:
         "Skryje názov značky vedľa ikony Kiseki v hornej lište; samotná ikona zostáva prepínačom lokálnej služby",

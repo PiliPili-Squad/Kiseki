@@ -368,8 +368,9 @@ export const he: typeof zhCN = {
     ov_update_extracting: "מחלץ עדכון…",
     ov_update_installing: "מתקין את הגרסה החדשה…",
     sys_privacy: "פרטיות",
-    sys_no_progress: "בטל דיווח התקדמות",
-    sys_no_progress_desc: "אל תדווח על התקדמות הפעלה לשרת Emby/Jellyfin",
+    sys_no_progress: "בטל דיווח התקדמות בזמן אמת",
+    sys_no_progress_desc:
+        "לא נשלחות פעימות התקדמות ל-Emby/Jellyfin בזמן הניגון; ביציאה נדווח המיקום הסופי אם הוא מתחת לסף ההשלמה, אחרת הפריט מסומן כנצפה",
     sys_brand_logo: "הצג אזור מותג",
     sys_brand_logo_desc:
         "כאשר כבוי, שם המותג שלצד סמל Kiseki בסרגל העליון מוסתר; הסמל עצמו נשאר מתג השירות המקומי",
