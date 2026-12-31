@@ -2666,11 +2666,11 @@ body.platform-unknown .right-area {
     padding: 4px 0 10px;
 }
 
-.tl-clear-btn.btn-danger {
+.btn-text.dim.tl-clear-btn.btn-danger {
     color: var(--err-text);
 }
 
-.tl-clear-btn.btn-danger:hover:not(:disabled) {
+.btn-text.dim.tl-clear-btn.btn-danger:hover:not(:disabled) {
     color: var(--err-text);
     background: color-mix(in srgb, var(--node-err) 12%, transparent);
 }

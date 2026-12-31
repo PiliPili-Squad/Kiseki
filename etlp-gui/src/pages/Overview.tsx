@@ -857,9 +857,10 @@ export default function Overview({
                 e.clientY >= pullRect.top &&
                 e.clientY <= pullRect.bottom;
             const dx = e.clientX - (rect.left + rect.width / 2);
-            // In console mode the handle is offset below the 52px titlebar
-            // strip, so probe around its real top rather than the stage top.
-            const pullTop = pullRect?.top ?? rect.top;
+            // Layout top, not the transformed rect: the hidden handle is
+            // offset by translateY(-4px), which would otherwise flip showPull
+            // at the 4px boundary on every pointer move.
+            const pullTop = rect.top + (pullRef.current?.offsetTop ?? 0);
             const nearTop =
                 overPull ||
                 (e.clientY >= pullTop &&
