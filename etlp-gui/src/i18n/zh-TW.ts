@@ -497,8 +497,6 @@ export const zhTW: typeof zhCN = {
     sub_prefs_system: "系統與外觀",
     sub_prefs_network: "網路與路徑",
     sub_prefs_config: "設定檔",
-    topbar_brand_running_tip: "點擊停止本機服務（{addr} · 已執行 {uptime}）",
-    topbar_brand_stopped_tip: "點擊啟動本機服務",
     topbar_coachmark: "點按 Kiseki 圖示即可隨時啟停本機服務",
     topbar_coachmark_dismiss: "知道了",
     sys_ui_style_kiseki: "Kiseki（預設）",
@@ -621,7 +619,9 @@ export const zhTW: typeof zhCN = {
     onboarding_sync_skip_note: "也可以先略過，之後在「同步」裡隨時開啟。",
 
     // Settings polish
-    field_reveal: "顯示 / 隱藏",
+    field_show: "顯示",
+    field_hide: "隱藏",
+    close_label: "關閉",
     tag_expand_more: "+{count} ▾",
     tag_collapse: "收合 ▴",
     bgm_test_short: "測試",

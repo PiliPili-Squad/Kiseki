@@ -119,4 +119,47 @@ describe("TooltipLayer", () => {
         expect(tipEl()?.textContent).toBe("Updated");
         await unmountLayer();
     });
+
+    it("hands off between nested/adjacent triggers without hiding mid-move", async () => {
+        await mountLayer();
+        const a = document.getElementById("tip-a") as HTMLButtonElement;
+        const b = document.getElementById("tip-b") as HTMLButtonElement;
+        await act(async () => {
+            a.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        });
+        expect(tipEl()?.style.display).toBe("block");
+        expect(a.getAttribute("aria-describedby")).toBe("kiseki-tooltip");
+
+        // Pointer moves straight from trigger A to trigger B: the tooltip must
+        // not hide for an intermediate frame.
+        await act(async () => {
+            a.dispatchEvent(
+                new MouseEvent("mouseout", { bubbles: true, relatedTarget: b }),
+            );
+        });
+        expect(tipEl()?.style.display).toBe("block");
+
+        await act(async () => {
+            b.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        });
+        expect(tipEl()?.textContent).toBe("Beta");
+        expect(a.hasAttribute("aria-describedby")).toBe(false);
+        expect(b.getAttribute("aria-describedby")).toBe("kiseki-tooltip");
+        await unmountLayer();
+    });
+
+    it("hides and clears aria-describedby when the window loses focus", async () => {
+        await mountLayer();
+        const a = document.getElementById("tip-a") as HTMLButtonElement;
+        await act(async () => {
+            a.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        });
+        expect(tipEl()?.style.display).toBe("block");
+        await act(async () => {
+            window.dispatchEvent(new Event("blur"));
+        });
+        expect(tipEl()?.style.display).toBe("none");
+        expect(a.hasAttribute("aria-describedby")).toBe(false);
+        await unmountLayer();
+    });
 });

@@ -452,8 +452,7 @@ export const zhCN = {
     logs_reset_mpv: "恢复默认",
     logs_reset_mpv_title: "改回加载日志目录下的默认 mpv 日志",
     logs_anon: "匿名模式",
-    logs_anon_title:
-        "仅在界面上隐藏设备 ID、令牌、IP、用户 ID、URL 主机以及 Bangumi / Trakt 用户名，便于截图分享；不会改动日志文件，文件脱敏仍由「敏感文案」开关决定",
+    logs_anon_title: "仅界面隐藏敏感信息，不改日志文件",
 
     // About modal
     about_thanks: "鸣谢",
@@ -512,8 +511,6 @@ export const zhCN = {
     sub_prefs_system: "系统与外观",
     sub_prefs_network: "网络与路径",
     sub_prefs_config: "配置文件",
-    topbar_brand_running_tip: "点击停止本地服务（{addr} · 已运行 {uptime}）",
-    topbar_brand_stopped_tip: "点击启动本地服务",
     topbar_coachmark: "点按 Kiseki 图标可随时启停本地服务",
     topbar_coachmark_dismiss: "知道了",
 
@@ -650,7 +647,9 @@ export const zhCN = {
     onboarding_sync_skip_note: "也可以先跳过，之后在「同步」里随时开启。",
 
     // Settings polish
-    field_reveal: "显示 / 隐藏",
+    field_show: "显示",
+    field_hide: "隐藏",
+    close_label: "关闭",
     tag_expand_more: "+{count} ▾",
     tag_collapse: "收起 ▴",
     bgm_test_short: "测试",

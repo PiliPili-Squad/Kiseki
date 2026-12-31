@@ -490,8 +490,6 @@ export const ar: typeof zhCN = {
     sub_prefs_system: "System & Appearance",
     sub_prefs_network: "Network & Paths",
     sub_prefs_config: "Config File",
-    topbar_brand_running_tip: "Click to stop the local service ({addr} · up {uptime})",
-    topbar_brand_stopped_tip: "Click to start the local service",
     topbar_coachmark: "Click the Kiseki icon to start or stop the local service anytime",
     topbar_coachmark_dismiss: "Got it",
     sys_ui_style_kiseki: "Kiseki (default)",
@@ -627,7 +625,9 @@ export const ar: typeof zhCN = {
     onboarding_sync_skip_note: "You can skip for now and enable it later under Sync.",
 
     // Settings polish
-    field_reveal: "Show / hide",
+    field_show: "Show",
+    field_hide: "Hide",
+    close_label: "Close",
     tag_expand_more: "+{count} ▾",
     tag_collapse: "Collapse ▴",
     bgm_test_short: "Test",

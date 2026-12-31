@@ -490,9 +490,6 @@ export const ja: typeof zhCN = {
     sub_prefs_system: "システムと外観",
     sub_prefs_network: "ネットワークとパス",
     sub_prefs_config: "設定ファイル",
-    topbar_brand_running_tip:
-        "クリックでローカルサービスを停止（{addr} · 稼働 {uptime}）",
-    topbar_brand_stopped_tip: "クリックでローカルサービスを開始",
     topbar_coachmark:
         "Kiseki アイコンを押すといつでもローカルサービスを起動・停止できます",
     topbar_coachmark_dismiss: "了解",
@@ -630,7 +627,9 @@ export const ja: typeof zhCN = {
         "スキップして、あとから「同期」で有効にすることもできます。",
 
     // Settings polish
-    field_reveal: "表示 / 非表示",
+    field_show: "表示",
+    field_hide: "非表示",
+    close_label: "閉じる",
     tag_expand_more: "+{count} ▾",
     tag_collapse: "閉じる ▴",
     bgm_test_short: "テスト",

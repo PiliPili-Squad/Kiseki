@@ -113,7 +113,6 @@ interface SyncConfigFlags {
     trakt_token_present?: boolean;
 }
 
-const BGM_SEARCH_PREFIX = "https://bgm.tv/subject_search/";
 const PAGE_STEP = 30;
 export const HOME_CURTAIN_KEY = "kiseki-home-curtain";
 const MAX_TODAY_TICKS = 30;
@@ -268,17 +267,6 @@ function recordAllAlreadyWatched(rec: SyncRecord): boolean {
         actionable.length > 0 &&
         actionable.every((r) => r.outcome.kind === "already_watched")
     );
-}
-
-function decodeSearchUrl(url: string): string {
-    if (!url.startsWith(BGM_SEARCH_PREFIX)) return url;
-    try {
-        return (
-            BGM_SEARCH_PREFIX + decodeURIComponent(url.slice(BGM_SEARCH_PREFIX.length))
-        );
-    } catch {
-        return url;
-    }
 }
 
 /** Pick the primary watched Bangumi item when multiple subjects exist. */
@@ -1989,9 +1977,15 @@ export default function Overview({
                                                     : t("ov_recent_sync_extra_items", {
                                                           count: String(extraBgm.length),
                                                       });
+                                            const backfillHoverRows = drawerEntries.slice(
+                                                0,
+                                                6,
+                                            );
+                                            const hiddenBackfillCount =
+                                                drawerEntries.length -
+                                                backfillHoverRows.length;
                                             const backfillHoverTip =
-                                                drawerEntries
-                                                    .slice(0, 6)
+                                                (backfillHoverRows
                                                     .map((e) =>
                                                         e.eps
                                                             ? `${platformLabel(e.platform)}: ${e.name} ${e.eps}`
@@ -2001,7 +1995,10 @@ export default function Overview({
                                                                       : ""
                                                               }`,
                                                     )
-                                                    .join("\n") || backfillLabel;
+                                                    .join("\n") || backfillLabel) +
+                                                (hiddenBackfillCount > 0
+                                                    ? `\n… +${hiddenBackfillCount}`
+                                                    : "");
 
                                             const diagEligible =
                                                 !isLocalOnly &&
@@ -2240,7 +2237,12 @@ export default function Overview({
                                                                         ) {
                                                                             const searchTip =
                                                                                 o.search_url
-                                                                                    ? `${t("ov_search_in_bgm", { title: baseTitle })}\n${decodeSearchUrl(o.search_url)}`
+                                                                                    ? t(
+                                                                                          "ov_search_in_bgm",
+                                                                                          {
+                                                                                              title: baseTitle,
+                                                                                          },
+                                                                                      )
                                                                                     : undefined;
                                                                             return (
                                                                                 <span
@@ -2277,9 +2279,12 @@ export default function Overview({
                                                                                             <button
                                                                                                 type="button"
                                                                                                 className="cap-search-btn"
-                                                                                                data-tip={
-                                                                                                    o.url
-                                                                                                }
+                                                                                                data-tip={t(
+                                                                                                    "ov_node_open_tip",
+                                                                                                    {
+                                                                                                        server: pLabel,
+                                                                                                    },
+                                                                                                )}
                                                                                                 onClick={() =>
                                                                                                     void handleOpenUrl(
                                                                                                         o.url as string,
@@ -2341,8 +2346,11 @@ export default function Overview({
                                                                                         <button
                                                                                             type="button"
                                                                                             className="cap-search-btn"
-                                                                                            data-tip={decodeSearchUrl(
-                                                                                                linkTarget,
+                                                                                            data-tip={t(
+                                                                                                "ov_node_open_tip",
+                                                                                                {
+                                                                                                    server: pLabel,
+                                                                                                },
                                                                                             )}
                                                                                             onClick={() =>
                                                                                                 void handleOpenUrl(
@@ -2729,6 +2737,9 @@ export default function Overview({
                                                                                                     entry.key
                                                                                                 }
                                                                                                 className="bf-subrow is-static"
+                                                                                                tabIndex={
+                                                                                                    0
+                                                                                                }
                                                                                                 data-tip={
                                                                                                     entry.tip ||
                                                                                                     rowLabel
@@ -2752,9 +2763,15 @@ export default function Overview({
                                                                                                 className="bf-subrow bf-subrow-dual"
                                                                                                 data-tip={
                                                                                                     entry.tip ||
-                                                                                                    (entry.searchUrl
-                                                                                                        ? decodeSearchUrl(
-                                                                                                              entry.searchUrl,
+                                                                                                    (entry.url ||
+                                                                                                    entry.searchUrl
+                                                                                                        ? t(
+                                                                                                              "ov_node_open_tip",
+                                                                                                              {
+                                                                                                                  server: platformLabel(
+                                                                                                                      entry.platform,
+                                                                                                                  ),
+                                                                                                              },
                                                                                                           )
                                                                                                         : rowLabel)
                                                                                                 }
@@ -2809,10 +2826,15 @@ export default function Overview({
                                                                                             className="bf-subrow"
                                                                                             data-tip={
                                                                                                 entry.tip ||
-                                                                                                entry.url ||
-                                                                                                (entry.searchUrl
-                                                                                                    ? decodeSearchUrl(
-                                                                                                          entry.searchUrl,
+                                                                                                (entry.url ||
+                                                                                                entry.searchUrl
+                                                                                                    ? t(
+                                                                                                          "ov_node_open_tip",
+                                                                                                          {
+                                                                                                              server: platformLabel(
+                                                                                                                  entry.platform,
+                                                                                                              ),
+                                                                                                          },
                                                                                                       )
                                                                                                     : rowLabel)
                                                                                             }
