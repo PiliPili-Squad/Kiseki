@@ -102,9 +102,14 @@ function makeRecord(id = 101): SyncRecordFixture {
 let syncHoldNext = false;
 let syncGate: (() => void) | null = null;
 
-function setupInvoke(records: SyncRecordFixture[]) {
+function setupInvoke(records: SyncRecordFixture[], opts: { todayTotal?: number } = {}) {
     syncHoldNext = false;
     syncGate = null;
+    const page = () => ({
+        total: records.length,
+        records,
+        ...(opts.todayTotal === undefined ? {} : { today_total: opts.todayTotal }),
+    });
     invokeMock.mockImplementation((command: string) => {
         if (command === "get_config") {
             return Promise.resolve({ bangumi_enabled: true, bangumi_access_token: "t" });
@@ -113,10 +118,10 @@ function setupInvoke(records: SyncRecordFixture[]) {
             if (syncHoldNext) {
                 syncHoldNext = false;
                 return new Promise((resolve) => {
-                    syncGate = () => resolve({ total: records.length, records });
+                    syncGate = () => resolve(page());
                 });
             }
-            return Promise.resolve({ total: records.length, records });
+            return Promise.resolve(page());
         }
         return Promise.resolve(null);
     });
@@ -346,6 +351,24 @@ describe("Overview notification timeline jump", () => {
                     ?.getAttribute("data-record-id"),
             ).toBe("3"),
         );
+        await unmount();
+    });
+
+    it("uses the backend today total for overflow beyond the first page", async () => {
+        localStorage.setItem(HOME_CURTAIN_KEY, "closed");
+        setupInvoke(
+            Array.from({ length: 30 }, (_, i) => makeRecord(i + 1)),
+            { todayTotal: 35 },
+        );
+        const apiRef: { current: JumpApi | null } = { current: null };
+
+        await mount(<Harness apiRef={apiRef} />);
+        await waitFor(() => expect(stage()?.classList.contains("is-closed")).toBe(true));
+        await waitFor(() => {
+            expect(container.querySelectorAll(".dtick").length).toBe(30);
+            expect(container.querySelector(".tick-more")?.textContent).toBe("+5");
+            expect(container.querySelector(".digest-count")?.textContent).toContain("35");
+        });
         await unmount();
     });
 

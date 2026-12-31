@@ -2573,7 +2573,11 @@ body.platform-unknown .right-area {
     position: relative;
     height: 100%;
     min-height: 0;
-    padding: 18px 24px 24px;
+    /* Keep the centered block above the absolutely pinned lift entry. On
+       short windows (min height 650) the old 24px bottom padding let the
+       today digest overlap the "View timeline" lift; reserve enough space
+       below 700px and keep the original 24px padding on tall windows. */
+    padding: 18px 24px max(24px, calc(742px - 100vh));
 }
 
 .curtain-lift {
@@ -3016,9 +3020,9 @@ body.platform-unknown .right-area {
 }
 
 /* Opaque top mask so scrolled page content cannot show through the
-   frameless drag/window-control strip in sidebar mode. Sticky inside the
-   scroll container so it stays over content while scrolling, and sits below
-   window controls (z 30) and the home curtain pull (z 9 below). */
+   frameless drag/window-control strip in sidebar mode. Fixed over the
+   scroll container, sits below window controls (z 30) and the home curtain
+   pull (z 25 below). */
 .console-top-mask {
     display: none;
 }

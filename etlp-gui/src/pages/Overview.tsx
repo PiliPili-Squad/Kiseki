@@ -69,6 +69,14 @@ interface SyncPlatformResult {
 interface RecentSyncsPage {
     total: number;
     records: SyncRecord[];
+    today_total?: number;
+}
+
+/** Local midnight in Unix milliseconds, matching the backend day cutoff. */
+function startOfTodayMs(): number {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
 }
 
 interface PlaybackMeta {
@@ -490,16 +498,18 @@ interface DrawerEntry {
 function DayRail({
     expanded,
     staticMotion,
+    active,
 }: {
     expanded: Record<number, boolean>;
     staticMotion: boolean;
+    active: boolean;
 }) {
     const railRef = useRef<HTMLSpanElement>(null);
 
     useLayoutEffect(() => {
         const rail = railRef.current;
         const container = rail?.parentElement;
-        if (!rail || !container) return;
+        if (!rail || !container || !active) return;
 
         let raf = 0;
 
@@ -554,7 +564,7 @@ function DayRail({
             ro?.disconnect();
             window.removeEventListener("resize", measure);
         };
-    }, [expanded, staticMotion]);
+    }, [expanded, staticMotion, active]);
 
     return <span ref={railRef} className="trail-rail" aria-hidden="true" />;
 }
@@ -577,6 +587,7 @@ export default function Overview({
     const documentVisible = useDocumentVisible();
     const [recentSyncs, setRecentSyncs] = useState<SyncRecord[]>([]);
     const [totalSyncs, setTotalSyncs] = useState(0);
+    const [todayTotal, setTodayTotal] = useState<number | null>(null);
     const [syncConfigured, setSyncConfigured] = useState(false);
     const [initialLoaded, setInitialLoaded] = useState(false);
     const [expanded, setExpanded] = useState<Record<number, boolean>>({});
@@ -1173,8 +1184,10 @@ export default function Overview({
             const page = await invoke<RecentSyncsPage>("get_recent_syncs_page", {
                 offset: 0,
                 limit: visibleCountRef.current,
+                cutoff: startOfTodayMs(),
             });
             if (epoch !== syncsEpochRef.current) return "stale";
+            setTodayTotal(typeof page.today_total === "number" ? page.today_total : null);
             const hasRecords = page.records.length > 0;
             const sig = `${page.total}|${syncsSignature(page.records)}`;
             if (sig === syncsSigRef.current) return hasRecords ? "ok" : "empty";
@@ -1303,6 +1316,7 @@ export default function Overview({
             visibleCountRef.current = PAGE_STEP;
             setRecentSyncs([]);
             setTotalSyncs(0);
+            setTodayTotal(null);
         } catch (e) {
             addToast(`${t("ov_recent_sync_clear_failed")}: ${String(e)}`, true);
         }
@@ -1316,8 +1330,10 @@ export default function Overview({
             const page = await invoke<RecentSyncsPage>("get_recent_syncs_page", {
                 offset: 0,
                 limit: nextLimit,
+                cutoff: startOfTodayMs(),
             });
             if (epoch !== syncsEpochRef.current) return;
+            setTodayTotal(typeof page.today_total === "number" ? page.today_total : null);
             syncsEpochRef.current += 1;
             visibleCountRef.current = nextLimit;
             syncsSigRef.current = `${page.total}|${syncsSignature(page.records)}`;
@@ -1408,8 +1424,14 @@ export default function Overview({
     }, [visibleRecords]);
     // Keep the quiet digest bounded: show the newest ticks and summarize the
     // rest as "+N" so a busy day cannot push the count/failure jump off-row.
+    // The count comes from the backend day aggregate when available so a busy
+    // day still shows a truthful total on the first 30-record page.
+    const digestTodayTotal = Math.max(
+        todayRecords.length,
+        todayTotal ?? todayRecords.length,
+    );
     const todayTickRecords = todayRecords.slice(0, MAX_TODAY_TICKS);
-    const hiddenTodayTicks = todayRecords.length - todayTickRecords.length;
+    const hiddenTodayTicks = Math.max(0, digestTodayTotal - todayTickRecords.length);
 
     const todayFailures = useMemo(
         () => todayRecords.filter(recordHasFailure),
@@ -1589,7 +1611,7 @@ export default function Overview({
                             </span>
                         )}
                         <span className="digest-count">
-                            {t("ov_day_count", { count: todayRecords.length })}
+                            {t("ov_day_count", { count: digestTodayTotal })}
                         </span>
                         {todayFailures.length > 0 && (
                             <button
@@ -1722,6 +1744,7 @@ export default function Overview({
                                         <DayRail
                                             expanded={expanded}
                                             staticMotion={staticMotion}
+                                            active={isOpen}
                                         />
                                         {group.records.map((rec) => {
                                             const tone = recordTone(rec);

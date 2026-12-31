@@ -826,41 +826,56 @@ impl GuiState {
 pub struct RecentSyncsPage {
     pub total: usize,
     pub records: Vec<etlp_server::SyncRecord>,
+    /// Number of records in the in-memory history at/after `day_cutoff`.
+    pub today_total: usize,
 }
 
 /// Build a page of recent sync records (newest first) from the in-memory
-/// buffer. `limit == 0` yields an empty page.
+/// buffer. `limit == 0` yields an empty page. `today_total` counts every
+/// buffered record with `timestamp_ms >= day_cutoff`, independent of the
+/// requested page window, so the home digest can show a truthful total even
+/// when the first page only loads the newest records.
 fn recent_syncs_page_from(
     history: &Mutex<VecDeque<etlp_server::SyncRecord>>,
     offset: usize,
     limit: usize,
+    cutoff: u64,
 ) -> RecentSyncsPage {
     history
         .lock()
         .map(|buf| {
             let total = buf.len();
+            let today_total =
+                buf.iter().filter(|rec| rec.timestamp_ms >= cutoff).count();
             let records = if limit == 0 {
                 Vec::new()
             } else {
                 buf.iter().skip(offset).take(limit).cloned().collect()
             };
-            RecentSyncsPage { total, records }
+            RecentSyncsPage {
+                total,
+                records,
+                today_total,
+            }
         })
         .unwrap_or(RecentSyncsPage {
             total: 0,
             records: Vec::new(),
+            today_total: 0,
         })
 }
 
 /// Return a page of recent actionable sync records (newest first) from
 /// in-memory state without cloning unlimited history on every poll.
+/// `cutoff` is the caller's local midnight in Unix milliseconds.
 #[tauri::command]
 pub fn get_recent_syncs_page(
     state: State<'_, GuiState>,
     offset: usize,
     limit: usize,
+    cutoff: u64,
 ) -> RecentSyncsPage {
-    recent_syncs_page_from(&state.sync_history, offset, limit)
+    recent_syncs_page_from(&state.sync_history, offset, limit, cutoff)
 }
 
 /// Clear all in-memory recent sync records and remove the persisted file.
@@ -11120,12 +11135,16 @@ mod tests {
                 buf.push_back(simple_record(id));
             }
         }
-        let page = super::recent_syncs_page_from(&history, 1, 1);
+        let page =
+            super::recent_syncs_page_from(&history, 1, 1, 1_700_000_000_002);
         assert_eq!(page.total, 3);
+        assert_eq!(page.today_total, 2);
         assert_eq!(page.records.len(), 1);
         assert_eq!(page.records.first().map(|r| r.id), Some(2));
-        let empty = super::recent_syncs_page_from(&history, 0, 0);
+        let empty =
+            super::recent_syncs_page_from(&history, 0, 0, 1_700_000_000_000);
         assert_eq!(empty.total, 3);
+        assert_eq!(empty.today_total, 3);
         assert!(empty.records.is_empty());
 
         let state = super::GuiState::new_for_test();

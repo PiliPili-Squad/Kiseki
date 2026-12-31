@@ -1410,9 +1410,14 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     }, [section, activeSub, display.uiStyle, display.fontSize, display.lang, syncSub]);
 
     useEffect(() => {
+        let raf = 0;
         const handler = () => {
-            syncNav();
-            syncSub();
+            if (raf !== 0) return;
+            raf = window.requestAnimationFrame(() => {
+                raf = 0;
+                syncNav();
+                syncSub();
+            });
         };
         const obs = new ResizeObserver(handler);
         if (navShellRef.current) obs.observe(navShellRef.current);
@@ -1424,6 +1429,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         });
         return () => {
             cancelled = true;
+            if (raf !== 0) window.cancelAnimationFrame(raf);
             obs.disconnect();
             window.removeEventListener("resize", handler);
         };
@@ -1514,16 +1520,17 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     }, []);
 
     // Sidebar-mode top drag strip implemented through viewport events instead
-    // of a blocking overlay. Only the top 28px of the main viewport is a
-    // window-drag surface: buttons and the centered curtain pull handle keep
-    // their own gestures; the dial/ticks and the rest of the page stay
-    // clickable. The curtain itself no longer swallows the strip on Home.
+    // of a blocking overlay. The top 52px of the main viewport matches the
+    // opaque console top mask (same reserved titlebar strip as topbar mode):
+    // buttons and the centered curtain pull handle keep their own gestures;
+    // the dial/ticks and the rest of the page stay clickable. The curtain
+    // itself no longer swallows the strip on Home.
     const isShellDragZone = useCallback(
         (event: MouseEvent<HTMLElement>): boolean => {
             if (display.navLayout !== "console") return false;
             const rect = event.currentTarget.getBoundingClientRect();
             const offsetY = event.clientY - rect.top;
-            if (offsetY > 28) return false;
+            if (offsetY > 52) return false;
             const target = event.target as HTMLElement | null;
             if (
                 target?.closest(
