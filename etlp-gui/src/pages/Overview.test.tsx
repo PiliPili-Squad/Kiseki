@@ -1,0 +1,385 @@
+import { act, useEffect, useRef, useState, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { invokeMock, openUrlMock } = vi.hoisted(() => ({
+    invokeMock: vi.fn(),
+    openUrlMock: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: openUrlMock }));
+
+import Overview from "./Overview";
+
+const HOME_CURTAIN_KEY = "kiseki-home-curtain";
+
+class ResizeObserverStub {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+}
+
+const noop = () => {};
+
+interface JumpApi {
+    jump: () => void;
+}
+
+let consumedSeqs: number[] = [];
+
+type SyncRecordFixture = Record<string, unknown>;
+
+function makeLocalOnlyRecord(id = 202): SyncRecordFixture {
+    return {
+        id,
+        timestamp_ms: Date.now(),
+        title: "本地-only 影片",
+        series_title: "本地-only 影片",
+        season_label: null,
+        watched_summary: "",
+        backfill_count: 0,
+        is_movie: true,
+        results: [],
+        playback: { server: "jellyfin", web_url: null },
+    };
+}
+
+function makeFailedRecord(id: number): SyncRecordFixture {
+    return {
+        id,
+        timestamp_ms: Date.now(),
+        title: `失败番剧 ${id}`,
+        series_title: `失败番剧 ${id}`,
+        season_label: "S1",
+        watched_summary: "E1",
+        backfill_count: 0,
+        is_movie: false,
+        results: [
+            {
+                platform: "trakt",
+                outcome: {
+                    kind: "failed",
+                    target_title: `失败番剧 ${id}`,
+                    reason: "unmatched",
+                    url: null,
+                },
+            },
+        ],
+        playback: null,
+    };
+}
+
+function makeRecord(id = 101): SyncRecordFixture {
+    return {
+        id,
+        timestamp_ms: Date.now(),
+        title: "测试番剧",
+        series_title: "测试番剧",
+        season_label: "S1",
+        watched_summary: "E1",
+        backfill_count: 0,
+        is_movie: false,
+        results: [
+            {
+                platform: "bangumi",
+                outcome: {
+                    kind: "succeeded",
+                    target_title: "测试番剧",
+                    current_summary: "E1",
+                    backfill_summary: "",
+                    backfill_count: 0,
+                    backfill_single_segment: true,
+                    episodes_summary: "E1",
+                    url: null,
+                },
+            },
+        ],
+        playback: null,
+    };
+}
+
+let syncHoldNext = false;
+let syncGate: (() => void) | null = null;
+
+function setupInvoke(records: SyncRecordFixture[]) {
+    syncHoldNext = false;
+    syncGate = null;
+    invokeMock.mockImplementation((command: string) => {
+        if (command === "get_config") {
+            return Promise.resolve({ bangumi_enabled: true, bangumi_access_token: "t" });
+        }
+        if (command === "get_recent_syncs_page") {
+            if (syncHoldNext) {
+                syncHoldNext = false;
+                return new Promise((resolve) => {
+                    syncGate = () => resolve({ total: records.length, records });
+                });
+            }
+            return Promise.resolve({ total: records.length, records });
+        }
+        return Promise.resolve(null);
+    });
+    return () => {
+        if (syncGate) {
+            const release = syncGate;
+            syncGate = null;
+            release();
+        }
+    };
+}
+
+function Harness({
+    apiRef,
+    staticMotion = false,
+    initialJump = null,
+}: {
+    apiRef: { current: JumpApi | null };
+    staticMotion?: boolean;
+    initialJump?: { seq: number } | null;
+}) {
+    const [jump, setJump] = useState<{ seq: number } | null>(initialJump ?? null);
+    const seqRef = useRef(initialJump?.seq ?? 0);
+    useEffect(() => {
+        apiRef.current = {
+            jump: () => setJump({ seq: ++seqRef.current }),
+        };
+    }, [apiRef]);
+    return (
+        <Overview
+            addToast={noop}
+            status={{ running: true, port: 58000, uptime_secs: 12 }}
+            staticMotion={staticMotion}
+            onOpenBangumiMapping={noop}
+            onOpenSync={noop}
+            onToggleService={noop}
+            pendingTimelineJump={jump}
+            onConsumeTimelineJump={(seq) => {
+                consumedSeqs.push(seq);
+                setJump((prev) => (prev && prev.seq === seq ? null : prev));
+            }}
+        />
+    );
+}
+
+let container: HTMLDivElement;
+let root: Root;
+
+async function mount(node: ReactNode) {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+        root.render(node);
+    });
+}
+
+async function unmount() {
+    await act(async () => {
+        root.unmount();
+    });
+    container.remove();
+}
+
+async function waitFor(check: () => void, timeout = 2000) {
+    const start = Date.now();
+    let lastError: unknown;
+    for (;;) {
+        try {
+            check();
+            return;
+        } catch (error) {
+            lastError = error;
+            if (Date.now() - start > timeout) throw lastError;
+            await act(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 15));
+            });
+        }
+    }
+}
+
+const stage = () => container.querySelector<HTMLElement>(".ov-stage");
+const trail = () => container.querySelector<HTMLElement>(".ov-trail");
+const curtain = () => container.querySelector<HTMLElement>(".ov-curtain");
+
+describe("Overview notification timeline jump", () => {
+    beforeEach(() => {
+        localStorage.clear();
+        consumedSeqs = [];
+        invokeMock.mockReset();
+        openUrlMock.mockReset();
+        Object.assign(globalThis, {
+            IS_REACT_ACT_ENVIRONMENT: true,
+            ResizeObserver: ResizeObserverStub,
+        });
+    });
+
+    it("animates the curtain open when a notification jump arrives on a mounted dial with a saved closed pref", async () => {
+        localStorage.setItem(HOME_CURTAIN_KEY, "closed");
+        const release = setupInvoke([makeRecord()]);
+        const apiRef: { current: JumpApi | null } = { current: null };
+
+        await mount(<Harness apiRef={apiRef} />);
+        await waitFor(() => {
+            expect(stage()?.classList.contains("is-closed")).toBe(true);
+            expect(trail()?.hasAttribute("inert")).toBe(true);
+            expect(trail()?.getAttribute("aria-hidden")).toBe("true");
+        });
+
+        // Hold the jump's refresh so we can prove the layout effect neither
+        // settles nor drags the curtain back while the jump is pending.
+        syncHoldNext = true;
+        await act(async () => {
+            apiRef.current?.jump();
+        });
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+        });
+        expect(stage()?.classList.contains("is-closed")).toBe(true);
+        expect(curtain()?.style.transition ?? "").not.toContain("420ms");
+        expect(curtain()?.style.transform ?? "").toMatch(/translate3d\([^,]+,\s*0%/);
+
+        await act(async () => {
+            release();
+            await Promise.resolve();
+        });
+        await waitFor(() => {
+            expect(stage()?.classList.contains("is-open")).toBe(true);
+            expect(trail()?.hasAttribute("inert")).toBe(false);
+            expect(trail()?.getAttribute("aria-hidden")).toBe("false");
+        });
+        expect(curtain()?.style.transition ?? "").toContain("420ms");
+        expect(curtain()?.style.transform ?? "").toContain("-100%");
+
+        // Consumed only after the 460ms transition window, then stays open.
+        expect(consumedSeqs).toEqual([]);
+        await waitFor(() => expect(consumedSeqs).toEqual([1]), 1500);
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 30));
+        });
+        expect(stage()?.classList.contains("is-open")).toBe(true);
+        expect(curtain()?.style.transform ?? "").toContain("-100%");
+        await unmount();
+    });
+
+    it("plays the curtain animation when Overview mounts fresh with a pending jump", async () => {
+        localStorage.setItem(HOME_CURTAIN_KEY, "closed");
+        setupInvoke([makeRecord()]);
+        const apiRef: { current: JumpApi | null } = { current: null };
+
+        await mount(<Harness apiRef={apiRef} initialJump={{ seq: 1 }} />);
+        await waitFor(() => {
+            expect(stage()?.classList.contains("is-open")).toBe(true);
+            expect(trail()?.hasAttribute("inert")).toBe(false);
+            expect(trail()?.getAttribute("aria-hidden")).toBe("false");
+        });
+        expect(curtain()?.style.transition ?? "").toContain("420ms");
+        expect(curtain()?.style.transform ?? "").toContain("-100%");
+        await waitFor(() => expect(consumedSeqs).toEqual([1]), 1500);
+        await unmount();
+    });
+
+    it("reveals immediately without a transition under static motion", async () => {
+        localStorage.setItem(HOME_CURTAIN_KEY, "closed");
+        setupInvoke([makeRecord()]);
+        const apiRef: { current: JumpApi | null } = { current: null };
+
+        await mount(<Harness apiRef={apiRef} staticMotion initialJump={{ seq: 1 }} />);
+        await waitFor(() => {
+            expect(stage()?.classList.contains("is-open")).toBe(true);
+            expect(curtain()?.style.transition).toBe("none");
+            expect(curtain()?.style.transform ?? "").toContain("-100%");
+        });
+        await waitFor(() => expect(consumedSeqs).toEqual([1]), 600);
+        await unmount();
+    });
+
+    it("scrolls to top and consumes immediately when the timeline is already open", async () => {
+        localStorage.setItem(HOME_CURTAIN_KEY, "open");
+        setupInvoke([makeRecord()]);
+        const apiRef: { current: JumpApi | null } = { current: null };
+
+        await mount(<Harness apiRef={apiRef} />);
+        await waitFor(() => expect(stage()?.classList.contains("is-open")).toBe(true));
+        await act(async () => {
+            apiRef.current?.jump();
+        });
+        await waitFor(() => expect(consumedSeqs).toEqual([1]), 600);
+        expect(curtain()?.style.transition).toBe("none");
+        expect(stage()?.classList.contains("is-open")).toBe(true);
+        await unmount();
+    });
+
+    it("renders the digest failure entry and cycles today's failed rows", async () => {
+        localStorage.setItem(HOME_CURTAIN_KEY, "closed");
+        setupInvoke([makeFailedRecord(1), makeRecord(2), makeFailedRecord(3)]);
+        const apiRef: { current: JumpApi | null } = { current: null };
+
+        await mount(<Harness apiRef={apiRef} />);
+        await waitFor(() => expect(stage()?.classList.contains("is-closed")).toBe(true));
+        await waitFor(() => {
+            const failBtn = container.querySelector<HTMLElement>(".digest-fail-btn");
+            expect(failBtn?.textContent).toContain("2 条失败");
+        });
+
+        // First failure entry click opens the curtain and flashes row 1.
+        await act(async () => {
+            container.querySelector<HTMLButtonElement>(".digest-fail-btn")?.click();
+        });
+        await waitFor(() => {
+            expect(stage()?.classList.contains("is-open")).toBe(true);
+            expect(
+                container
+                    .querySelector(".tl-row.is-flash")
+                    ?.getAttribute("data-record-id"),
+            ).toBe("1");
+        });
+
+        // Next failure click cycles to the second failed row.
+        await act(async () => {
+            container.querySelector<HTMLButtonElement>(".day-fail-btn")?.click();
+        });
+        await waitFor(() =>
+            expect(
+                container
+                    .querySelector(".tl-row.is-flash")
+                    ?.getAttribute("data-record-id"),
+            ).toBe("3"),
+        );
+        await unmount();
+    });
+
+    it("keeps non-link nodes keyboard focusable with the node tooltip trigger", async () => {
+        localStorage.setItem(HOME_CURTAIN_KEY, "open");
+        setupInvoke([makeLocalOnlyRecord()]);
+        const apiRef: { current: JumpApi | null } = { current: null };
+
+        await mount(<Harness apiRef={apiRef} />);
+        await waitFor(() => expect(stage()?.classList.contains("is-open")).toBe(true));
+        const node = container.querySelector<HTMLElement>(".tl-node-wrap");
+        expect(node).not.toBeNull();
+        expect(node?.getAttribute("tabindex")).toBe("0");
+        expect(node?.getAttribute("role")).toBe("img");
+        expect(node?.getAttribute("aria-label")).toContain("本地-only 影片");
+        expect(node?.getAttribute("data-tip")).toContain("本地-only 影片");
+        const row = container.querySelector<HTMLElement>(".tl-row");
+        expect(row?.hasAttribute("tabindex")).toBe(false);
+        const title = container.querySelector<HTMLElement>(".tl-title");
+        expect(title?.hasAttribute("data-tip")).toBe(false);
+        expect(title?.hasAttribute("tabindex")).toBe(false);
+        await unmount();
+    });
+
+    it("keeps the dial and consumes the intent when a refresh returns no records", async () => {
+        localStorage.setItem(HOME_CURTAIN_KEY, "closed");
+        setupInvoke([]);
+        const apiRef: { current: JumpApi | null } = { current: null };
+
+        await mount(<Harness apiRef={apiRef} initialJump={{ seq: 1 }} />);
+        await waitFor(() => expect(consumedSeqs).toEqual([1]), 1000);
+        expect(stage()?.classList.contains("is-closed")).toBe(true);
+        expect(stage()?.classList.contains("is-open")).toBe(false);
+        expect(curtain()?.style.transform ?? "").toMatch(/translate3d\([^,]+,\s*0%/);
+        await unmount();
+    });
+});
