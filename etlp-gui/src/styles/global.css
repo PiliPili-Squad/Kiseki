@@ -1657,6 +1657,12 @@ body.platform-unknown .right-area {
     border: 1px solid var(--line);
     border-radius: 5px;
 }
+/* CJK glyphs fill the em box, so at the same 11.5px as the mono episode
+   code they render ~10px tall vs the code's ~8px digits. 10px optically
+   matches the two halves (CJK ink ~9px) without shrinking standalone pills. */
+.ep-c-right {
+    font-size: 10px;
+}
 
 .ep-c-right:hover,
 .ep-c-right.open,
