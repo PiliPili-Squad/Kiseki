@@ -996,7 +996,7 @@ function TagListRow({
                 <button
                     type="button"
                     className="tag-remove"
-                    title={t("map_remove")}
+                    data-tip={t("map_remove")}
                     aria-label={`${t("map_remove")} ${tag}`}
                     onClick={() => onRemove(i)}
                 >
@@ -1073,7 +1073,7 @@ function TagListRow({
                                 <button
                                     type="button"
                                     className="tag-add-btn"
-                                    title={t("add")}
+                                    data-tip={t("add")}
                                     aria-label={t("add")}
                                     onClick={() => setAdding(true)}
                                 >
@@ -1187,7 +1187,7 @@ function TextareaRow({
                     <div className="row-control">
                         <span
                             className={`regex-status-pill ${dotClass}`}
-                            title={summaryText}
+                            data-tip={summaryText}
                         >
                             <span className="regex-status-dot" aria-hidden="true" />
                             <span>{summaryText}</span>
@@ -1424,7 +1424,7 @@ function AccentColorRow({
                             key={preset.id}
                             type="button"
                             className={`accent-dot${preset.hex === "" ? " is-mono" : ""}${active ? " active" : ""}`}
-                            title={label}
+                            data-tip={label}
                             aria-label={label}
                             aria-pressed={active}
                             style={
@@ -1436,7 +1436,7 @@ function AccentColorRow({
                 })}
                 <label
                     className={`accent-dot accent-wheel${isCustom ? " active" : ""}`}
-                    title={t("accent_custom")}
+                    data-tip={t("accent_custom")}
                     style={isCustom ? { background: normalized } : undefined}
                 >
                     <input
@@ -2736,6 +2736,46 @@ function SystemSection({
                     }
                 />
                 <SegmentedRow
+                    label={t("sys_nav_layout")}
+                    desc={t("sys_nav_layout_desc")}
+                    value={display.navLayout ?? "topbar"}
+                    options={[
+                        { value: "topbar", label: t("sys_nav_layout_topbar") },
+                        { value: "console", label: t("sys_nav_layout_console") },
+                    ]}
+                    onChange={(v) =>
+                        onDisplayChange({
+                            navLayout: v as DisplaySettings["navLayout"],
+                        })
+                    }
+                />
+                <ToggleRow
+                    label={t("sys_readability")}
+                    desc={t("sys_readability_desc")}
+                    checked={display.readabilityBoost ?? true}
+                    onChange={(v) => onDisplayChange({ readabilityBoost: v })}
+                />
+                <ToggleRow
+                    label={t("sys_air_depth")}
+                    desc={t("sys_air_depth_desc")}
+                    checked={display.airDepth ?? true}
+                    onChange={(v) => onDisplayChange({ airDepth: v })}
+                />
+                <SegmentedRow
+                    label={t("sys_platform_columns")}
+                    desc={t("sys_platform_columns_desc")}
+                    value={display.platformColumns ?? "compact"}
+                    options={[
+                        { value: "compact", label: t("sys_platform_columns_compact") },
+                        { value: "equal", label: t("sys_platform_columns_equal") },
+                    ]}
+                    onChange={(v) =>
+                        onDisplayChange({
+                            platformColumns: v as DisplaySettings["platformColumns"],
+                        })
+                    }
+                />
+                <SegmentedRow
                     label={t("sys_bg_atmos")}
                     desc={t("sys_bg_atmos_desc")}
                     value={display.bgAtmos ?? "none"}
@@ -3283,7 +3323,7 @@ function BangumiTokenRow({
                     <button
                         type="button"
                         className="token-reveal"
-                        title={t("field_reveal")}
+                        data-tip={t("field_reveal")}
                         aria-label={t("field_reveal")}
                         aria-pressed={reveal}
                         onClick={() => setReveal((v) => !v)}
@@ -3294,16 +3334,17 @@ function BangumiTokenRow({
                 <button type="button" className="btn" disabled={testing} onClick={onTest}>
                     {testing ? t("sync_testing") : t("bgm_test_short")}
                 </button>
-                <button
-                    type="button"
-                    className="btn btn-icon"
-                    title={t("sync_refresh")}
-                    aria-label={t("sync_refresh")}
-                    disabled={busy}
-                    onClick={onRefresh}
-                >
-                    <IconRefresh spinning={busy} />
-                </button>
+                <span className="tip-wrap" data-tip={t("sync_refresh")}>
+                    <button
+                        type="button"
+                        className="btn btn-icon"
+                        aria-label={t("sync_refresh")}
+                        disabled={busy}
+                        onClick={onRefresh}
+                    >
+                        <IconRefresh spinning={busy} />
+                    </button>
+                </span>
             </div>
         </div>
     );
@@ -3922,7 +3963,7 @@ function GroupedSubjectMap({
                                     {!isDefault && (
                                         <button
                                             className="map-group-delete"
-                                            title={t("map_group_delete")}
+                                            data-tip={t("map_group_delete")}
                                             onClick={(e) => {
                                                 e.stopPropagation();
                                                 handleDeleteGroup(groupName);
@@ -3971,7 +4012,8 @@ function GroupedSubjectMap({
                                                     </span>
                                                     <button
                                                         className="map-item-copy"
-                                                        title={t("map_copy")}
+                                                        data-tip={t("map_copy")}
+                                                        aria-label={t("map_copy")}
                                                         onClick={() =>
                                                             handleCopy(
                                                                 m,
@@ -4012,7 +4054,8 @@ function GroupedSubjectMap({
                                                     </button>
                                                     <button
                                                         className="map-item-remove"
-                                                        title={t("map_remove")}
+                                                        data-tip={t("map_remove")}
+                                                        aria-label={t("map_remove")}
                                                         onClick={() =>
                                                             handleRemove(groupName, idx)
                                                         }
@@ -4835,15 +4878,19 @@ function TraktSection({
                                 </button>
                             </>
                         ) : (
-                            <button
-                                type="button"
-                                className="btn btn-ink"
-                                title={t("trakt_not_connected_desc")}
-                                disabled={starting}
-                                onClick={() => void startLogin()}
+                            <span
+                                className="tip-wrap"
+                                data-tip={t("trakt_not_connected_desc")}
                             >
-                                {t("trakt_login")}
-                            </button>
+                                <button
+                                    type="button"
+                                    className="btn btn-ink"
+                                    disabled={starting}
+                                    onClick={() => void startLogin()}
+                                >
+                                    {t("trakt_login")}
+                                </button>
+                            </span>
                         )}
                     </div>
                 </div>
