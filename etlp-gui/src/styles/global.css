@@ -2353,6 +2353,7 @@ body.platform-unknown .right-area {
     flex: 1 1 auto;
     min-height: 0;
     overflow: hidden;
+    container-type: size;
 }
 
 /* Air depth (default on, toggleable): neutral top lift + faint lavender/rose
@@ -2573,11 +2574,35 @@ body.platform-unknown .right-area {
     position: relative;
     height: 100%;
     min-height: 0;
-    /* Keep the centered block above the absolutely pinned lift entry. On
-       short windows (min height 650) the old 24px bottom padding let the
-       today digest overlap the "View timeline" lift; reserve enough space
-       below 700px and keep the original 24px padding on tall windows. */
-    padding: 18px 24px max(24px, calc(742px - 100vh));
+    /* Keep the centered block above the absolutely pinned lift entry. Use the
+       real stage height (container query units) so a topbar and/or update
+       banner shrinking the stage is accounted for, not just the window height. */
+    padding: 18px 24px max(24px, calc(692px - 100cqh));
+}
+
+/* Never let a tight container squeeze the dial/title/subcopy: they keep their
+   intrinsic size; the container query below compresses spacing instead. */
+.ov-curtain .empty-state > * {
+    flex-shrink: 0;
+}
+
+@container (max-height: 580px) {
+    .ov-curtain .empty-state {
+        gap: 5px;
+        padding: 10px 24px 112px;
+    }
+
+    .ov-curtain .empty-sub {
+        min-height: 1.6em;
+    }
+
+    .ov-curtain .empty-arch-strip {
+        margin-top: 4px;
+    }
+
+    .ov-curtain .dial-hero {
+        margin-bottom: 0;
+    }
 }
 
 .curtain-lift {

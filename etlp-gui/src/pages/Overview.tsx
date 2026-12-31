@@ -588,6 +588,7 @@ export default function Overview({
     const [recentSyncs, setRecentSyncs] = useState<SyncRecord[]>([]);
     const [totalSyncs, setTotalSyncs] = useState(0);
     const [todayTotal, setTodayTotal] = useState<number | null>(null);
+    const [todayCutoff, setTodayCutoff] = useState<number>(() => startOfTodayMs());
     const [syncConfigured, setSyncConfigured] = useState(false);
     const [initialLoaded, setInitialLoaded] = useState(false);
     const [expanded, setExpanded] = useState<Record<number, boolean>>({});
@@ -1181,12 +1182,14 @@ export default function Overview({
     > => {
         const epoch = syncsEpochRef.current;
         try {
+            const cutoff = startOfTodayMs();
             const page = await invoke<RecentSyncsPage>("get_recent_syncs_page", {
                 offset: 0,
                 limit: visibleCountRef.current,
-                cutoff: startOfTodayMs(),
+                cutoff,
             });
             if (epoch !== syncsEpochRef.current) return "stale";
+            setTodayCutoff(cutoff);
             setTodayTotal(typeof page.today_total === "number" ? page.today_total : null);
             const hasRecords = page.records.length > 0;
             const sig = `${page.total}|${syncsSignature(page.records)}`;
@@ -1317,6 +1320,7 @@ export default function Overview({
             setRecentSyncs([]);
             setTotalSyncs(0);
             setTodayTotal(null);
+            setTodayCutoff(startOfTodayMs());
         } catch (e) {
             addToast(`${t("ov_recent_sync_clear_failed")}: ${String(e)}`, true);
         }
@@ -1327,12 +1331,14 @@ export default function Overview({
         syncsEpochRef.current += 1;
         const epoch = syncsEpochRef.current;
         try {
+            const cutoff = startOfTodayMs();
             const page = await invoke<RecentSyncsPage>("get_recent_syncs_page", {
                 offset: 0,
                 limit: nextLimit,
-                cutoff: startOfTodayMs(),
+                cutoff,
             });
             if (epoch !== syncsEpochRef.current) return;
+            setTodayCutoff(cutoff);
             setTodayTotal(typeof page.today_total === "number" ? page.today_total : null);
             syncsEpochRef.current += 1;
             visibleCountRef.current = nextLimit;
@@ -1417,11 +1423,11 @@ export default function Overview({
     }, [visibleRecords, t, locale]);
 
     const todayRecords = useMemo(() => {
-        const today = new Date();
+        const today = new Date(todayCutoff);
         return visibleRecords.filter((rec) =>
             isSameDay(new Date(rec.timestamp_ms), today),
         );
-    }, [visibleRecords]);
+    }, [visibleRecords, todayCutoff]);
     // Keep the quiet digest bounded: show the newest ticks and summarize the
     // rest as "+N" so a busy day cannot push the count/failure jump off-row.
     // The count comes from the backend day aggregate when available so a busy
@@ -1744,7 +1750,7 @@ export default function Overview({
                                         <DayRail
                                             expanded={expanded}
                                             staticMotion={staticMotion}
-                                            active={isOpen}
+                                            active={isOpen || curtainDragging}
                                         />
                                         {group.records.map((rec) => {
                                             const tone = recordTone(rec);
