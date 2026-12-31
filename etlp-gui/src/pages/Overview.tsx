@@ -1713,7 +1713,7 @@ export default function Overview({
             >
                 <div className="canvas">
                     <div className="view-enter">
-                        {dayGroups.map((group) => {
+                        {dayGroups.map((group, groupIdx) => {
                             const groupFailures = group.records.filter(recordHasFailure);
                             return (
                                 <div className="day-block" key={group.key}>
@@ -1756,6 +1756,24 @@ export default function Overview({
                                                 )}
                                             </span>
                                         </div>
+                                        {groupIdx === 0 && (
+                                            <button
+                                                type="button"
+                                                className={`btn-text dim tl-clear-btn${
+                                                    confirmClearSyncs ? " btn-danger" : ""
+                                                }`}
+                                                onClick={handleClearSyncsClick}
+                                                onBlur={() => {
+                                                    if (confirmClearSyncs) {
+                                                        resetConfirmClearSyncs();
+                                                    }
+                                                }}
+                                            >
+                                                {confirmClearSyncs
+                                                    ? t("logs_clear_confirm")
+                                                    : t("ov_recent_sync_clear")}
+                                            </button>
+                                        )}
                                     </div>
 
                                     <div className="day-rows">
@@ -2898,25 +2916,6 @@ export default function Overview({
                                     onClick={() => void handleLoadMore()}
                                 >
                                     {`${t("ov_load_more")} (${totalSyncs - recentSyncs.length})`}
-                                </button>
-                            </div>
-                        )}
-
-                        {recentSyncs.length > 0 && (
-                            <div className="tl-clear-row">
-                                <button
-                                    type="button"
-                                    className={`btn-text dim tl-clear-btn${
-                                        confirmClearSyncs ? " btn-danger" : ""
-                                    }`}
-                                    onClick={handleClearSyncsClick}
-                                    onBlur={() => {
-                                        if (confirmClearSyncs) resetConfirmClearSyncs();
-                                    }}
-                                >
-                                    {confirmClearSyncs
-                                        ? t("logs_clear_confirm")
-                                        : t("ov_recent_sync_clear")}
                                 </button>
                             </div>
                         )}

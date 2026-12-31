@@ -2270,6 +2270,18 @@ body.platform-unknown .right-area {
     flex-shrink: 0;
 }
 
+/* Invisible expanded hit target: 16px wide and reaching 10px below the
+   baseline so hovering/clicking around a tick snaps to it without aiming at
+   the 2px bar itself. The visual bar geometry stays unchanged. */
+.dtick::before {
+    content: "";
+    position: absolute;
+    left: -3px;
+    right: -3px;
+    top: -4px;
+    bottom: -10px;
+}
+
 .tick-bar {
     display: block;
     width: 2px;
@@ -2657,13 +2669,6 @@ body.platform-unknown .right-area {
     .ov-curtain .dial-hero {
         margin-bottom: 0;
     }
-}
-
-/* Compact, quiet footer for destructive timeline actions. */
-.tl-clear-row {
-    display: flex;
-    justify-content: center;
-    padding: 4px 0 10px;
 }
 
 .btn-text.dim.tl-clear-btn.btn-danger {
