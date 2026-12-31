@@ -2251,9 +2251,6 @@ body.platform-unknown .right-area {
 .tick-track {
     display: inline-flex;
     align-items: flex-end;
-    /* 6px gap fits the ±3px hit-area extension: adjacent 16px hit targets
-       meet at the midpoint instead of overlapping and stealing clicks. */
-    gap: 6px;
     height: 16px;
     padding: 0 1px 1px;
     border-bottom: 1px solid var(--line);
@@ -2273,16 +2270,16 @@ body.platform-unknown .right-area {
     flex-shrink: 0;
 }
 
-/* Invisible expanded hit target: 16px wide and reaching 10px below the
-   baseline so hovering/clicking around a tick snaps to it without aiming at
-   the 2px bar itself. The visual bar geometry stays unchanged. */
+/* Invisible vertical hit target: keep the original 10px tick pitch and extend
+   upward/downward so hovering/clicking near the bar snaps to its own tick
+   without overlapping adjacent cells or changing visual spacing. */
 .dtick::before {
     content: "";
     position: absolute;
-    left: -3px;
-    right: -3px;
-    top: -4px;
-    bottom: -10px;
+    left: 0;
+    right: 0;
+    top: -6px;
+    bottom: -12px;
 }
 
 .tick-bar {
