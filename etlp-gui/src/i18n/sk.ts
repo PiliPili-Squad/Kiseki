@@ -21,7 +21,7 @@ export const sk: typeof zhCN = {
     ov_recent_sync_multi_bgm: "{count} položiek Bangumi",
     ov_recent_sync_movie: "Film",
     ov_recent_sync_backfill_eps: "Doplnené {range}",
-    ov_recent_sync_plus_eps: "+{count} ep.",
+    ov_recent_sync_plus_eps: "Doplnené {count} ep.",
     sys_notifications: "Notifikácie",
     sys_sync_notify_mode: "Notifikácie výsledkov synchronizácie",
     sys_sync_notify_mode_desc:

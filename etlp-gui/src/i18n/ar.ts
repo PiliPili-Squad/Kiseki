@@ -21,7 +21,7 @@ export const ar: typeof zhCN = {
     ov_recent_sync_multi_bgm: "{count} عناصر Bangumi",
     ov_recent_sync_movie: "فيلم",
     ov_recent_sync_backfill_eps: "مزامنة السجل {range}",
-    ov_recent_sync_plus_eps: "+{count} حلقات",
+    ov_recent_sync_plus_eps: "مزامنة السجل {count} حلقة",
     sys_notifications: "الإشعارات",
     sys_sync_notify_mode: "إشعارات نتائج المزامنة",
     sys_sync_notify_mode_desc:

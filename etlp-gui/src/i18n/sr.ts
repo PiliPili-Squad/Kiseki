@@ -21,7 +21,7 @@ export const sr: typeof zhCN = {
     ov_recent_sync_multi_bgm: "{count} Bangumi stavki",
     ov_recent_sync_movie: "Film",
     ov_recent_sync_backfill_eps: "Допуњено {range}",
-    ov_recent_sync_plus_eps: "+{count} ep.",
+    ov_recent_sync_plus_eps: "Допуњено {count} ep.",
     sys_notifications: "Obaveštenja",
     sys_sync_notify_mode: "Obaveštenja o rezultatu sinhronizacije",
     sys_sync_notify_mode_desc:

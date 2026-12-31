@@ -14,7 +14,7 @@ export const zhTW: typeof zhCN = {
     ov_recent_sync_multi_bgm: "命中 {count} 個 Bangumi 條目",
     ov_recent_sync_movie: "電影",
     ov_recent_sync_backfill_eps: "回補 {range}",
-    ov_recent_sync_plus_eps: "+{count} 集",
+    ov_recent_sync_plus_eps: "回補 {count} 集",
     sys_notifications: "通知",
     sys_sync_notify_mode: "同步結果通知",
     sys_sync_notify_mode_desc:

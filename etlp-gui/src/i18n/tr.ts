@@ -21,7 +21,7 @@ export const tr: typeof zhCN = {
     ov_recent_sync_multi_bgm: "{count} Bangumi kaydı",
     ov_recent_sync_movie: "Film",
     ov_recent_sync_backfill_eps: "Tamamlanan {range}",
-    ov_recent_sync_plus_eps: "+{count} böl.",
+    ov_recent_sync_plus_eps: "Tamamlanan {count} böl.",
     sys_notifications: "Bildirimler",
     sys_sync_notify_mode: "Eşitleme Sonucu Bildirimleri",
     sys_sync_notify_mode_desc:

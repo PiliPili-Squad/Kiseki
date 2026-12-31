@@ -1459,7 +1459,9 @@ export default function Overview({
                                         const epsText = rec.is_movie
                                             ? ""
                                             : rawBf
-                                              ? `+${rawBf}`
+                                              ? t("ov_recent_sync_backfill_eps", {
+                                                    range: rawBf,
+                                                })
                                               : o.backfill_count > 0
                                                 ? t("ov_recent_sync_plus_eps", {
                                                       count: String(o.backfill_count),

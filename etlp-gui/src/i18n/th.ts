@@ -21,7 +21,7 @@ export const th: typeof zhCN = {
     ov_recent_sync_multi_bgm: "{count} รายการ Bangumi",
     ov_recent_sync_movie: "ภาพยนตร์",
     ov_recent_sync_backfill_eps: "ซิงค์ย้อนหลัง {range}",
-    ov_recent_sync_plus_eps: "+{count} ตอน",
+    ov_recent_sync_plus_eps: "ซิงค์ย้อนหลัง {count} ตอน",
     sys_notifications: "การแจ้งเตือน",
     sys_sync_notify_mode: "การแจ้งเตือนผลการซิงค์",
     sys_sync_notify_mode_desc:

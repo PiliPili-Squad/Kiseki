@@ -22,7 +22,7 @@ export const it: typeof zhCN = {
     ov_recent_sync_multi_bgm: "{count} schede Bangumi",
     ov_recent_sync_movie: "Film",
     ov_recent_sync_backfill_eps: "Recuperati {range}",
-    ov_recent_sync_plus_eps: "+{count} ep.",
+    ov_recent_sync_plus_eps: "Recuperati {count} ep.",
     sys_notifications: "Notifiche",
     sys_sync_notify_mode: "Notifiche dei risultati di sincronizzazione",
     sys_sync_notify_mode_desc:

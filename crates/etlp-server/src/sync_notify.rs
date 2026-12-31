@@ -771,8 +771,14 @@ pub fn format_episode_ranges(indices: &[i64]) -> String {
     segments.join(", ")
 }
 
-/// Format the backfill segment list for Overview details, truncating only when
-/// there are more than 3 segments AND the truncated form is strictly shorter.
+/// Maximum length of a full backfill segment list kept in Overview details.
+/// Longer lists (including long multi-episode ranges) collapse to
+/// `first-segment 等 N 集` so the platform row never squeezes the left title.
+const MAX_FULL_BACKFILL_CHARS: usize = 28;
+
+/// Format the backfill segment list for Overview details, truncating when there
+/// are more than 6 segments OR the full text exceeds 28 characters AND the
+/// truncated form is strictly shorter.
 fn format_backfill_part(backfilled: &[i64]) -> (String, usize, bool) {
     let (segments, total) = episode_range_segments(backfilled);
     if segments.is_empty() {
@@ -780,7 +786,7 @@ fn format_backfill_part(backfilled: &[i64]) -> (String, usize, bool) {
     }
     let single_segment = segments.len() == 1;
     let full = segments.join(", ");
-    if segments.len() > 3
+    if (segments.len() > 6 || full.chars().count() > MAX_FULL_BACKFILL_CHARS)
         && let Some(first_seg) = segments.first()
     {
         let short = format!("{first_seg} 等 {total} 集");
@@ -2523,14 +2529,47 @@ mod tests {
     }
 
     #[test]
-    fn episode_summary_truncates_backfill_only_over_three_segments() {
-        let bf = vec![1, 2, 3, 4, 6, 8, 10];
-        let parts = build_episode_summary_parts(&[12], &bf, false);
-        assert_eq!(parts.current_summary, "E12");
-        assert_eq!(parts.backfill_summary, "E1–E4 等 7 集");
-        assert_eq!(parts.backfill_count, 7);
-        assert!(!parts.backfill_single_segment);
-        assert_eq!(parts.combined_summary, "E12 +E1–E4 等 7 集");
+    fn episode_summary_truncates_backfill_over_six_segments_or_28_chars() {
+        let four = build_episode_summary_parts(&[9], &[1, 3, 5, 7], false);
+        assert_eq!(four.backfill_summary, "E1, E3, E5, E7");
+        assert_eq!(four.backfill_count, 4);
+        assert!(!four.backfill_single_segment);
+        assert_eq!(four.combined_summary, "E9 +E1, E3, E5, E7");
+
+        let six = build_episode_summary_parts(
+            &[20],
+            &[1, 2, 3, 4, 6, 8, 10, 12, 14],
+            false,
+        );
+        assert_eq!(six.backfill_summary, "E1–E4, E6, E8, E10, E12, E14");
+        assert_eq!(six.backfill_count, 9);
+        assert!(!six.backfill_single_segment);
+
+        let long_four = build_episode_summary_parts(
+            &[20],
+            &[1, 2, 4, 5, 7, 8, 10, 11],
+            false,
+        );
+        assert_eq!(long_four.backfill_summary, "E1–E2, E4–E5, E7–E8, E10–E11");
+        assert_eq!(long_four.backfill_count, 8);
+        assert!(!long_four.backfill_single_segment);
+
+        let long_five = build_episode_summary_parts(
+            &[20],
+            &[1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15, 17, 18, 19],
+            false,
+        );
+        assert_eq!(long_five.backfill_summary, "E1–E3 等 15 集");
+        assert_eq!(long_five.backfill_count, 15);
+        assert!(!long_five.backfill_single_segment);
+
+        let seven =
+            build_episode_summary_parts(&[15], &[1, 3, 5, 7, 9, 11, 13], false);
+        assert_eq!(seven.current_summary, "E15");
+        assert_eq!(seven.backfill_summary, "E1 等 7 集");
+        assert_eq!(seven.backfill_count, 7);
+        assert!(!seven.backfill_single_segment);
+        assert_eq!(seven.combined_summary, "E15 +E1 等 7 集");
 
         let single = build_episode_summary_parts(&[7], &[2, 3, 4, 5], false);
         assert_eq!(single.backfill_summary, "E2–E5");

@@ -21,7 +21,7 @@ export const ko: typeof zhCN = {
     ov_recent_sync_multi_bgm: "Bangumi 항목 {count}개",
     ov_recent_sync_movie: "영화",
     ov_recent_sync_backfill_eps: "보충 {range}",
-    ov_recent_sync_plus_eps: "+{count}화",
+    ov_recent_sync_plus_eps: "보충 {count}화",
     sys_notifications: "알림",
     sys_sync_notify_mode: "동기화 결과 알림",
     sys_sync_notify_mode_desc:
