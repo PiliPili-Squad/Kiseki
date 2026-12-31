@@ -2215,7 +2215,7 @@ body.platform-unknown .right-area {
 /* Quiet today digest: micro ticks on a 1px baseline inside the action slot. */
 .digest-row {
     display: inline-flex;
-    align-items: center;
+    align-items: baseline;
     gap: 9px;
 }
 
