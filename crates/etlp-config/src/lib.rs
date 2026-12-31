@@ -225,7 +225,7 @@ impl Default for DevSection {
             kill_process_at_start: true,
             proxy_http: None,
             proxy_https: None,
-            proxy_enabled: true,
+            proxy_enabled: false,
             skip_certificate_verify: false,
             strm_direct_host: Vec::new(),
             stream_redirect: Vec::new(),
@@ -1025,6 +1025,16 @@ speed_dummy = 1.5
         assert!(cfg.bangumi.access_token.is_empty());
         assert!(cfg.bangumi.private);
         assert_eq!(cfg.bangumi.genres, "动画|anime");
+    }
+
+    #[test]
+    fn proxy_defaults_to_disabled() {
+        let defaults = DevSection::default();
+        assert!(!defaults.proxy_enabled);
+        let dir = tempdir().expect("tempdir");
+        write_config(dir.path(), "config.toml", "[emby]\nplayer = \"mpv\"\n");
+        let cfg = Config::load_from_dir(dir.path()).expect("load");
+        assert!(!cfg.dev.proxy_enabled);
     }
 
     #[test]
