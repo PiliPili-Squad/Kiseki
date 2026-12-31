@@ -2369,6 +2369,14 @@ body.platform-unknown .right-area {
     inset: 0;
     z-index: 0;
     pointer-events: none;
+    transition: opacity 0.16s ease;
+}
+
+/* While the curtain moves, fade its facade recipe so the static stage recipe
+   behind it takes over seamlessly (no moving gradient seam at the hem). */
+.ov-stage.is-dragging .ov-curtain::before,
+.ov-stage.is-animating .ov-curtain::before {
+    opacity: 0;
 }
 
 .ov-curtain .empty-state {
