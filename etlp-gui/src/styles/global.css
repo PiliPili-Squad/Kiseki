@@ -1181,7 +1181,7 @@ body.platform-unknown .right-area {
 
 .day-fail-btn {
     display: inline-flex;
-    align-items: center;
+    align-items: baseline;
     gap: 5px;
     border: none;
     background: transparent;
@@ -1206,6 +1206,7 @@ body.platform-unknown .right-area {
 
 .day-fail-diamond {
     display: inline-block;
+    align-self: center;
     width: 4px;
     height: 4px;
     border-radius: 1px;
@@ -2315,7 +2316,7 @@ body.platform-unknown .right-area {
 
 .digest-fail-btn {
     display: inline-flex;
-    align-items: center;
+    align-items: baseline;
     gap: 5px;
     border: none;
     background: transparent;
