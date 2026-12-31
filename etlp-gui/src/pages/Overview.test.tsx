@@ -351,15 +351,15 @@ describe("Overview notification timeline jump", () => {
 
     it("caps today digest ticks and reports the hidden count", async () => {
         localStorage.setItem(HOME_CURTAIN_KEY, "closed");
-        setupInvoke(Array.from({ length: 20 }, (_, i) => makeRecord(i + 1)));
+        setupInvoke(Array.from({ length: 35 }, (_, i) => makeRecord(i + 1)));
         const apiRef: { current: JumpApi | null } = { current: null };
 
         await mount(<Harness apiRef={apiRef} />);
         await waitFor(() => expect(stage()?.classList.contains("is-closed")).toBe(true));
         await waitFor(() => {
-            expect(container.querySelectorAll(".dtick").length).toBe(16);
-            expect(container.querySelector(".tick-more")?.textContent).toBe("+4");
-            expect(container.querySelector(".digest-count")?.textContent).toContain("20");
+            expect(container.querySelectorAll(".dtick").length).toBe(30);
+            expect(container.querySelector(".tick-more")?.textContent).toBe("+5");
+            expect(container.querySelector(".digest-count")?.textContent).toContain("35");
         });
         await unmount();
     });

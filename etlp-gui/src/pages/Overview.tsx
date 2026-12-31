@@ -108,7 +108,7 @@ interface SyncConfigFlags {
 const BGM_SEARCH_PREFIX = "https://bgm.tv/subject_search/";
 const PAGE_STEP = 30;
 export const HOME_CURTAIN_KEY = "kiseki-home-curtain";
-const MAX_TODAY_TICKS = 16;
+const MAX_TODAY_TICKS = 30;
 const CURTAIN_PULL_TRIGGER_HEIGHT = 24;
 const CURTAIN_PULL_TRIGGER_HALF_WIDTH = 36;
 
