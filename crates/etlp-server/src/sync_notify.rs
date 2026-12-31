@@ -848,25 +848,17 @@ pub fn format_episode_summary(
 }
 
 fn format_toast_backfill(
-    backfill_summary: &str,
     backfill_count: usize,
-    backfill_single_segment: bool,
     chinese: bool,
 ) -> Option<String> {
-    if backfill_count == 0 && backfill_summary.is_empty() {
+    if backfill_count == 0 {
         return None;
     }
-    if backfill_single_segment && !backfill_summary.is_empty() {
-        return Some(format!("+{backfill_summary}"));
-    }
-    if backfill_count > 0 {
-        return Some(if chinese {
-            format!("+{backfill_count}集")
-        } else {
-            format!("+{backfill_count} eps")
-        });
-    }
-    Some(format!("+{backfill_summary}"))
+    Some(if chinese {
+        format!("· 回补 {backfill_count} 集")
+    } else {
+        format!("· Backfill {backfill_count} eps")
+    })
 }
 
 fn format_display_current(current_summary: &str, chinese: bool) -> String {
@@ -966,14 +958,14 @@ fn format_clean_collapsed_bgm_value(
     } else if total_eps > 0 {
         if chinese {
             if all_collapsed {
-                format!("{count} 个条目 +{total_eps} 集")
+                format!("{count} 个条目 · 回补 {total_eps} 集")
             } else {
-                format!("另有 {count} 个条目 +{total_eps} 集")
+                format!("另有 {count} 个条目 · 回补 {total_eps} 集")
             }
         } else if all_collapsed {
-            format!("{count} subjects +{total_eps} eps")
+            format!("{count} subjects · Backfill {total_eps} eps")
         } else {
-            format!("{count} more subjects +{total_eps} eps")
+            format!("{count} more subjects · Backfill {total_eps} eps")
         }
     } else if chinese {
         if all_collapsed {
@@ -1159,14 +1151,14 @@ fn format_collapsed_bgm_summary(
     } else if total_eps > 0 {
         if chinese {
             if all_collapsed {
-                format!("BGM ✓ {count} 个条目 +{total_eps}集")
+                format!("BGM ✓ {count} 个条目 · 回补 {total_eps} 集")
             } else {
-                format!("BGM ✓ 另有 {count} 个条目 +{total_eps}集")
+                format!("BGM ✓ 另有 {count} 个条目 · 回补 {total_eps} 集")
             }
         } else if all_collapsed {
-            format!("BGM ✓ {count} subjects +{total_eps} eps")
+            format!("BGM ✓ {count} subjects · Backfill {total_eps} eps")
         } else {
-            format!("BGM ✓ {count} more subjects +{total_eps} eps")
+            format!("BGM ✓ {count} more subjects · Backfill {total_eps} eps")
         }
     } else if chinese {
         if all_collapsed {
@@ -1261,10 +1253,11 @@ fn push_budgeted_lines(
 ///   progress as `Show · S1 E25 / S2 E1`; prefixing `同步异常 · ` on errors).
 /// - Body lists `BGM` lines first (always retaining subject title and current
 ///   episode number(s)), then `Trakt` (merging same-show multi-season success
-///   into a single compact line), using `+E2–E5` / `+N集` for backfill with no
-///   parenthesized "补标" labels or inline semicolons, and strictly caps total
-///   body lines at `MAX_TOAST_BODY_LINES` (4) while preserving high-priority
-///   BGM and Trakt results.
+///   into a single compact line), reporting backfill as a count only
+///   (`· 回补 N 集` / `· Backfill N eps`) with no parenthesized "补标" labels
+///   or inline semicolons, and strictly caps total body lines at
+///   `MAX_TOAST_BODY_LINES` (4) while preserving high-priority BGM and Trakt
+///   results.
 #[must_use]
 pub fn format_notification(
     batch: &SyncBatchSummary,
@@ -1408,9 +1401,7 @@ pub fn format_notification(
             if let SyncOutcome::Succeeded {
                 target_title,
                 current_summary,
-                backfill_summary,
                 backfill_count,
-                backfill_single_segment,
                 episodes_summary,
                 ..
             } = outcome
@@ -1432,12 +1423,9 @@ pub fn format_notification(
                         chinese,
                     ));
                 }
-                if let Some(bf) = format_toast_backfill(
-                    backfill_summary,
-                    *backfill_count,
-                    *backfill_single_segment,
-                    chinese,
-                ) {
+                if let Some(bf) =
+                    format_toast_backfill(*backfill_count, chinese)
+                {
                     if !seg.is_empty() {
                         seg.push(' ');
                     }
@@ -1613,9 +1601,7 @@ fn format_bgm_toast_line(
         SyncOutcome::Succeeded {
             target_title,
             current_summary,
-            backfill_summary,
             backfill_count,
-            backfill_single_segment,
             episodes_summary,
             ..
         } => {
@@ -1632,12 +1618,9 @@ fn format_bgm_toast_line(
                         chinese,
                     ));
                 }
-                if let Some(bf) = format_toast_backfill(
-                    backfill_summary,
-                    *backfill_count,
-                    *backfill_single_segment,
-                    chinese,
-                ) {
+                if let Some(bf) =
+                    format_toast_backfill(*backfill_count, chinese)
+                {
                     text.push(' ');
                     text.push_str(&bf);
                 }
@@ -1666,9 +1649,7 @@ fn format_bgm_toast_line(
         SyncOutcome::Partial {
             target_title,
             current_summary,
-            backfill_summary,
             backfill_count,
-            backfill_single_segment,
             episodes_summary,
             reason,
             ..
@@ -1686,12 +1667,9 @@ fn format_bgm_toast_line(
                         chinese,
                     ));
                 }
-                if let Some(bf) = format_toast_backfill(
-                    backfill_summary,
-                    *backfill_count,
-                    *backfill_single_segment,
-                    chinese,
-                ) {
+                if let Some(bf) =
+                    format_toast_backfill(*backfill_count, chinese)
+                {
                     text.push(' ');
                     text.push_str(&bf);
                 }
@@ -2276,9 +2254,7 @@ fn format_trakt_toast_entry(
         SyncOutcome::Succeeded {
             target_title,
             current_summary,
-            backfill_summary,
             backfill_count,
-            backfill_single_segment,
             episodes_summary,
             ..
         } => {
@@ -2298,12 +2274,7 @@ fn format_trakt_toast_entry(
             if !cur_or_eps.is_empty() {
                 parts.push(cur_or_eps.clone());
             }
-            let bf = format_toast_backfill(
-                backfill_summary,
-                *backfill_count,
-                *backfill_single_segment,
-                chinese,
-            );
+            let bf = format_toast_backfill(*backfill_count, chinese);
             if let Some(bf_str) = bf.as_deref() {
                 parts.push(bf_str.to_owned());
             }
@@ -2362,9 +2333,7 @@ fn format_trakt_toast_entry(
         SyncOutcome::Partial {
             target_title,
             current_summary,
-            backfill_summary,
             backfill_count,
-            backfill_single_segment,
             episodes_summary,
             reason,
             ..
@@ -2381,12 +2350,7 @@ fn format_trakt_toast_entry(
             } else if *backfill_count == 0 && !episodes_summary.is_empty() {
                 parts.push(format_display_current(episodes_summary, chinese));
             }
-            if let Some(bf) = format_toast_backfill(
-                backfill_summary,
-                *backfill_count,
-                *backfill_single_segment,
-                chinese,
-            ) {
+            if let Some(bf) = format_toast_backfill(*backfill_count, chinese) {
                 parts.push(bf);
             }
             let line = if parts.is_empty() {
@@ -2881,15 +2845,15 @@ mod tests {
         assert_eq!(
             n.body,
             concat!(
-                "BGM ✓ 进击的巨人 E25 +4集\n",
+                "BGM ✓ 进击的巨人 E25 · 回补 4 集\n",
                 "BGM ✓ 进击的巨人 第二季 E1\n",
-                "BGM ✓ 进击的巨人 第三季 E2 +E1\n",
-                "Trakt ✓ S1 E25 +4集 · S2 E1 · S3 E2 +E1"
+                "BGM ✓ 进击的巨人 第三季 E2 · 回补 1 集\n",
+                "Trakt ✓ S1 E25 · 回补 4 集 · S2 E1 · S3 E2 · 回补 1 集"
             )
         );
         assert_eq!(
             n.rows.get(3).map(|row| row.value.as_str()),
-            Some("进击的巨人 S1 E25 +4集 · S2 E1 · S3 E2 +E1"),
+            Some("进击的巨人 S1 E25 · 回补 4 集 · S2 E1 · S3 E2 · 回补 1 集"),
             "merged clean row keeps the Trakt show title once across seasons"
         );
     }
@@ -4003,7 +3967,7 @@ mod tests {
                 .expect("expected backfill-only movie notification");
         assert_eq!(
             bf_movie_zh.rows.first().map(|row| row.value.as_str()),
-            Some("Inception +1集")
+            Some("Inception · 回补 1 集")
         );
 
         let multi_already_movie = SyncBatchSummary {
@@ -4107,7 +4071,7 @@ mod tests {
             all.map(|x| (x.title, x.body)),
             Some((
                 "同步异常 · 药屋少女的呢喃 S1 E5".to_owned(),
-                "BGM ✓ 药屋少女的呢喃 E5 +2集\nTrakt ✗ S1 · 请求超时"
+                "BGM ✓ 药屋少女的呢喃 E5 · 回补 2 集\nTrakt ✗ S1 · 请求超时"
                     .to_owned(),
             ))
         );
@@ -4188,9 +4152,9 @@ mod tests {
             zh.as_ref().map(|n| n.body.as_str()),
             Some(concat!(
                 "BGM ✓ 凡人修仙传 第五季 E204–E205\n",
-                "BGM ✓ 凡人修仙传 第1部 +E1–E25\n",
-                "BGM ✓ 另有 6 个条目 +150集\n",
-                "Trakt ✓ S1 E204–E205 +E1–E175"
+                "BGM ✓ 凡人修仙传 第1部 · 回补 25 集\n",
+                "BGM ✓ 另有 6 个条目 · 回补 150 集\n",
+                "Trakt ✓ S1 E204–E205 · 回补 175 集"
             ))
         );
 
@@ -4199,9 +4163,9 @@ mod tests {
             en.as_ref().map(|n| n.body.as_str()),
             Some(concat!(
                 "BGM ✓ 凡人修仙传 第五季 E204–E205\n",
-                "BGM ✓ 凡人修仙传 第1部 +E1–E25\n",
-                "BGM ✓ 6 more subjects +150 eps\n",
-                "Trakt ✓ S1 E204–E205 +E1–E175"
+                "BGM ✓ 凡人修仙传 第1部 · Backfill 25 eps\n",
+                "BGM ✓ 6 more subjects · Backfill 150 eps\n",
+                "Trakt ✓ S1 E204–E205 · Backfill 175 eps"
             ))
         );
     }

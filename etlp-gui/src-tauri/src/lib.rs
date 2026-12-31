@@ -184,25 +184,28 @@ fn build_tray_menu(
         .build()
 }
 
+/// Pre-rendered 32px Kiseki icon used as the notification icon source.
+/// Windows displays toast attribution icons at about 16px; feeding the 32px
+/// source keeps that scaling at 2:1 instead of the 128px app icon's 8:1.
 #[cfg(any(target_os = "windows", test))]
-const EMBEDDED_APP_ICON_PNG: &[u8] =
-    include_bytes!("../../public/app-icon.png");
+const EMBEDDED_NOTIFICATION_ICON_PNG: &[u8] =
+    include_bytes!("../icons/32x32.png");
 
 /// Width of the low-alpha white rim added to the dedicated notification icon.
 #[cfg(any(target_os = "windows", test))]
-const TOAST_ICON_BORDER_PX: u32 = 8;
+const TOAST_ICON_BORDER_PX: u32 = 2;
 
 #[cfg(any(target_os = "windows", test))]
 fn toast_icon_border_px(width: u32, height: u32) -> u32 {
     TOAST_ICON_BORDER_PX.min(width / 8).min(height / 8)
 }
 
-/// Build the dedicated notification icon from the bundled app icon.
+/// Build the dedicated notification icon from the pre-rendered 32px icon.
 ///
 /// Windows 11 inspects border-pixel brightness (without accounting for alpha)
 /// and auto-inverts dark toast attribution icons. Painting a near-invisible
 /// alpha-1 white rim prevents that heuristic without adding a visible frame,
-/// while keeping `app-icon.png` untouched for the app/taskbar icons.
+/// while keeping the bundled app/taskbar icons untouched.
 #[cfg(any(target_os = "windows", test))]
 fn build_notification_icon_png() -> Result<Vec<u8>, Box<dyn std::error::Error>>
 {
@@ -210,7 +213,7 @@ fn build_notification_icon_png() -> Result<Vec<u8>, Box<dyn std::error::Error>>
 
     const BORDER_RGBA: [u8; 4] = [255, 255, 255, 1];
     let mut icon = image::load_from_memory_with_format(
-        EMBEDDED_APP_ICON_PNG,
+        EMBEDDED_NOTIFICATION_ICON_PNG,
         image::ImageFormat::Png,
     )?
     .to_rgba8();
@@ -2517,25 +2520,27 @@ mod autostart_migration_tests {
             "notification icon must use a versioned path so Windows refreshes cached AUMID icons"
         );
         let bytes = std::fs::read(&first).expect("read icon");
-        let app_icon = include_bytes!("../../public/app-icon.png").as_slice();
+        let source_icon = include_bytes!("../icons/32x32.png").as_slice();
         assert_ne!(
             bytes.as_slice(),
-            app_icon,
+            source_icon,
             "toast icon must be a dedicated bright-rimmed variant"
         );
         let (rgba, width, height) =
             super::decode_png_icon(&bytes).expect("decode toast icon");
-        let (app_rgba, app_width, app_height) =
-            super::decode_png_icon(app_icon).expect("decode app icon");
-        assert_eq!((width, height), (app_width, app_height));
+        let (source_rgba, source_width, source_height) =
+            super::decode_png_icon(source_icon)
+                .expect("decode 32px source icon");
+        assert_eq!((width, height), (source_width, source_height));
+        assert_eq!((width, height), (32, 32));
         let border = super::toast_icon_border_px(width, height);
         assert_eq!(border, super::TOAST_ICON_BORDER_PX);
         let mut border_pixels = 0usize;
-        for (idx, (toast_pixel, app_pixel)) in rgba
+        for (idx, (toast_pixel, source_pixel)) in rgba
             .as_chunks::<4>()
             .0
             .iter()
-            .zip(app_rgba.as_chunks::<4>().0.iter())
+            .zip(source_rgba.as_chunks::<4>().0.iter())
             .enumerate()
         {
             let x = (idx as u32) % width;
@@ -2553,7 +2558,7 @@ mod autostart_migration_tests {
                 border_pixels += 1;
             } else {
                 assert_eq!(
-                    toast_pixel, app_pixel,
+                    toast_pixel, source_pixel,
                     "interior artwork must stay unchanged at ({x}, {y})"
                 );
             }
