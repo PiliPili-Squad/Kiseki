@@ -42,6 +42,7 @@ import Settings, { type SectionTab } from "./pages/Settings";
 import Logs from "./pages/Logs";
 import { formatUptimeWithSeconds } from "./uptime";
 import { mapUpdateError } from "./updateHelpers";
+import { armWindowDrag } from "./windowDrag";
 
 export type { ThemeMode, LangMode, DisplaySettings } from "./display";
 
@@ -1436,8 +1437,10 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     }, [section, display.navLayout, syncNav, syncSub]);
 
     // Unified single-channel topbar drag controller (replaces conflicting
-    // `data-tauri-drag-region` + `onMouseDown` double-triggers). Blank chrome
-    // drags immediately; primary nav tabs drag once pointer moves >= 4px.
+    // `data-tauri-drag-region` + `onMouseDown` double-triggers). Every drag
+    // surface arms on mousedown and starts the OS drag only after 4px of
+    // movement, so quick clicks / double-clicks never send a late
+    // `startDragging()` after the mouse button was already released.
     const handleTopbarMouseDown = useCallback((event: MouseEvent<HTMLElement>) => {
         if (event.button !== 0 || event.detail > 1) return;
         const target = event.target as HTMLElement | null;
@@ -1448,69 +1451,23 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         ) {
             return;
         }
-        if (target?.closest(".nav-shell")) {
-            const startX = event.clientX;
-            const startY = event.clientY;
-            const cleanup = () => {
-                window.removeEventListener("mousemove", onMove);
-                window.removeEventListener("mouseup", cleanup);
-                window.removeEventListener("blur", cleanup);
-            };
-            const onMove = (moveEvt: globalThis.MouseEvent) => {
-                if ((moveEvt.buttons & 1) === 0) {
-                    cleanup();
-                    return;
-                }
-                const dx = moveEvt.clientX - startX;
-                const dy = moveEvt.clientY - startY;
-                if (dx * dx + dy * dy >= 16) {
-                    lastNavDragAtRef.current = Date.now();
-                    cleanup();
-                    void getCurrentWindow().startDragging();
-                }
-            };
-            window.addEventListener("mousemove", onMove);
-            window.addEventListener("mouseup", cleanup);
-            window.addEventListener("blur", cleanup);
-            return;
-        }
-        void getCurrentWindow().startDragging();
+        const fromNav = Boolean(target?.closest(".nav-shell"));
+        armWindowDrag(event.clientX, event.clientY, () => {
+            if (fromNav) lastNavDragAtRef.current = Date.now();
+        });
     }, []);
 
-    // Unified sidebar drag controller: blank chrome drags immediately; nav
-    // rows (`.side-tab`) drag only after a 4px threshold so clicks still switch
-    // sections; the brand and collapse buttons are excluded.
+    // Unified sidebar drag controller: the brand/toggle buttons are excluded;
+    // blank chrome and nav rows arm the same threshold-based window drag so
+    // nav clicks still switch sections.
     const handleSidebarMouseDown = useCallback((event: MouseEvent<HTMLElement>) => {
         if (event.button !== 0 || event.detail > 1) return;
         const target = event.target as HTMLElement | null;
         if (target?.closest(".side-brand, .side-toggle, a, input, select")) return;
-        if (target?.closest(".side-tab")) {
-            const startX = event.clientX;
-            const startY = event.clientY;
-            const cleanup = () => {
-                window.removeEventListener("mousemove", onMove);
-                window.removeEventListener("mouseup", cleanup);
-                window.removeEventListener("blur", cleanup);
-            };
-            const onMove = (moveEvt: globalThis.MouseEvent) => {
-                if ((moveEvt.buttons & 1) === 0) {
-                    cleanup();
-                    return;
-                }
-                const dx = moveEvt.clientX - startX;
-                const dy = moveEvt.clientY - startY;
-                if (dx * dx + dy * dy >= 16) {
-                    lastNavDragAtRef.current = Date.now();
-                    cleanup();
-                    void getCurrentWindow().startDragging();
-                }
-            };
-            window.addEventListener("mousemove", onMove);
-            window.addEventListener("mouseup", cleanup);
-            window.addEventListener("blur", cleanup);
-            return;
-        }
-        void getCurrentWindow().startDragging();
+        const fromNav = Boolean(target?.closest(".side-tab"));
+        armWindowDrag(event.clientX, event.clientY, () => {
+            if (fromNav) lastNavDragAtRef.current = Date.now();
+        });
     }, []);
 
     const handleSidebarDoubleClick = useCallback((event: MouseEvent<HTMLElement>) => {
@@ -1521,10 +1478,11 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
 
     // Sidebar-mode top drag strip implemented through viewport events instead
     // of a blocking overlay. The top 52px of the main viewport matches the
-    // opaque console top mask (same reserved titlebar strip as topbar mode):
-    // buttons and the centered curtain pull handle keep their own gestures;
-    // the dial/ticks and the rest of the page stay clickable. The curtain
-    // itself no longer swallows the strip on Home.
+    // reserved titlebar strip (opaque mask on non-Home pages, clipped trail
+    // with the stage atmosphere kept visible on Home): buttons and the
+    // centered curtain pull handle keep their own gestures; the dial/ticks
+    // and the rest of the page stay clickable. The curtain itself no longer
+    // swallows the strip on Home.
     const isShellDragZone = useCallback(
         (event: MouseEvent<HTMLElement>): boolean => {
             if (display.navLayout !== "console") return false;
@@ -1552,7 +1510,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         (event: MouseEvent<HTMLElement>) => {
             if (event.button !== 0 || event.detail > 1) return;
             if (!isShellDragZone(event)) return;
-            void getCurrentWindow().startDragging();
+            armWindowDrag(event.clientX, event.clientY);
         },
         [isShellDragZone],
     );

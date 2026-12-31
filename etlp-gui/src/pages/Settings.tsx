@@ -27,6 +27,7 @@ import { useI18n } from "../i18n";
 import type { I18nKey } from "../i18n";
 import type { MappingJumpIntent, UpdateInstallState } from "../App";
 import { mapUpdateError, recordAutoUpdateCheckNow } from "../updateHelpers";
+import { readCachedTraktUsername, writeCachedTraktUsername } from "../traktUsernameCache";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -4412,29 +4413,6 @@ interface TraktDeviceAuthStatus {
     username?: string | null;
     error?: string | null;
     invalid_client?: boolean;
-}
-
-const TRAKT_USERNAME_CACHE_KEY = "kiseki-trakt-username";
-
-/// Read the last known Trakt username so revisiting the Trakt settings tab can
-/// render the connected account immediately instead of flashing the login
-/// button while `/users/settings` is still in flight.
-function readCachedTraktUsername(): string | null {
-    try {
-        const value = localStorage.getItem(TRAKT_USERNAME_CACHE_KEY)?.trim();
-        return value ? value : null;
-    } catch {
-        return null;
-    }
-}
-
-function writeCachedTraktUsername(username: string | null): void {
-    try {
-        if (username) localStorage.setItem(TRAKT_USERNAME_CACHE_KEY, username);
-        else localStorage.removeItem(TRAKT_USERNAME_CACHE_KEY);
-    } catch {
-        /* ignore storage failures */
-    }
 }
 
 function ChevronIcon({ open }: { open: boolean }) {

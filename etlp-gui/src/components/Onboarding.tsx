@@ -4,6 +4,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useI18n } from "../i18n";
+import { readCachedTraktUsername, writeCachedTraktUsername } from "../traktUsernameCache";
+import { armWindowDrag } from "../windowDrag";
 import { KisekiStaticLogo } from "./KisekiLogo";
 import { BangumiIcon, TraktIcon } from "./PlatformIcons";
 
@@ -116,7 +118,10 @@ export default function Onboarding({
     const [awaitingTrakt, setAwaitingTrakt] = useState(false);
     const traktGenRef = useRef(0);
     const step3ReqRef = useRef(0);
-    const traktUsernameRef = useRef<string | null>(null);
+    const [initialCachedTraktUsername] = useState<string | null>(() =>
+        readCachedTraktUsername(),
+    );
+    const traktUsernameRef = useRef<string | null>(initialCachedTraktUsername);
     const aliveRef = useRef(true);
     // Whether this overlay owns the active device-auth flow. Leaving this page
     // must not cancel a background login started elsewhere (e.g. Settings).
@@ -166,8 +171,10 @@ export default function Onboarding({
             if (s) {
                 if (!s.authorized) {
                     traktUsernameRef.current = null;
+                    writeCachedTraktUsername(null);
                 } else if (s.username) {
                     traktUsernameRef.current = s.username;
+                    writeCachedTraktUsername(s.username);
                 }
                 setTraktStatus({
                     ...s,
@@ -195,6 +202,7 @@ export default function Onboarding({
                                 return;
                             }
                             traktUsernameRef.current = username;
+                            writeCachedTraktUsername(username);
                             setTraktStatus((prev) =>
                                 prev && prev.authorized ? { ...prev, username } : prev,
                             );
@@ -266,6 +274,7 @@ export default function Onboarding({
                 // A completed authorization may belong to a different account:
                 // never carry a previous account name when this event has none.
                 traktUsernameRef.current = payload.username ?? null;
+                writeCachedTraktUsername(payload.username ?? null);
                 // Optimistically mark the account connected so the login button
                 // never flashes back while ensureSyncEnabled/status refresh run.
                 setTraktStatus((prev) => ({
@@ -507,7 +516,7 @@ export default function Onboarding({
         if (event.button !== 0 || event.detail > 1) return;
         const target = event.target as HTMLElement | null;
         if (target?.closest("button, a, input, .win-btn, .window-controls")) return;
-        void getCurrentWindow().startDragging();
+        armWindowDrag(event.clientX, event.clientY);
     }, []);
 
     const steps = [
