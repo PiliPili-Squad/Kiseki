@@ -692,7 +692,7 @@ export const uk: typeof zhCN = {
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Розташування навігації",
     sys_nav_layout_desc:
-        "За замовчуванням верхня панель або згортувана бічна панель консолі (204 ↔ 64 панель іконок)",
+        "За замовчуванням верхня панель або згортувана бічна панель консолі",
     sys_nav_layout_topbar: "Верхня панель",
     sys_nav_layout_console: "Консоль · згортувана",
     sys_platform_columns: "Колонки платформ",
@@ -702,9 +702,6 @@ export const uk: typeof zhCN = {
     sys_platform_columns_equal: "Рівні колонки",
     sys_air_depth: "Глибина повітря",
     sys_air_depth_desc: "Нейтральний верхній блиск і ледь помітна нижня атмосфера",
-    sys_readability: "Читабельність",
-    sys_readability_desc:
-        "Робить яскравішим другорядний текст в областях контенту; верхня панель не змінюється",
     side_collapse: "Згорнути бічну панель",
     side_expand: "Розгорнути бічну панель",
     ov_day_meta: "{date} · {count} елементів",

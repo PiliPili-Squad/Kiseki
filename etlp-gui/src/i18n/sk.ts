@@ -691,8 +691,7 @@ export const sk: typeof zhCN = {
 
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Rozloženie navigácie",
-    sys_nav_layout_desc:
-        "Predvolene horná lišta alebo sklopná bočná lišta konzoly (204 ↔ 64 pruh ikon)",
+    sys_nav_layout_desc: "Predvolene horná lišta alebo sklopná bočná lišta konzoly",
     sys_nav_layout_topbar: "Horná lišta",
     sys_nav_layout_console: "Konzola · sklopná",
     sys_platform_columns: "Stĺpce platforiem",
@@ -702,9 +701,6 @@ export const sk: typeof zhCN = {
     sys_platform_columns_equal: "Rovnaké stĺpce",
     sys_air_depth: "Hĺbka vzduchu",
     sys_air_depth_desc: "Neutrálne horné zvýraznenie a jemná spodná atmosféra",
-    sys_readability: "Čitateľnosť",
-    sys_readability_desc:
-        "Zvýrazní sekundárny text v oblastiach obsahu; horná lišta zostáva nezmenená",
     side_collapse: "Zbaliť bočnú lištu",
     side_expand: "Rozbaliť bočnú lištu",
     ov_day_meta: "{date} · {count} položiek",

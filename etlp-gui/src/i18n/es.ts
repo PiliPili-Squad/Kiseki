@@ -701,7 +701,7 @@ export const es: typeof zhCN = {
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Diseño de navegación",
     sys_nav_layout_desc:
-        "Barra superior por defecto, o barra lateral de consola plegable (204 ↔ 64 riel de iconos)",
+        "Barra superior por defecto, o barra lateral de consola plegable",
     sys_nav_layout_topbar: "Barra superior",
     sys_nav_layout_console: "Consola · plegable",
     sys_platform_columns: "Columnas de plataforma",
@@ -711,9 +711,6 @@ export const es: typeof zhCN = {
     sys_platform_columns_equal: "Columnas iguales",
     sys_air_depth: "Profundidad aérea",
     sys_air_depth_desc: "Brillo superior neutro y ambiente inferior tenue",
-    sys_readability: "Legibilidad",
-    sys_readability_desc:
-        "Realza el texto secundario dentro de las áreas de contenido; la barra superior no cambia",
     side_collapse: "Contraer barra lateral",
     side_expand: "Expandir barra lateral",
     ov_day_meta: "{date} · {count} elementos",

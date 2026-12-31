@@ -748,9 +748,6 @@ export const en: typeof zhCN = {
     sys_platform_columns_equal: "Equal columns",
     sys_air_depth: "Air Depth",
     sys_air_depth_desc: "Subtle top light and soft bottom haze on Home for more depth",
-    sys_readability: "Readability",
-    sys_readability_desc:
-        "Lifts secondary text inside content areas; topbar stays unchanged",
     side_collapse: "Collapse sidebar",
     side_expand: "Expand sidebar",
     ov_day_meta: "{date} · {count} items",

@@ -689,7 +689,7 @@ export const id: typeof zhCN = {
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Tata Letak Navigasi",
     sys_nav_layout_desc:
-        "Bilah atas secara bawaan, atau bilah samping konsol yang dapat diciutkan (204 ↔ 64 rel ikon)",
+        "Bilah atas secara bawaan, atau bilah samping konsol yang dapat diciutkan",
     sys_nav_layout_topbar: "Bilah atas",
     sys_nav_layout_console: "Konsol · dapat diciutkan",
     sys_platform_columns: "Kolom Platform",
@@ -699,9 +699,6 @@ export const id: typeof zhCN = {
     sys_platform_columns_equal: "Kolom sama lebar",
     sys_air_depth: "Kedalaman Udara",
     sys_air_depth_desc: "Sorotan atas netral dan suasana bawah samar",
-    sys_readability: "Keterbacaan",
-    sys_readability_desc:
-        "Mencerahkan teks sekunder di area konten; bilah atas tetap sama",
     side_collapse: "Ciutkan bilah samping",
     side_expand: "Bentangkan bilah samping",
     ov_day_meta: "{date} · {count} item",

@@ -677,8 +677,7 @@ export const th: typeof zhCN = {
 
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "เลย์เอาต์การนำทาง",
-    sys_nav_layout_desc:
-        "ค่าเริ่มต้นเป็นแถบด้านบน หรือแถบด้านข้างคอนโซลแบบพับได้ (204 ↔ 64 รางไอคอน)",
+    sys_nav_layout_desc: "ค่าเริ่มต้นเป็นแถบด้านบน หรือแถบด้านข้างคอนโซลแบบพับได้",
     sys_nav_layout_topbar: "แถบด้านบน",
     sys_nav_layout_console: "คอนโซล · พับได้",
     sys_platform_columns: "คอลัมน์แพลตฟอร์ม",
@@ -688,9 +687,6 @@ export const th: typeof zhCN = {
     sys_platform_columns_equal: "คอลัมน์เท่ากัน",
     sys_air_depth: "ความลึกของอากาศ",
     sys_air_depth_desc: "ไฮไลต์ด้านบนแบบกลาง ๆ และบรรยากาศด้านล่างจาง ๆ",
-    sys_readability: "ความอ่านง่าย",
-    sys_readability_desc:
-        "ทำให้ข้อความรองในพื้นที่เนื้อหาสว่างขึ้น แถบด้านบนไม่เปลี่ยนแปลง",
     side_collapse: "ยุบแถบด้านข้าง",
     side_expand: "ขยายแถบด้านข้าง",
     ov_day_meta: "{date} · {count} รายการ",

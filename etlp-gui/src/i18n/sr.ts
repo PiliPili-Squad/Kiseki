@@ -684,8 +684,7 @@ export const sr: typeof zhCN = {
 
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Распоред навигације",
-    sys_nav_layout_desc:
-        "Подразумевано горња трака или склопива бочна трака конзоле (204 ↔ 64 трака икона)",
+    sys_nav_layout_desc: "Подразумевано горња трака или склопива бочна трака конзоле",
     sys_nav_layout_topbar: "Горња трака",
     sys_nav_layout_console: "Конзола · склопива",
     sys_platform_columns: "Колоне платформи",
@@ -695,9 +694,6 @@ export const sr: typeof zhCN = {
     sys_platform_columns_equal: "Једнаке колоне",
     sys_air_depth: "Дубина ваздуха",
     sys_air_depth_desc: "Неутралан горњи сјај и веома блага доња атмосфера",
-    sys_readability: "Читљивост",
-    sys_readability_desc:
-        "Истиче секундарни текст у областима садржаја; горња трака остаје непромењена",
     side_collapse: "Скупи бочну траку",
     side_expand: "Прошири бочну траку",
     ov_day_meta: "{date} · {count} ставки",

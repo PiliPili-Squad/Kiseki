@@ -682,8 +682,7 @@ export const ja: typeof zhCN = {
 
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "ナビゲーションの配置",
-    sys_nav_layout_desc:
-        "既定ではトップバー、または折りたたみ式のコンソールサイドバー（204 ↔ 64 アイコンレール）",
+    sys_nav_layout_desc: "既定ではトップバー、または折りたたみ式のコンソールサイドバー",
     sys_nav_layout_topbar: "トップバー",
     sys_nav_layout_console: "コンソール · 折りたたみ",
     sys_platform_columns: "プラットフォーム列",
@@ -693,9 +692,6 @@ export const ja: typeof zhCN = {
     sys_platform_columns_equal: "等幅 2 列",
     sys_air_depth: "空気の奥行き",
     sys_air_depth_desc: "ニュートラルな上部のハイライトとごく淡い下部の雰囲気",
-    sys_readability: "可読性",
-    sys_readability_desc:
-        "コンテンツ領域内の補助テキストを明るく表示。トップバーは変更しません",
     side_collapse: "サイドバーを折りたたむ",
     side_expand: "サイドバーを展開",
     ov_day_meta: "{date} · {count} 件",

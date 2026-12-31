@@ -685,7 +685,7 @@ export const tr: typeof zhCN = {
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Gezinme Yerleşimi",
     sys_nav_layout_desc:
-        "Varsayılan olarak üst çubuk veya daraltılabilir konsol kenar çubuğu (204 ↔ 64 simge rayı)",
+        "Varsayılan olarak üst çubuk veya daraltılabilir konsol kenar çubuğu",
     sys_nav_layout_topbar: "Üst çubuk",
     sys_nav_layout_console: "Konsol · daraltılabilir",
     sys_platform_columns: "Platform Sütunları",
@@ -695,9 +695,6 @@ export const tr: typeof zhCN = {
     sys_platform_columns_equal: "Eşit sütunlar",
     sys_air_depth: "Hava Derinliği",
     sys_air_depth_desc: "Nötr üst vurgu ve hafif alt atmosfer",
-    sys_readability: "Okunabilirlik",
-    sys_readability_desc:
-        "İçerik alanlarındaki ikincil metni belirginleştirir; üst çubuk değişmez",
     side_collapse: "Kenar çubuğunu daralt",
     side_expand: "Kenar çubuğunu genişlet",
     ov_day_meta: "{date} · {count} öğe",

@@ -537,16 +537,18 @@ function SegmentedRow({
     desc,
     value,
     options,
+    disabled,
     onChange,
 }: {
     label: string;
     desc?: string;
     value: string;
     options: { value: string; label: string }[];
+    disabled?: boolean;
     onChange: (v: string) => void;
 }) {
     return (
-        <div className="row">
+        <div className={`row${disabled ? " row-disabled" : ""}`}>
             <div className="row-label">
                 <div>{label}</div>
                 {desc && <div className="row-desc">{desc}</div>}
@@ -555,6 +557,7 @@ function SegmentedRow({
                 <SegmentedControl
                     value={value}
                     options={options}
+                    disabled={disabled}
                     ariaLabel={label}
                     onChange={onChange}
                 />
@@ -2727,6 +2730,7 @@ function SystemSection({
                     label={t("sys_nav_style")}
                     desc={t("sys_nav_style_desc")}
                     value={display.navStyle ?? "boxed"}
+                    disabled={(display.navLayout ?? "topbar") === "console"}
                     options={[
                         { value: "boxed", label: t("sys_nav_style_boxed") },
                         { value: "flat", label: t("sys_nav_style_flat") },
@@ -2801,6 +2805,7 @@ function SystemSection({
                     label={t("sys_topbar_status")}
                     desc={t("sys_topbar_status_desc")}
                     checked={display.showTopbarStatus ?? false}
+                    disabled={(display.navLayout ?? "topbar") === "console"}
                     onChange={(v) => onDisplayChange({ showTopbarStatus: v })}
                 />
                 <SelectRow

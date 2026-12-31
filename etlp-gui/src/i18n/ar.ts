@@ -679,8 +679,7 @@ export const ar: typeof zhCN = {
 
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "تخطيط التنقل",
-    sys_nav_layout_desc:
-        "الشريط العلوي افتراضيًا، أو شريط جانبي للوحة تحكم قابل للطي (204 ↔ 64 شريط أيقونات)",
+    sys_nav_layout_desc: "الشريط العلوي افتراضيًا، أو شريط جانبي للوحة تحكم قابل للطي",
     sys_nav_layout_topbar: "الشريط العلوي",
     sys_nav_layout_console: "لوحة التحكم · قابلة للطي",
     sys_platform_columns: "أعمدة المنصات",
@@ -690,9 +689,6 @@ export const ar: typeof zhCN = {
     sys_platform_columns_equal: "أعمدة متساوية",
     sys_air_depth: "العمق الهوائي",
     sys_air_depth_desc: "إبراز محايد في الأعلى وأجواء خفيفة جدًا في الأسفل",
-    sys_readability: "قابلية القراءة",
-    sys_readability_desc:
-        "يبرز النصوص الثانوية داخل مناطق المحتوى؛ يبقى الشريط العلوي دون تغيير",
     side_collapse: "طي الشريط الجانبي",
     side_expand: "توسيع الشريط الجانبي",
     ov_day_meta: "{date} · {count} عناصر",

@@ -696,7 +696,7 @@ export const it: typeof zhCN = {
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Layout di navigazione",
     sys_nav_layout_desc:
-        "Barra superiore per impostazione predefinita, o barra laterale della console comprimibile (204 ↔ 64 binario di icone)",
+        "Barra superiore per impostazione predefinita, o barra laterale della console comprimibile",
     sys_nav_layout_topbar: "Barra superiore",
     sys_nav_layout_console: "Console · comprimibile",
     sys_platform_columns: "Colonne piattaforma",
@@ -706,9 +706,6 @@ export const it: typeof zhCN = {
     sys_platform_columns_equal: "Colonne uguali",
     sys_air_depth: "Profondità dell'aria",
     sys_air_depth_desc: "Luce superiore neutra e atmosfera inferiore tenue",
-    sys_readability: "Leggibilità",
-    sys_readability_desc:
-        "Rende più evidente il testo secondario nelle aree di contenuto; la barra superiore resta invariata",
     side_collapse: "Comprimi barra laterale",
     side_expand: "Espandi barra laterale",
     ov_day_meta: "{date} · {count} elementi",

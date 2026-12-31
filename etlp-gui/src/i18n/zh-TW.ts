@@ -686,8 +686,6 @@ export const zhTW: typeof zhCN = {
     sys_platform_columns_equal: "等寬兩欄",
     sys_air_depth: "空氣縱深",
     sys_air_depth_desc: "首頁頂部微亮與底部淡霧，讓留白更有層次",
-    sys_readability: "可讀性",
-    sys_readability_desc: "提亮內容區次要文字，頂欄保持不變",
     side_collapse: "收起側欄",
     side_expand: "展開側欄",
     ov_day_meta: "{date} · {count} 筆",

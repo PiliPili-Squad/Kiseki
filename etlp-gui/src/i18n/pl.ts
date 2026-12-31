@@ -695,8 +695,7 @@ export const pl: typeof zhCN = {
 
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Układ nawigacji",
-    sys_nav_layout_desc:
-        "Domyślnie górny pasek lub zwijany pasek boczny konsoli (204 ↔ 64 pasek ikon)",
+    sys_nav_layout_desc: "Domyślnie górny pasek lub zwijany pasek boczny konsoli",
     sys_nav_layout_topbar: "Górny pasek",
     sys_nav_layout_console: "Konsola · zwijana",
     sys_platform_columns: "Kolumny platform",
@@ -706,9 +705,6 @@ export const pl: typeof zhCN = {
     sys_platform_columns_equal: "Równe kolumny",
     sys_air_depth: "Głębia powietrza",
     sys_air_depth_desc: "Neutralne podświetlenie u góry i delikatna atmosfera u dołu",
-    sys_readability: "Czytelność",
-    sys_readability_desc:
-        "Wyróżnia tekst drugorzędny w obszarach treści; górny pasek pozostaje bez zmian",
     side_collapse: "Zwiń pasek boczny",
     side_expand: "Rozwiń pasek boczny",
     ov_day_meta: "{date} · {count} elementów",

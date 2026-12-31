@@ -670,8 +670,7 @@ export const he: typeof zhCN = {
 
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "פריסת הניווט",
-    sys_nav_layout_desc:
-        "סרגל עליון כברירת מחדל, או סרגל צד של מסוף מתקפל (204 ↔ 64 מסילת סמלים)",
+    sys_nav_layout_desc: "סרגל עליון כברירת מחדל, או סרגל צד של מסוף מתקפל",
     sys_nav_layout_topbar: "סרגל עליון",
     sys_nav_layout_console: "מסוף · מתקפל",
     sys_platform_columns: "עמודות פלטפורמה",
@@ -681,8 +680,6 @@ export const he: typeof zhCN = {
     sys_platform_columns_equal: "עמודות שוות",
     sys_air_depth: "עומק אווירי",
     sys_air_depth_desc: "היילייט עליון ניטרלי ואווירה תחתונה עדינה",
-    sys_readability: "קריאות",
-    sys_readability_desc: "מבליט טקסט משני באזורי התוכן; הסרגל העליון נשאר ללא שינוי",
     side_collapse: "כווץ סרגל צד",
     side_expand: "הרחב סרגל צד",
     ov_day_meta: "{date} · {count} פריטים",

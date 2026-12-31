@@ -715,8 +715,6 @@ export const zhCN = {
     sys_platform_columns_equal: "等宽两列",
     sys_air_depth: "空气纵深",
     sys_air_depth_desc: "首页顶部微亮与底部淡雾，让留白更有层次",
-    sys_readability: "可读性",
-    sys_readability_desc: "提亮内容区次级文字，顶栏保持不变",
     side_collapse: "收起侧栏",
     side_expand: "展开侧栏",
     ov_day_meta: "{date} · {count} 条",

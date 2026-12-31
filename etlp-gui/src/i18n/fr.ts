@@ -707,7 +707,7 @@ export const fr: typeof zhCN = {
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Disposition de la navigation",
     sys_nav_layout_desc:
-        "Barre supérieure par défaut, ou barre latérale de console repliable (204 ↔ 64 rail d'icônes)",
+        "Barre supérieure par défaut, ou barre latérale de console repliable",
     sys_nav_layout_topbar: "Barre supérieure",
     sys_nav_layout_console: "Console · repliable",
     sys_platform_columns: "Colonnes de plateforme",
@@ -717,9 +717,6 @@ export const fr: typeof zhCN = {
     sys_platform_columns_equal: "Colonnes égales",
     sys_air_depth: "Profondeur de l'air",
     sys_air_depth_desc: "Reflet supérieur neutre et ambiance inférieure très légère",
-    sys_readability: "Lisibilité",
-    sys_readability_desc:
-        "Met en avant le texte secondaire dans les zones de contenu ; la barre supérieure reste inchangée",
     side_collapse: "Replier la barre latérale",
     side_expand: "Déplier la barre latérale",
     ov_day_meta: "{date} · {count} éléments",

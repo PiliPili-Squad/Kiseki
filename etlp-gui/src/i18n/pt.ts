@@ -697,7 +697,7 @@ export const pt: typeof zhCN = {
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Layout de navegação",
     sys_nav_layout_desc:
-        "Barra superior por padrão, ou barra lateral de console recolhível (204 ↔ 64 trilho de ícones)",
+        "Barra superior por padrão, ou barra lateral de console recolhível",
     sys_nav_layout_topbar: "Barra superior",
     sys_nav_layout_console: "Console · recolhível",
     sys_platform_columns: "Colunas de plataforma",
@@ -707,9 +707,6 @@ export const pt: typeof zhCN = {
     sys_platform_columns_equal: "Colunas iguais",
     sys_air_depth: "Profundidade do ar",
     sys_air_depth_desc: "Destaque superior neutro e ambiente inferior tênue",
-    sys_readability: "Legibilidade",
-    sys_readability_desc:
-        "Destaca o texto secundário nas áreas de conteúdo; a barra superior permanece igual",
     side_collapse: "Recolher barra lateral",
     side_expand: "Expandir barra lateral",
     ov_day_meta: "{date} · {count} itens",

@@ -698,7 +698,7 @@ export const de: typeof zhCN = {
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Navigationslayout",
     sys_nav_layout_desc:
-        "Standardmäßig obere Leiste oder einklappbare Konsolen-Seitenleiste (204 ↔ 64 Symbolleiste)",
+        "Standardmäßig obere Leiste oder einklappbare Konsolen-Seitenleiste",
     sys_nav_layout_topbar: "Obere Leiste",
     sys_nav_layout_console: "Konsole · einklappbar",
     sys_platform_columns: "Plattformspalten",
@@ -708,9 +708,6 @@ export const de: typeof zhCN = {
     sys_platform_columns_equal: "Gleiche Spalten",
     sys_air_depth: "Lufttiefe",
     sys_air_depth_desc: "Neutrale Aufhellung oben und dezente Atmosphäre unten",
-    sys_readability: "Lesbarkeit",
-    sys_readability_desc:
-        "Hebt sekundären Text in Inhaltsbereichen hervor; die obere Leiste bleibt unverändert",
     side_collapse: "Seitenleiste einklappen",
     side_expand: "Seitenleiste ausklappen",
     ov_day_meta: "{date} · {count} Einträge",

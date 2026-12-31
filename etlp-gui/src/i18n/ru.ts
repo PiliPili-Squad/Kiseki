@@ -693,7 +693,7 @@ export const ru: typeof zhCN = {
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Расположение навигации",
     sys_nav_layout_desc:
-        "По умолчанию верхняя панель или сворачиваемая боковая панель консоли (204 ↔ 64 панель значков)",
+        "По умолчанию верхняя панель или сворачиваемая боковая панель консоли",
     sys_nav_layout_topbar: "Верхняя панель",
     sys_nav_layout_console: "Консоль · сворачиваемая",
     sys_platform_columns: "Колонки платформ",
@@ -703,9 +703,6 @@ export const ru: typeof zhCN = {
     sys_platform_columns_equal: "Равные колонки",
     sys_air_depth: "Глубина воздуха",
     sys_air_depth_desc: "Нейтральный верхний блик и едва заметная нижняя атмосфера",
-    sys_readability: "Читаемость",
-    sys_readability_desc:
-        "Делает ярче вторичный текст в областях контента; верхняя панель не меняется",
     side_collapse: "Свернуть боковую панель",
     side_expand: "Развернуть боковую панель",
     ov_day_meta: "{date} · {count} элементов",
