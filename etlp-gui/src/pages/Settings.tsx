@@ -2750,12 +2750,6 @@ function SystemSection({
                     }
                 />
                 <ToggleRow
-                    label={t("sys_readability")}
-                    desc={t("sys_readability_desc")}
-                    checked={display.readabilityBoost ?? true}
-                    onChange={(v) => onDisplayChange({ readabilityBoost: v })}
-                />
-                <ToggleRow
                     label={t("sys_air_depth")}
                     desc={t("sys_air_depth_desc")}
                     checked={display.airDepth ?? true}

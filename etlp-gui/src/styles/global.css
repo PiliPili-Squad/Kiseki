@@ -1094,9 +1094,11 @@ body.platform-unknown .right-area {
     scrollbar-gutter: stable;
 }
 
-/* Readability lift: content areas only — never the topbar, sidebar or window
-   controls (`.win-btn` / `.left-svc` keep their original --text-3). */
-:root[data-style="kiseki"][data-readability="on"] .viewport {
+/* Readability lift is always on for content areas (not a user toggle) —
+   never the topbar, sidebar or window controls (`.win-btn` / `.left-svc`
+   keep their original --text-3). It stays scoped to content by setting the
+   tokens on .viewport rather than :root. */
+:root[data-style="kiseki"] .viewport {
     --text-3: color-mix(in srgb, var(--text-1) 62%, transparent);
     --text-4: color-mix(in srgb, var(--text-1) 46%, transparent);
 }
@@ -1638,8 +1640,10 @@ body.platform-unknown .right-area {
     border: none;
     border-left: 1px solid var(--line-strong);
     font-family: var(--font-sans);
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 500;
+    line-height: 1;
+    letter-spacing: 0.01em;
     white-space: nowrap;
     cursor: pointer;
     border-radius: 0 4px 4px 0;
@@ -2353,7 +2357,6 @@ body.platform-unknown .right-area {
     flex: 1 1 auto;
     min-height: 0;
     overflow: hidden;
-    container-type: size;
 }
 
 /* Air depth (default on, toggleable): neutral top lift + faint lavender/rose
@@ -2376,17 +2379,17 @@ body.platform-unknown .right-area {
     background:
         radial-gradient(
             720px 460px at 50% -12%,
-            rgba(246, 244, 238, 0.06),
+            rgba(246, 244, 238, 0.085),
             transparent 70%
         ),
         radial-gradient(
             620px 440px at 90% 106%,
-            rgba(152, 128, 214, 0.05),
+            rgba(152, 128, 214, 0.066),
             transparent 72%
         ),
         radial-gradient(
             560px 400px at 6% 102%,
-            rgba(252, 231, 233, 0.035),
+            rgba(252, 231, 233, 0.048),
             transparent 70%
         );
 }
@@ -2395,17 +2398,17 @@ body.platform-unknown .right-area {
     background:
         radial-gradient(
             720px 460px at 50% -12%,
-            rgba(255, 255, 255, 0.55),
+            rgba(255, 255, 255, 0.66),
             transparent 70%
         ),
         radial-gradient(
             620px 440px at 90% 106%,
-            rgba(152, 128, 214, 0.045),
+            rgba(152, 128, 214, 0.058),
             transparent 72%
         ),
         radial-gradient(
             560px 400px at 6% 102%,
-            rgba(252, 231, 233, 0.06),
+            rgba(252, 231, 233, 0.075),
             transparent 70%
         );
 }
@@ -2437,6 +2440,10 @@ body.platform-unknown .right-area {
     cursor: grab;
     transform: translate3d(0, 0, 0);
     overflow: hidden;
+    /* Size container for the short-window empty-state query. Kept on the
+       curtain (not .ov-stage) so the pull handle stays above the console
+       top mask in the viewport stacking context. */
+    container-type: size;
 }
 
 /* The curtain is opaque to hide the timeline, so repeat the app-level
@@ -2590,10 +2597,6 @@ body.platform-unknown .right-area {
     .ov-curtain .empty-state {
         gap: 5px;
         padding: 10px 24px 112px;
-    }
-
-    .ov-curtain .empty-sub {
-        min-height: 1.6em;
     }
 
     .ov-curtain .empty-arch-strip {

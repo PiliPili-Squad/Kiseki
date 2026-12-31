@@ -687,7 +687,7 @@ export const th: typeof zhCN = {
     sys_platform_columns_compact: "กะทัดรัด",
     sys_platform_columns_equal: "คอลัมน์เท่ากัน",
     sys_air_depth: "ความลึกของอากาศ",
-    sys_air_depth_desc: "ไฮไลต์ด้านบนแบบกลาง ๆ และบรรยากาศด้านล่างจาง ๆ ไม่มีโทนเขียว",
+    sys_air_depth_desc: "ไฮไลต์ด้านบนแบบกลาง ๆ และบรรยากาศด้านล่างจาง ๆ",
     sys_readability: "ความอ่านง่าย",
     sys_readability_desc:
         "ทำให้ข้อความรองในพื้นที่เนื้อหาสว่างขึ้น แถบด้านบนไม่เปลี่ยนแปลง",

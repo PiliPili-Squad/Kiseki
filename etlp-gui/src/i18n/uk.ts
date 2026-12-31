@@ -701,8 +701,7 @@ export const uk: typeof zhCN = {
     sys_platform_columns_compact: "Компактний",
     sys_platform_columns_equal: "Рівні колонки",
     sys_air_depth: "Глибина повітря",
-    sys_air_depth_desc:
-        "Нейтральний верхній блиск і ледь помітна нижня атмосфера, без зеленого відтінку",
+    sys_air_depth_desc: "Нейтральний верхній блиск і ледь помітна нижня атмосфера",
     sys_readability: "Читабельність",
     sys_readability_desc:
         "Робить яскравішим другорядний текст в областях контенту; верхня панель не змінюється",

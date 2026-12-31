@@ -18,7 +18,6 @@ describe("display preferences", () => {
         expect(d.navLayout).toBe("topbar");
         expect(d.sidebarCollapsed).toBe(false);
         expect(d.airDepth).toBe(true);
-        expect(d.readabilityBoost).toBe(true);
         expect(d.platformColumns).toBe("compact");
         expect(d.navStyle).toBe("boxed");
         expect(d.bgAtmos).toBe("none");
@@ -49,7 +48,6 @@ describe("display preferences", () => {
         expect(d.navLayout).toBe("topbar");
         expect(d.sidebarCollapsed).toBe(false);
         expect(d.airDepth).toBe(true);
-        expect(d.readabilityBoost).toBe(true);
         expect(d.platformColumns).toBe("compact");
     });
 
@@ -61,7 +59,6 @@ describe("display preferences", () => {
                 navLayout: "console",
                 sidebarCollapsed: true,
                 airDepth: false,
-                readabilityBoost: false,
                 platformColumns: "equal",
             }),
         );
@@ -69,7 +66,6 @@ describe("display preferences", () => {
         expect(d.navLayout).toBe("console");
         expect(d.sidebarCollapsed).toBe(true);
         expect(d.airDepth).toBe(false);
-        expect(d.readabilityBoost).toBe(false);
         expect(d.platformColumns).toBe("equal");
 
         localStorage.setItem(
@@ -78,7 +74,6 @@ describe("display preferences", () => {
                 navLayout: "bogus",
                 sidebarCollapsed: "yes",
                 airDepth: "nope",
-                readabilityBoost: 0,
                 platformColumns: "wide",
             }),
         );
@@ -86,7 +81,6 @@ describe("display preferences", () => {
         expect(d.navLayout).toBe("topbar");
         expect(d.sidebarCollapsed).toBe(false);
         expect(d.airDepth).toBe(true);
-        expect(d.readabilityBoost).toBe(true);
         expect(d.platformColumns).toBe("compact");
     });
 
@@ -94,13 +88,12 @@ describe("display preferences", () => {
         applyDisplay({
             ...defaultDisplay(),
             navLayout: "console",
-            readabilityBoost: false,
             airDepth: false,
             platformColumns: "equal",
         });
         const root = document.documentElement;
         expect(root.getAttribute("data-nav-layout")).toBe("console");
-        expect(root.getAttribute("data-readability")).toBe("off");
+        expect(root.getAttribute("data-readability")).toBeNull();
         expect(root.getAttribute("data-air-depth")).toBe("off");
         expect(root.getAttribute("data-platform-columns")).toBe("equal");
     });

@@ -689,8 +689,7 @@ export const ar: typeof zhCN = {
     sys_platform_columns_compact: "مضغوط",
     sys_platform_columns_equal: "أعمدة متساوية",
     sys_air_depth: "العمق الهوائي",
-    sys_air_depth_desc:
-        "إبراز محايد في الأعلى وأجواء خفيفة جدًا في الأسفل، دون مسحة خضراء",
+    sys_air_depth_desc: "إبراز محايد في الأعلى وأجواء خفيفة جدًا في الأسفل",
     sys_readability: "قابلية القراءة",
     sys_readability_desc:
         "يبرز النصوص الثانوية داخل مناطق المحتوى؛ يبقى الشريط العلوي دون تغيير",

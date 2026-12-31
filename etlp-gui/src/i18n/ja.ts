@@ -692,8 +692,7 @@ export const ja: typeof zhCN = {
     sys_platform_columns_compact: "コンパクト",
     sys_platform_columns_equal: "等幅 2 列",
     sys_air_depth: "空気の奥行き",
-    sys_air_depth_desc:
-        "ニュートラルな上部のハイライトとごく淡い下部の雰囲気、緑色かぶりなし",
+    sys_air_depth_desc: "ニュートラルな上部のハイライトとごく淡い下部の雰囲気",
     sys_readability: "可読性",
     sys_readability_desc:
         "コンテンツ領域内の補助テキストを明るく表示。トップバーは変更しません",

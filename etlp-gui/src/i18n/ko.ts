@@ -688,7 +688,7 @@ export const ko: typeof zhCN = {
     sys_platform_columns_compact: "컴팩트",
     sys_platform_columns_equal: "동일 너비 열",
     sys_air_depth: "공기 깊이",
-    sys_air_depth_desc: "중립적인 상단 강조와 은은한 하단 분위기, 초록색 기운 없음",
+    sys_air_depth_desc: "중립적인 상단 강조와 은은한 하단 분위기",
     sys_readability: "가독성",
     sys_readability_desc:
         "콘텐츠 영역의 보조 텍스트를 밝게 표시하며 상단 바는 그대로 유지합니다",

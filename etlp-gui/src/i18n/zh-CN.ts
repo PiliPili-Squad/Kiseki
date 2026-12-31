@@ -42,7 +42,7 @@ export const zhCN = {
     ov_recent_sync_multi_bgm: "命中 {count} 个 Bangumi 条目",
     ov_recent_sync_movie: "电影",
     ov_recent_sync_backfill_eps: "回补 {range}",
-    ov_recent_sync_plus_eps: "回补{count}集",
+    ov_recent_sync_plus_eps: "回补 {count} 集",
 
     // Toasts
     toast_started: "服务已在端口 {port} 启动",
@@ -706,7 +706,7 @@ export const zhCN = {
 
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "导航形态",
-    sys_nav_layout_desc: "默认顶栏，或可收起的仪表侧栏（204 ↔ 64 图标轨）",
+    sys_nav_layout_desc: "默认使用顶栏，或切换为可收起的仪表侧栏",
     sys_nav_layout_topbar: "顶栏",
     sys_nav_layout_console: "仪表·可收起",
     sys_platform_columns: "平台列布局",
@@ -714,7 +714,7 @@ export const zhCN = {
     sys_platform_columns_compact: "紧凑",
     sys_platform_columns_equal: "等宽两列",
     sys_air_depth: "空气纵深",
-    sys_air_depth_desc: "中性顶部微亮与底部极淡氛围，不偏绿",
+    sys_air_depth_desc: "首页顶部微亮与底部淡雾，让留白更有层次",
     sys_readability: "可读性",
     sys_readability_desc: "提亮内容区次级文字，顶栏保持不变",
     side_collapse: "收起侧栏",
@@ -725,5 +725,5 @@ export const zhCN = {
     ov_day_fail_jump_tip: "跳到当天的失败记录",
     ov_today_digest: "今日",
     ov_today_tick_failed: "同步失败",
-    ov_recent_sync_extra_items: "回补{count}条",
+    ov_recent_sync_extra_items: "回补 {count} 条",
 };

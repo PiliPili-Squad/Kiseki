@@ -710,8 +710,7 @@ export const es: typeof zhCN = {
     sys_platform_columns_compact: "Compacto",
     sys_platform_columns_equal: "Columnas iguales",
     sys_air_depth: "Profundidad aérea",
-    sys_air_depth_desc:
-        "Brillo superior neutro y ambiente inferior tenue, sin tinte verde",
+    sys_air_depth_desc: "Brillo superior neutro y ambiente inferior tenue",
     sys_readability: "Legibilidad",
     sys_readability_desc:
         "Realza el texto secundario dentro de las áreas de contenido; la barra superior no cambia",

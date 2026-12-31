@@ -701,8 +701,7 @@ export const sk: typeof zhCN = {
     sys_platform_columns_compact: "Kompaktné",
     sys_platform_columns_equal: "Rovnaké stĺpce",
     sys_air_depth: "Hĺbka vzduchu",
-    sys_air_depth_desc:
-        "Neutrálne horné zvýraznenie a jemná spodná atmosféra, bez zeleného odtieňa",
+    sys_air_depth_desc: "Neutrálne horné zvýraznenie a jemná spodná atmosféra",
     sys_readability: "Čitateľnosť",
     sys_readability_desc:
         "Zvýrazní sekundárny text v oblastiach obsahu; horná lišta zostáva nezmenená",

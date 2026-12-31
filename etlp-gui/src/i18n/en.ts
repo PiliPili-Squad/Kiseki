@@ -738,7 +738,7 @@ export const en: typeof zhCN = {
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Navigation Layout",
     sys_nav_layout_desc:
-        "Topbar by default, or a collapsible console sidebar (204 ↔ 64 icon rail)",
+        "Use the topbar by default, or switch to a collapsible console sidebar",
     sys_nav_layout_topbar: "Topbar",
     sys_nav_layout_console: "Console · collapsible",
     sys_platform_columns: "Platform Columns",
@@ -747,7 +747,7 @@ export const en: typeof zhCN = {
     sys_platform_columns_compact: "Compact",
     sys_platform_columns_equal: "Equal columns",
     sys_air_depth: "Air Depth",
-    sys_air_depth_desc: "Neutral top highlight and faint bottom ambience, no green cast",
+    sys_air_depth_desc: "Subtle top light and soft bottom haze on Home for more depth",
     sys_readability: "Readability",
     sys_readability_desc:
         "Lifts secondary text inside content areas; topbar stays unchanged",

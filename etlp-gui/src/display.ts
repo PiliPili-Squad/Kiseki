@@ -231,8 +231,6 @@ export interface DisplaySettings {
     bgAtmos: BgAtmos;
     /** Neutral air-depth ambience on the Home stage (default on). */
     airDepth: boolean;
-    /** Readability lift for secondary text inside content areas (default on). */
-    readabilityBoost: boolean;
     /** Timeline platform target rows: compact flow (default) or equal columns. */
     platformColumns: PlatformColumns;
     /** Logo orbit / transition motion level. */
@@ -259,7 +257,6 @@ export function defaultDisplay(): DisplaySettings {
         sidebarCollapsed: false,
         bgAtmos: "none",
         airDepth: true,
-        readabilityBoost: true,
         platformColumns: "compact",
         motionLevel: "flow10",
         showTopbarStatus: false,
@@ -305,7 +302,6 @@ export function loadDisplay(): DisplaySettings {
                 sidebarCollapsed: parsed.sidebarCollapsed === true,
                 bgAtmos: normalizeBgAtmos(parsed.bgAtmos),
                 airDepth: parsed.airDepth !== false,
-                readabilityBoost: parsed.readabilityBoost !== false,
                 platformColumns: normalizePlatformColumns(parsed.platformColumns),
                 motionLevel: normalizeMotionLevel(parsed.motionLevel),
                 showTopbarStatus: parsed.showTopbarStatus === true,
@@ -384,7 +380,6 @@ export function applyDisplay(s: DisplaySettings) {
     root.setAttribute("data-nav-layout", normalizeNavLayout(s.navLayout));
     root.setAttribute("data-bg", normalizeBgAtmos(s.bgAtmos));
     root.setAttribute("data-air-depth", s.airDepth === false ? "off" : "on");
-    root.setAttribute("data-readability", s.readabilityBoost === false ? "off" : "on");
     root.setAttribute(
         "data-platform-columns",
         normalizePlatformColumns(s.platformColumns),

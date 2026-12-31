@@ -706,8 +706,7 @@ export const pt: typeof zhCN = {
     sys_platform_columns_compact: "Compacto",
     sys_platform_columns_equal: "Colunas iguais",
     sys_air_depth: "Profundidade do ar",
-    sys_air_depth_desc:
-        "Destaque superior neutro e ambiente inferior tênue, sem tom esverdeado",
+    sys_air_depth_desc: "Destaque superior neutro e ambiente inferior tênue",
     sys_readability: "Legibilidade",
     sys_readability_desc:
         "Destaca o texto secundário nas áreas de conteúdo; a barra superior permanece igual",

@@ -702,8 +702,7 @@ export const ru: typeof zhCN = {
     sys_platform_columns_compact: "Компактный",
     sys_platform_columns_equal: "Равные колонки",
     sys_air_depth: "Глубина воздуха",
-    sys_air_depth_desc:
-        "Нейтральный верхний блик и едва заметная нижняя атмосфера, без зелёного оттенка",
+    sys_air_depth_desc: "Нейтральный верхний блик и едва заметная нижняя атмосфера",
     sys_readability: "Читаемость",
     sys_readability_desc:
         "Делает ярче вторичный текст в областях контента; верхняя панель не меняется",

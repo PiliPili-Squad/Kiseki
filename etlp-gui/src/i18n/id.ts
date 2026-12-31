@@ -698,8 +698,7 @@ export const id: typeof zhCN = {
     sys_platform_columns_compact: "Ringkas",
     sys_platform_columns_equal: "Kolom sama lebar",
     sys_air_depth: "Kedalaman Udara",
-    sys_air_depth_desc:
-        "Sorotan atas netral dan suasana bawah samar, tanpa semburat hijau",
+    sys_air_depth_desc: "Sorotan atas netral dan suasana bawah samar",
     sys_readability: "Keterbacaan",
     sys_readability_desc:
         "Mencerahkan teks sekunder di area konten; bilah atas tetap sama",

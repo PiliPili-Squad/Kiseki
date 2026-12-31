@@ -707,8 +707,7 @@ export const de: typeof zhCN = {
     sys_platform_columns_compact: "Kompakt",
     sys_platform_columns_equal: "Gleiche Spalten",
     sys_air_depth: "Lufttiefe",
-    sys_air_depth_desc:
-        "Neutrale Aufhellung oben und dezente Atmosphäre unten, ohne Grünstich",
+    sys_air_depth_desc: "Neutrale Aufhellung oben und dezente Atmosphäre unten",
     sys_readability: "Lesbarkeit",
     sys_readability_desc:
         "Hebt sekundären Text in Inhaltsbereichen hervor; die obere Leiste bleibt unverändert",

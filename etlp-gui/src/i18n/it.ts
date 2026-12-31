@@ -705,8 +705,7 @@ export const it: typeof zhCN = {
     sys_platform_columns_compact: "Compatto",
     sys_platform_columns_equal: "Colonne uguali",
     sys_air_depth: "Profondità dell'aria",
-    sys_air_depth_desc:
-        "Luce superiore neutra e atmosfera inferiore tenue, senza tonalità verde",
+    sys_air_depth_desc: "Luce superiore neutra e atmosfera inferiore tenue",
     sys_readability: "Leggibilità",
     sys_readability_desc:
         "Rende più evidente il testo secondario nelle aree di contenuto; la barra superiore resta invariata",

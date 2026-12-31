@@ -694,7 +694,7 @@ export const tr: typeof zhCN = {
     sys_platform_columns_compact: "Kompakt",
     sys_platform_columns_equal: "Eşit sütunlar",
     sys_air_depth: "Hava Derinliği",
-    sys_air_depth_desc: "Nötr üst vurgu ve hafif alt atmosfer, yeşil ton yok",
+    sys_air_depth_desc: "Nötr üst vurgu ve hafif alt atmosfer",
     sys_readability: "Okunabilirlik",
     sys_readability_desc:
         "İçerik alanlarındaki ikincil metni belirginleştirir; üst çubuk değişmez",

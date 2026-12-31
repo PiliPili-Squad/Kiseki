@@ -694,8 +694,7 @@ export const sr: typeof zhCN = {
     sys_platform_columns_compact: "Компактно",
     sys_platform_columns_equal: "Једнаке колоне",
     sys_air_depth: "Дубина ваздуха",
-    sys_air_depth_desc:
-        "Неутралан горњи сјај и веома блага доња атмосфера, без зеленог призвука",
+    sys_air_depth_desc: "Неутралан горњи сјај и веома блага доња атмосфера",
     sys_readability: "Читљивост",
     sys_readability_desc:
         "Истиче секундарни текст у областима садржаја; горња трака остаје непромењена",

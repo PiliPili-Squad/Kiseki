@@ -1386,8 +1386,8 @@ export default function Overview({
     );
 
     const dayGroups = useMemo(() => {
-        const today = new Date();
-        const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
+        const today = new Date(todayCutoff);
+        const yesterday = new Date(todayCutoff - 24 * 60 * 60 * 1000);
         const groups: {
             key: string;
             label: string;
@@ -1420,7 +1420,7 @@ export default function Overview({
             last.records.push(rec);
         }
         return groups;
-    }, [visibleRecords, t, locale]);
+    }, [visibleRecords, todayCutoff, t, locale]);
 
     const todayRecords = useMemo(() => {
         const today = new Date(todayCutoff);
