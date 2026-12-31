@@ -2282,6 +2282,7 @@ pub fn run() {
             commands::stop_server,
             commands::restart_server,
             commands::get_server_status,
+            commands::start_window_drag,
             commands::get_config,
             commands::update_config_field,
             commands::reload_config,

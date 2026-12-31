@@ -4,8 +4,8 @@ const { startDraggingMock } = vi.hoisted(() => ({
     startDraggingMock: vi.fn(),
 }));
 
-vi.mock("@tauri-apps/api/window", () => ({
-    getCurrentWindow: () => ({ startDragging: startDraggingMock }),
+vi.mock("@tauri-apps/api/core", () => ({
+    invoke: startDraggingMock,
 }));
 
 import { armWindowDrag } from "./windowDrag";
@@ -51,6 +51,6 @@ describe("armWindowDrag", () => {
             new MouseEvent("mousemove", { buttons: 1, clientX: 120, clientY: 100 }),
         );
         expect(onStart).toHaveBeenCalledTimes(1);
-        expect(startDraggingMock).toHaveBeenCalledTimes(1);
+        expect(startDraggingMock).toHaveBeenCalledWith("start_window_drag");
     });
 });
