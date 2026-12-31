@@ -3129,8 +3129,11 @@ body.platform-unknown .right-area {
     z-index: 25;
 }
 
+/* Mirror the topbar's sticky pattern (-24px for the 24px viewport padding):
+   the console viewport reserves 52px, so the bar needs top:-52px to stick at
+   the viewport top instead of 52px lower, which overlapped the first row. */
 .app.nav-console .subnav-bar {
-    top: 0;
+    top: -52px;
     padding-top: 52px;
     margin-top: -52px;
 }
@@ -3156,9 +3159,6 @@ body.platform-macos .app.nav-console .sidebar {
     border-bottom: 1px solid var(--line);
     margin-bottom: 18px;
     gap: 12px;
-    /* Keep a 2px opaque bleed under the hairline so a scrolling row's
-       descender tip cannot peek out below the sticky header as a stray dot. */
-    box-shadow: 0 2px 0 var(--bg);
 }
 
 .subnav-tabs {
