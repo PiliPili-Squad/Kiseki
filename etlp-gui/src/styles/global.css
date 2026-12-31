@@ -2447,7 +2447,7 @@ body.platform-unknown .right-area {
     z-index: 2;
     background: var(--bg);
     touch-action: none;
-    cursor: grab;
+    cursor: default;
     transform: translate3d(0, 0, 0);
     overflow: hidden;
     /* Size container for the short-window empty-state query. Kept on the
@@ -2632,8 +2632,25 @@ body.platform-unknown .right-area {
     border-radius: 8px;
     background: transparent;
     color: var(--text-2);
-    cursor: pointer;
+    cursor: grab;
     transition: color 0.16s ease;
+}
+
+/* Larger invisible pull-up hit area around the lift entry: extend upward as
+   far as the gap above the button allows, so hovering/grabbing just above the
+   label still starts the curtain drag without covering the today digest. */
+.curtain-lift::before {
+    content: "";
+    position: absolute;
+    left: -44px;
+    right: -44px;
+    bottom: -12px;
+    top: calc(-1 * clamp(4px, calc(50cqh - 323px), 36px));
+    border-radius: 12px;
+}
+
+.ov-stage.is-dragging .curtain-lift {
+    cursor: grabbing;
 }
 
 .curtain-lift-grip {
