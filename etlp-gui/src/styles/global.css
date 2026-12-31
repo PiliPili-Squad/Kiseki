@@ -1640,9 +1640,9 @@ body.platform-unknown .right-area {
     border: none;
     border-left: 1px solid var(--line-strong);
     font-family: var(--font-sans);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 500;
-    line-height: 1;
+    line-height: 1.3;
     letter-spacing: 0.01em;
     white-space: nowrap;
     cursor: pointer;
