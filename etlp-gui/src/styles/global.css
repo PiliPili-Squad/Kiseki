@@ -1982,6 +1982,20 @@ body.platform-unknown .right-area {
     font-variant-numeric: tabular-nums;
 }
 
+.empty-arch-v.is-stopped {
+    color: var(--text-2);
+    letter-spacing: 0.04em;
+}
+
+/* Fixed action row keeps dial/title/sub on the same y-axis across ready,
+   waiting, stopped, and remembered-facade states. */
+.empty-action-slot {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    min-height: 25px;
+}
+
 .empty-cta-btn {
     margin-top: 4px;
 }

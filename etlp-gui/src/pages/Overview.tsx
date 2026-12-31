@@ -335,9 +335,11 @@ interface Props {
 function ServiceUptimeStrip({
     uptimeSecs,
     visible,
+    stopped,
 }: {
     uptimeSecs: number | null;
     visible: boolean;
+    stopped: boolean;
 }) {
     const [uptime, setUptime] = useState(uptimeSecs ?? 0);
 
@@ -358,12 +360,20 @@ function ServiceUptimeStrip({
         };
     }, [uptimeSecs, visible]);
 
-    if (uptimeSecs == null) return null;
+    if (!stopped && uptimeSecs == null) return null;
     return (
         <div className="empty-arch-strip">
             <div className="empty-arch-cell">
-                <span className="empty-arch-k">UPTIME</span>
-                <span className="empty-arch-v">{formatUptimeWithSeconds(uptime)}</span>
+                {stopped ? (
+                    <span className="empty-arch-v is-stopped">STOPPED</span>
+                ) : (
+                    <>
+                        <span className="empty-arch-k">UPTIME</span>
+                        <span className="empty-arch-v">
+                            {formatUptimeWithSeconds(uptime)}
+                        </span>
+                    </>
+                )}
             </div>
         </div>
     );
@@ -1247,23 +1257,22 @@ export default function Overview({
 
             <div className="empty-title">{title}</div>
             <div className="empty-sub">{sub}</div>
-            {status.running && (
-                <>
-                    <ServiceUptimeStrip
-                        uptimeSecs={status.uptime_secs}
-                        visible={documentVisible && !staticMotion && !isOpen}
-                    />
-                    {!recordsExist && !syncConfigured && (
-                        <button
-                            type="button"
-                            className="btn-text empty-cta-btn"
-                            onClick={onOpenSync}
-                        >
-                            {t("ov_empty_ready_cta")}
-                        </button>
-                    )}
-                </>
-            )}
+            <ServiceUptimeStrip
+                uptimeSecs={status.running ? status.uptime_secs : null}
+                visible={documentVisible && !staticMotion && !isOpen && status.running}
+                stopped={!status.running}
+            />
+            <div className="empty-action-slot">
+                {status.running && !recordsExist && !syncConfigured && (
+                    <button
+                        type="button"
+                        className="btn-text empty-cta-btn"
+                        onClick={onOpenSync}
+                    >
+                        {t("ov_empty_ready_cta")}
+                    </button>
+                )}
+            </div>
             {recordsExist && (
                 <button
                     ref={liftRef}
