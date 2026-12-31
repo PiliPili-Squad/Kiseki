@@ -1733,14 +1733,6 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                                 type="button"
                                 className="side-toggle"
                                 onClick={toggleSidebar}
-                                data-tip={
-                                    sidebarCollapsed
-                                        ? t("side_expand")
-                                        : t("side_collapse")
-                                }
-                                data-tip-placement={
-                                    sidebarCollapsed ? "right" : undefined
-                                }
                                 aria-label={
                                     sidebarCollapsed
                                         ? t("side_expand")
