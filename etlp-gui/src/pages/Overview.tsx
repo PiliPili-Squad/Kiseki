@@ -2863,7 +2863,6 @@ export default function Overview({
                 type="button"
                 className="curtain-pull"
                 aria-label={t("ov_home_curtain_pull")}
-                data-tip={t("ov_home_curtain_pull")}
                 aria-hidden={!isOpen || !recordsExist}
                 disabled={!isOpen || !recordsExist}
                 tabIndex={isOpen && recordsExist ? undefined : -1}
