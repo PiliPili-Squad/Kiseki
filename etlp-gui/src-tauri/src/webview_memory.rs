@@ -236,8 +236,7 @@ fn should_dispatch_on_report(
     applied: Option<MemoryTargetLevel>,
     next_level: MemoryTargetLevel,
 ) -> bool {
-    !(applied == Some(MemoryTargetLevel::Normal)
-        && next_level == MemoryTargetLevel::Normal)
+    applied != Some(next_level)
 }
 
 /// Start the periodic (1 s) reevaluation loop that catches the focused-idle
@@ -728,6 +727,10 @@ mod tests {
             Some(MemoryTargetLevel::Normal),
             MemoryTargetLevel::Normal
         ));
+        assert!(!should_dispatch_on_report(
+            Some(MemoryTargetLevel::Low),
+            MemoryTargetLevel::Low
+        ));
         assert!(should_dispatch_on_report(
             Some(MemoryTargetLevel::Normal),
             MemoryTargetLevel::Low
@@ -737,6 +740,7 @@ mod tests {
             MemoryTargetLevel::Normal
         ));
         assert!(should_dispatch_on_report(None, MemoryTargetLevel::Normal));
+        assert!(should_dispatch_on_report(None, MemoryTargetLevel::Low));
     }
 
     #[test]

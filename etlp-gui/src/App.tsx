@@ -1233,8 +1233,8 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                 addToast(msg, true);
                 if (!alreadyInProgress) {
                     setUpdateInstallErr(msg);
-                    publishUpdateProgress(null);
                 }
+                publishUpdateProgress(null);
                 downloadingUpdateRef.current = false;
                 setDownloadingUpdate(false);
             }
