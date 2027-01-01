@@ -5464,10 +5464,9 @@ pub async fn backup_config(
                 if etlp_config::existing_config_path(&cfg_dir).is_none() {
                     let path = cfg_dir.join("config.toml");
                     write_default_config(&path)?;
-                    // `write_default_config` may seed from the user's
-                    // ~/Downloads/config.toml template, so read the file that
-                    // was actually published instead of assuming built-in
-                    // defaults; fall back only if that read/parse fails.
+                    // Read the file that was actually published instead of
+                    // assuming built-in defaults; fall back only if that
+                    // read/parse fails.
                     let defaults = load_or_default_config(&cfg_dir)
                         .unwrap_or_else(|_| Config::with_defaults(path));
                     let next = effective_trakt_client_id(&defaults);
@@ -8165,30 +8164,9 @@ fn write_default_config_with_template(
     }
 }
 
-/// Resolve the template used to seed a brand-new config.
-///
-/// Prefers a user-provided `~/Downloads/config.toml` so users can drop in a
-/// pre-filled file and have it adopted verbatim on first run; falls back to
-/// the template embedded at build time when none is present (or unreadable).
+/// Template used to seed a brand-new config; always the embedded default so a
+/// fresh install is deterministic and never adopts unrelated files.
 fn default_config_template() -> String {
-    if let Some(home) = dirs::home_dir() {
-        let user_template = home.join("Downloads").join("config.toml");
-        if user_template.is_file() {
-            match std::fs::read_to_string(&user_template) {
-                Ok(contents) => {
-                    debug!(
-                        path = %user_template.display(),
-                        "seeding config from user template in Downloads"
-                    );
-                    return contents;
-                }
-                Err(e) => warn!(
-                    path = %user_template.display(),
-                    "read user template failed: {e} — using embedded default"
-                ),
-            }
-        }
-    }
     include_str!("../default_config.toml").to_owned()
 }
 
@@ -8205,6 +8183,20 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
+
+    #[test]
+    fn embedded_default_config_template_parses() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        etlp_config::write_config_str(&path, &super::default_config_template())
+            .expect("write default template");
+        let cfg = etlp_config::Config::load_file(&path).expect("load template");
+        assert_eq!(cfg.dev.log_level, "info");
+        assert!(!cfg.dev.kill_process_at_start);
+        assert!(cfg.dev.log_file.is_none());
+        assert_eq!(cfg.server.listen_port, 58_000);
+        assert!(!cfg.gui.onboarding_completed);
+    }
 
     #[test]
     fn listen_port_field_is_detected_exactly() {
@@ -10561,7 +10553,7 @@ mod tests {
         let cfg_dir = tempfile::tempdir().expect("cfg dir");
         let data_dir = tempfile::tempdir().expect("data dir");
         let config_path = cfg_dir.path().join("config.toml");
-        // Use a controlled fixture instead of the real Downloads template.
+        // Use a controlled fixture instead of the embedded default template.
         std::fs::write(
             &config_path,
             "[trakt]\nclient_id = \"\"\nclient_secret = \"secret\"\n",

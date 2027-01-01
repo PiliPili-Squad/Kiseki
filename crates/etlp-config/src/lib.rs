@@ -222,7 +222,7 @@ impl Default for DevSection {
             log_file: None,
             log_max_size_mb: 50,
             log_max_files: 7,
-            kill_process_at_start: true,
+            kill_process_at_start: false,
             proxy_http: None,
             proxy_https: None,
             proxy_enabled: false,
@@ -943,7 +943,7 @@ const DEFAULT_CONFIG_TOML: &str = "\
 # log_level = \"info\"
 # log_max_size_mb = 50   # rotate once the log exceeds this size (20–200 MB)
 # log_max_files = 7      # number of rotated log files to keep (1–14)
-# kill_process_at_start = true
+# kill_process_at_start = false
 # pretty_title = true
 # user_agent = \"Kiseki\" # custom User-Agent for normal requests; download/prefetch UAs are fixed
 ";
@@ -1002,7 +1002,7 @@ speed_dummy = 1.5
         assert_eq!(cfg.dev.log_level, "info");
         assert_eq!(cfg.dev.log_max_size_mb, 50);
         assert_eq!(cfg.dev.log_max_files, 7);
-        assert!(cfg.dev.kill_process_at_start);
+        assert!(!cfg.dev.kill_process_at_start);
         assert_eq!(cfg.playlist.item_limit, 0);
         assert_eq!(cfg.dandan.port, 8080);
         assert_eq!(cfg.server.listen_port, DEFAULT_LISTEN_PORT);

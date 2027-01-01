@@ -31,8 +31,8 @@ log_max_size_mb = 50
 # Number of rotated log files to keep, 1–14; the oldest is removed.
 log_max_files = 7
 
-# Log file path; leave commented to log to stderr only.
-log_file = "./log.txt"
+# Log file path for the CLI; leave commented to log to stderr only.
+# log_file = "./log.txt"
 kill_process_at_start = false
 
 # Prepend the Emby title to the player window title (mpv / PotPlayer only).
