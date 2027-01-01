@@ -1,7 +1,5 @@
 import {
-    lazy,
     memo,
-    Suspense,
     useState,
     useEffect,
     useCallback,
@@ -27,7 +25,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { KisekiLiveLogo, KisekiStaticLogo, type LogoAnim } from "./components/KisekiLogo";
 import { BangumiIcon, TraktIcon } from "./components/PlatformIcons";
 import { TooltipLayer } from "./components/TooltipLayer";
-import type { OnboardingResult } from "./components/Onboarding";
+import Onboarding, { type OnboardingResult } from "./components/Onboarding";
 import {
     type DisplaySettings,
     loadDisplay,
@@ -37,7 +35,8 @@ import {
     resolveThemeMode,
 } from "./display";
 import Overview, { HOME_CURTAIN_KEY } from "./pages/Overview";
-import type { SectionTab } from "./pages/Settings";
+import Settings, { type SectionTab } from "./pages/Settings";
+import Logs from "./pages/Logs";
 import { formatUptimeWithSeconds } from "./uptime";
 import { mapUpdateError } from "./updateHelpers";
 import {
@@ -54,31 +53,12 @@ import {
     type SectionId,
 } from "./navState";
 import { deriveSidebarFootDisplay } from "./sidebarStatus";
-import { preloadSectionTarget } from "./pages/preload";
 import {
     SYNC_COACHMARK_KEY,
     computeSyncCoachmarkPosition,
     isSyncCoachmarkVisible,
     type CoachmarkPosition,
 } from "./syncCoachmark";
-
-// Non-first-screen heavy pages load on demand; lazy module instances stay
-// cached after first visit so repeat navigation is instant.
-const Settings = lazy(() => import("./pages/Settings"));
-const Logs = lazy(() => import("./pages/Logs"));
-const Onboarding = lazy(() => import("./components/Onboarding"));
-
-/** Transparent placeholder shown while a lazy view chunk loads. */
-function ViewSuspenseFallback() {
-    return (
-        <div
-            className="view-loading"
-            aria-busy="true"
-            aria-hidden="true"
-            style={{ minHeight: "50vh" }}
-        />
-    );
-}
 
 export type { ThemeMode, LangMode, DisplaySettings } from "./display";
 export type { SectionId } from "./navState";
@@ -1843,22 +1823,6 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                                 ref={tab.id === "sync" ? syncNavBtnRef : undefined}
                                 type="button"
                                 className={`nav-tab${section === tab.id ? " is-active-tab active" : ""}`}
-                                onPointerEnter={() =>
-                                    preloadSectionTarget(
-                                        tab.id,
-                                        tab.id === "overview"
-                                            ? null
-                                            : (subs[tab.id] ?? null),
-                                    )
-                                }
-                                onFocus={() =>
-                                    preloadSectionTarget(
-                                        tab.id,
-                                        tab.id === "overview"
-                                            ? null
-                                            : (subs[tab.id] ?? null),
-                                    )
-                                }
                                 onClick={() => {
                                     if (Date.now() - lastNavDragAtRef.current < 300) {
                                         return;
@@ -1937,22 +1901,6 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                                     }
                                     aria-label={label}
                                     aria-current={section === tab.id ? "page" : undefined}
-                                    onPointerEnter={() =>
-                                        preloadSectionTarget(
-                                            tab.id,
-                                            tab.id === "overview"
-                                                ? null
-                                                : (subs[tab.id] ?? null),
-                                        )
-                                    }
-                                    onFocus={() =>
-                                        preloadSectionTarget(
-                                            tab.id,
-                                            tab.id === "overview"
-                                                ? null
-                                                : (subs[tab.id] ?? null),
-                                        )
-                                    }
                                     onClick={() => {
                                         if (Date.now() - lastNavDragAtRef.current < 300) {
                                             return;
@@ -2019,12 +1967,6 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                                                     ? " is-active-tab active"
                                                     : ""
                                             }`}
-                                            onPointerEnter={() =>
-                                                preloadSectionTarget(section, tab.id)
-                                            }
-                                            onFocus={() =>
-                                                preloadSectionTarget(section, tab.id)
-                                            }
                                             onClick={() => handleSubChange(tab.id)}
                                         >
                                             {section === "sync" &&
@@ -2057,27 +1999,21 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                             </div>
 
                             {settingsLeaf ? (
-                                <Suspense fallback={<ViewSuspenseFallback />}>
-                                    <Settings
-                                        section={settingsLeaf}
-                                        addToast={addToast}
-                                        display={display}
-                                        onDisplayChange={onDisplayChange}
-                                        onAbout={() => setShowAbout(true)}
-                                        onOpenOnboarding={() =>
-                                            setOnboardingMode("reopen")
-                                        }
-                                        updateInstall={updateInstall}
-                                        pendingMappingJump={mappingJump}
-                                        onConsumeMappingJump={handleConsumeMappingJump}
-                                        pendingSyncNotifyJump={syncNotifyJump}
-                                        onConsumeSyncNotifyJump={
-                                            handleConsumeSyncNotifyJump
-                                        }
-                                        staticMotion={staticMotion}
-                                        configRev={configRev}
-                                    />
-                                </Suspense>
+                                <Settings
+                                    section={settingsLeaf}
+                                    addToast={addToast}
+                                    display={display}
+                                    onDisplayChange={onDisplayChange}
+                                    onAbout={() => setShowAbout(true)}
+                                    onOpenOnboarding={() => setOnboardingMode("reopen")}
+                                    updateInstall={updateInstall}
+                                    pendingMappingJump={mappingJump}
+                                    onConsumeMappingJump={handleConsumeMappingJump}
+                                    pendingSyncNotifyJump={syncNotifyJump}
+                                    onConsumeSyncNotifyJump={handleConsumeSyncNotifyJump}
+                                    staticMotion={staticMotion}
+                                    configRev={configRev}
+                                />
                             ) : null}
                         </>
                     )}
@@ -2086,17 +2022,15 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                         active; switching away unmounts it and releases its
                         line buffer and DOM. */}
                     {showLogsViewer && (
-                        <Suspense fallback={<ViewSuspenseFallback />}>
-                            <Logs
-                                active={showLogsViewer}
-                                source={subs.logs === "mpv" ? "mpv" : "app"}
-                                onLogActivity={reportLogActivity}
-                                onSourceChange={(sub) =>
-                                    setSubs((prev) => ({ ...prev, logs: sub }))
-                                }
-                                addToast={addToast}
-                            />
-                        </Suspense>
+                        <Logs
+                            active={showLogsViewer}
+                            source={subs.logs === "mpv" ? "mpv" : "app"}
+                            onLogActivity={reportLogActivity}
+                            onSourceChange={(sub) =>
+                                setSubs((prev) => ({ ...prev, logs: sub }))
+                            }
+                            addToast={addToast}
+                        />
                     )}
                 </div>
             </main>
@@ -2153,15 +2087,13 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             )}
 
             {showOnboarding && onboardingMode && (
-                <Suspense fallback={null}>
-                    <Onboarding
-                        mode={onboardingMode}
-                        addToast={addToast}
-                        onDone={handleOnboardingDone}
-                        onConfigChanged={handleOnboardingConfigChanged}
-                        windowControls={isWindows ? <WindowControls /> : null}
-                    />
-                </Suspense>
+                <Onboarding
+                    mode={onboardingMode}
+                    addToast={addToast}
+                    onDone={handleOnboardingDone}
+                    onConfigChanged={handleOnboardingConfigChanged}
+                    windowControls={isWindows ? <WindowControls /> : null}
+                />
             )}
 
             <TooltipLayer />

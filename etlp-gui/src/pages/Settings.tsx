@@ -1,10 +1,20 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { DisplaySettings } from "../display";
 import { useI18n } from "../i18n";
 import type { MappingJumpIntent, UpdateInstallState } from "../App";
 import { mapBackendError, patch, type ConfigDto } from "./settings/types";
 import { useWindowActivity } from "../hooks/useWindowActivity";
+import AppearanceSection from "./settings/AppearanceSection";
+import ConfigSection from "./settings/ConfigSection";
+import PlayerSection from "./settings/PlayerSection";
+import VersionPreferSection from "./settings/VersionPreferSection";
+import NetworkSection from "./settings/NetworkSection";
+import BangumiSection from "./settings/BangumiSection";
+import TraktSection from "./settings/TraktSection";
+import SyncRecordsSection from "./settings/SyncRecordsSection";
+import LogSettingsSection from "./settings/LogSettingsSection";
+import SystemSection from "./settings/SystemSection";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -39,24 +49,6 @@ interface Props {
      * wrote config through IPC, so the cached `get_config()` is reloaded.
      */
     configRev?: number;
-}
-
-// ── On-demand section modules ──────────────────────────────────────────────────
-
-const AppearanceSection = lazy(() => import("./settings/AppearanceSection"));
-const ConfigSection = lazy(() => import("./settings/ConfigSection"));
-const PlayerSection = lazy(() => import("./settings/PlayerSection"));
-const VersionPreferSection = lazy(() => import("./settings/VersionPreferSection"));
-const NetworkSection = lazy(() => import("./settings/NetworkSection"));
-const BangumiSection = lazy(() => import("./settings/BangumiSection"));
-const TraktSection = lazy(() => import("./settings/TraktSection"));
-const SyncRecordsSection = lazy(() => import("./settings/SyncRecordsSection"));
-const LogSettingsSection = lazy(() => import("./settings/LogSettingsSection"));
-const SystemSection = lazy(() => import("./settings/SystemSection"));
-
-/** Lightweight placeholder so the section swap does not collapse the layout. */
-function SectionFallback() {
-    return <div style={{ minHeight: 240 }} aria-busy="true" />;
 }
 
 export default function Settings({
@@ -213,24 +205,18 @@ export default function Settings({
     // before the config loading/error gate (never flashes loading or blocks).
     if (section === "appearance") {
         return (
-            <Suspense fallback={<SectionFallback />}>
-                <AppearanceSection
-                    display={display}
-                    onDisplayChange={onDisplayChange}
-                    staticMotion={staticMotion}
-                />
-            </Suspense>
+            <AppearanceSection
+                display={display}
+                onDisplayChange={onDisplayChange}
+                staticMotion={staticMotion}
+            />
         );
     }
 
     // Keep the Config tab reachable even when the config file failed to parse:
     // open/edit/reset/restore are the recovery paths for a broken config.
     if (section === "config")
-        return (
-            <Suspense fallback={<SectionFallback />}>
-                <ConfigSection addToast={addToast} onConfigRestored={loadConfig} />
-            </Suspense>
-        );
+        return <ConfigSection addToast={addToast} onConfigRestored={loadConfig} />;
 
     if (!cfg) {
         return (
@@ -247,7 +233,7 @@ export default function Settings({
     }
 
     return (
-        <Suspense fallback={<SectionFallback />}>
+        <>
             {section === "player" && (
                 <PlayerSection cfg={cfg} update={update} addToast={addToast} />
             )}
@@ -302,6 +288,6 @@ export default function Settings({
                     updateInstall={updateInstall}
                 />
             )}
-        </Suspense>
+        </>
     );
 }
