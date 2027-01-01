@@ -3,7 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 
 const LOG_ACTIVITY_WINDOW_MS = 2000;
 const USER_INPUT_THROTTLE_MS = 1000;
-const INPUT_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
+const INPUT_EVENTS = [
+    "pointerdown",
+    "pointermove",
+    "keydown",
+    "wheel",
+    "touchstart",
+] as const;
 
 export interface UiActivityState {
     visible: boolean;

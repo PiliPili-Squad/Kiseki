@@ -46,14 +46,24 @@ function getSnapshot(): ServerUptimeSnapshot {
  * 1-second ticker so only that leaf re-renders; the authoritative value
  * re-anchors on each status poll without involving `AppInner`.
  */
+interface UptimeTick {
+    uptimeSecs: number;
+    anchoredAt: number;
+    elapsed: number;
+}
+
 export function useServerUptime(visible: boolean): number {
     const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-    const [elapsed, setElapsed] = useState(0);
+    const [tick, setTick] = useState<UptimeTick | null>(null);
 
     useEffect(() => {
         if (!visible || !snap.running || snap.uptimeSecs == null) return;
         const update = () => {
-            setElapsed(Math.max(0, Math.floor((Date.now() - snap.anchoredAt) / 1000)));
+            setTick({
+                uptimeSecs: snap.uptimeSecs as number,
+                anchoredAt: snap.anchoredAt,
+                elapsed: Math.max(0, Math.floor((Date.now() - snap.anchoredAt) / 1000)),
+            });
         };
         update();
         const iv = setInterval(update, 1000);
@@ -61,5 +71,13 @@ export function useServerUptime(visible: boolean): number {
     }, [visible, snap.running, snap.uptimeSecs, snap.anchoredAt]);
 
     if (!snap.running || snap.uptimeSecs == null) return 0;
+    // Ignore `elapsed` measured against a previous anchor/snapshot so the first
+    // render after a poll never overshoots the authoritative value.
+    const elapsed =
+        tick !== null &&
+        tick.uptimeSecs === snap.uptimeSecs &&
+        tick.anchoredAt === snap.anchoredAt
+            ? tick.elapsed
+            : 0;
     return snap.uptimeSecs + elapsed;
 }
