@@ -23,8 +23,11 @@ fn write_config_str(path: &Path, content: &str) -> Result<(), String> {
 
 fn write_file_bytes_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
-    if let Some(parent) = path.parent() {
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
 
@@ -32,11 +35,22 @@ fn write_file_bytes_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .file_name()
         .map(|n| n.to_os_string())
         .unwrap_or_default();
-    tmp_name.push(format!(".{}.tmp", std::process::id()));
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    tmp_name.push(format!(".{}.{seq}.tmp", std::process::id()));
     let tmp = path.with_file_name(tmp_name);
 
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    // Keep config backups owner-only (0600) on Unix, matching
+    // `etlp_config::write_config_str` (`tempfile::NamedTempFile`).
+    #[cfg(unix)]
     {
-        let mut file = std::fs::File::create(&tmp)?;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+
+    {
+        let mut file = opts.open(&tmp)?;
         if let Err(e) = file.write_all(bytes).and_then(|()| file.sync_all()) {
             drop(file);
             let _ = std::fs::remove_file(&tmp);
@@ -390,8 +404,19 @@ log_level = \"info\"
         restore_raw_bytes(&path, raw).expect("restore");
 
         assert_eq!(std::fs::read(&path).expect("read"), raw);
-        let tmp = path
-            .with_file_name(format!("config.toml.{}.tmp", std::process::id()));
-        assert!(!tmp.exists(), "temp file must be cleaned up");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode =
+                std::fs::metadata(&path).expect("meta").permissions().mode()
+                    & 0o777;
+            assert_eq!(mode, 0o600, "restored config must remain owner-only");
+        }
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("read_dir")
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "temp file must be cleaned up");
     }
 }
