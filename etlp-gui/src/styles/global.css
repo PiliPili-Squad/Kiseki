@@ -2734,6 +2734,56 @@ body.platform-unknown .right-area {
     }
 }
 
+/* Keep the D1 facade and bottom lift clearly separated down to the 680x500
+   minimum window (including topbar and update-banner stages), leaving
+   standard windows untouched. */
+@container (max-height: 520px) {
+    .ov-curtain .empty-state {
+        gap: 4px;
+        padding: 12px 24px 64px;
+    }
+
+    .ov-curtain .dial-hero,
+    .ov-curtain .dial-layer {
+        width: 196px;
+        height: 196px;
+    }
+
+    .ov-curtain .dial-core-wrap,
+    .ov-curtain .dial-core-content {
+        width: 100px;
+        height: 100px;
+    }
+
+    .ov-curtain .dial-core-content {
+        gap: 4px;
+    }
+
+    .ov-curtain .dial-kicker {
+        font-size: 8.5px;
+    }
+
+    .ov-curtain .dial-port-lg {
+        font-size: 11.5px;
+    }
+
+    .ov-curtain .dial-prism-line {
+        width: 28px;
+    }
+
+    .ov-curtain .dial-port-sub {
+        font-size: 10px;
+    }
+
+    .ov-curtain .empty-arch-strip {
+        padding: 4px 16px;
+    }
+
+    .ov-curtain .curtain-lift {
+        bottom: 12px;
+    }
+}
+
 .btn-text.dim.tl-clear-btn.btn-danger {
     color: var(--err-text);
 }

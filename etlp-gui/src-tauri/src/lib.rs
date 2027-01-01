@@ -18,16 +18,16 @@ const MAIN_WINDOW_LABEL: &str = "main";
 const WINDOW_TITLE: &str = "Kiseki";
 const DEFAULT_WINDOW_WIDTH: f64 = 1120.0;
 const DEFAULT_WINDOW_HEIGHT: f64 = 700.0;
-const MIN_WINDOW_WIDTH: f64 = 900.0;
-const MIN_WINDOW_HEIGHT: f64 = 650.0;
+const MIN_WINDOW_WIDTH: f64 = 680.0;
+const MIN_WINDOW_HEIGHT: f64 = 500.0;
 const WINDOW_DESTROY_DELAY_SECS: u64 = 60;
 const UPDATE_DEFER_POLL_SECS: u64 = 15;
 pub const CUSTOM_APP_ICON_FILE: &str = "custom-app-icon.png";
 pub const TRAY_ICON_ID: &str = "main";
 const WINDOW_STATE_FILE: &str = "window-state.json";
 const WINDOW_STATE_DEBOUNCE_MS: u64 = 400;
-const MIN_PERSIST_WIDTH: u32 = 900;
-const MIN_PERSIST_HEIGHT: u32 = 650;
+const MIN_PERSIST_WIDTH: u32 = 680;
+const MIN_PERSIST_HEIGHT: u32 = 500;
 pub const SERVER_STATE_FILE: &str = "server-state.json";
 const CLOSE_TRAY_NOTICE_MARKER: &str = ".close_tray_notice_shown";
 
@@ -3225,11 +3225,21 @@ mod autostart_migration_tests {
             super::filter_valid_window_state(
                 false,
                 false,
-                800,
-                600,
+                640,
+                480,
                 Some((10, 10))
             )
             .is_none()
+        );
+        assert!(
+            super::filter_valid_window_state(
+                false,
+                false,
+                680,
+                500,
+                Some((10, 10))
+            )
+            .is_some()
         );
         assert!(
             super::filter_valid_window_state(
