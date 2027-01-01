@@ -54,6 +54,7 @@ import {
     type SectionId,
 } from "./navState";
 import { deriveSidebarFootDisplay } from "./sidebarStatus";
+import { preloadSectionTarget } from "./pages/preload";
 import {
     SYNC_COACHMARK_KEY,
     computeSyncCoachmarkPosition,
@@ -1842,6 +1843,22 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                                 ref={tab.id === "sync" ? syncNavBtnRef : undefined}
                                 type="button"
                                 className={`nav-tab${section === tab.id ? " is-active-tab active" : ""}`}
+                                onPointerEnter={() =>
+                                    preloadSectionTarget(
+                                        tab.id,
+                                        tab.id === "overview"
+                                            ? null
+                                            : (subs[tab.id] ?? null),
+                                    )
+                                }
+                                onFocus={() =>
+                                    preloadSectionTarget(
+                                        tab.id,
+                                        tab.id === "overview"
+                                            ? null
+                                            : (subs[tab.id] ?? null),
+                                    )
+                                }
                                 onClick={() => {
                                     if (Date.now() - lastNavDragAtRef.current < 300) {
                                         return;
@@ -1920,6 +1937,22 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                                     }
                                     aria-label={label}
                                     aria-current={section === tab.id ? "page" : undefined}
+                                    onPointerEnter={() =>
+                                        preloadSectionTarget(
+                                            tab.id,
+                                            tab.id === "overview"
+                                                ? null
+                                                : (subs[tab.id] ?? null),
+                                        )
+                                    }
+                                    onFocus={() =>
+                                        preloadSectionTarget(
+                                            tab.id,
+                                            tab.id === "overview"
+                                                ? null
+                                                : (subs[tab.id] ?? null),
+                                        )
+                                    }
                                     onClick={() => {
                                         if (Date.now() - lastNavDragAtRef.current < 300) {
                                             return;
@@ -1986,6 +2019,12 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                                                     ? " is-active-tab active"
                                                     : ""
                                             }`}
+                                            onPointerEnter={() =>
+                                                preloadSectionTarget(section, tab.id)
+                                            }
+                                            onFocus={() =>
+                                                preloadSectionTarget(section, tab.id)
+                                            }
                                             onClick={() => handleSubChange(tab.id)}
                                         >
                                             {section === "sync" &&

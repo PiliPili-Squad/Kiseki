@@ -436,23 +436,15 @@ body.platform-macos .app {
     border-radius: 10px;
 }
 
-/* Unfocused window veil: saturate(0.97) brightness(0.985) rendered as two
-   non-compositing overlay fills instead of a full-window `filter`, which
-   would force an offscreen filter surface while blurred. */
-.app.window-blurred::before,
+/* Unfocused window veil: brightness(0.985) rendered as a single neutral black
+   overlay instead of a full-window `filter` (which would force an offscreen
+   filter surface while blurred). Black at 1.5% multiplies every RGB channel by
+   0.985 exactly like brightness(0.985), so the background hue does not shift. */
 .app.window-blurred::after {
     content: "";
     position: absolute;
     inset: 0;
     pointer-events: none;
-}
-
-.app.window-blurred::before {
-    z-index: 900;
-    background: rgba(128, 128, 128, 0.03);
-}
-
-.app.window-blurred::after {
     z-index: 901;
     background: rgba(0, 0, 0, 0.015);
 }
