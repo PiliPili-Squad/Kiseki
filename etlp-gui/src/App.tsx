@@ -2129,35 +2129,61 @@ export default function App() {
     // current monitor work area) so zoomed CSS viewports keep >= 680x500 room.
     useEffect(() => {
         let cancelled = false;
+        let moveTimer: ReturnType<typeof setTimeout> | null = null;
+        let unlistenMove: (() => void) | undefined;
+        let lastSizeKey: string | null = null;
+        const scale = Math.max(1, zoomFactor);
+
+        const applyMinSize = async () => {
+            let minW = Math.ceil(BASE_MIN_WINDOW_WIDTH * scale);
+            let minH = Math.ceil(BASE_MIN_WINDOW_HEIGHT * scale);
+            if (scale > 1) {
+                const monitor = await currentMonitor().catch(() => null);
+                if (monitor && monitor.scaleFactor > 0) {
+                    const workW = Math.floor(
+                        monitor.workArea.size.width / monitor.scaleFactor,
+                    );
+                    const workH = Math.floor(
+                        monitor.workArea.size.height / monitor.scaleFactor,
+                    );
+                    minW = Math.max(BASE_MIN_WINDOW_WIDTH, Math.min(minW, workW));
+                    minH = Math.max(BASE_MIN_WINDOW_HEIGHT, Math.min(minH, workH));
+                }
+            }
+            if (cancelled) return;
+            const sizeKey = `${minW}x${minH}`;
+            if (sizeKey === lastSizeKey) return;
+            lastSizeKey = sizeKey;
+            await getCurrentWindow().setMinSize(new LogicalSize(minW, minH));
+        };
+
         try {
             void getCurrentWebview()
                 .setZoom(zoomFactor)
                 .catch(() => {});
-            void (async () => {
-                const scale = Math.max(1, zoomFactor);
-                let minW = Math.ceil(BASE_MIN_WINDOW_WIDTH * scale);
-                let minH = Math.ceil(BASE_MIN_WINDOW_HEIGHT * scale);
-                if (scale > 1) {
-                    const monitor = await currentMonitor().catch(() => null);
-                    if (monitor && monitor.scaleFactor > 0) {
-                        const workW = Math.floor(
-                            monitor.workArea.size.width / monitor.scaleFactor,
-                        );
-                        const workH = Math.floor(
-                            monitor.workArea.size.height / monitor.scaleFactor,
-                        );
-                        minW = Math.max(BASE_MIN_WINDOW_WIDTH, Math.min(minW, workW));
-                        minH = Math.max(BASE_MIN_WINDOW_HEIGHT, Math.min(minH, workH));
-                    }
-                }
-                if (cancelled) return;
-                await getCurrentWindow().setMinSize(new LogicalSize(minW, minH));
-            })().catch(() => {});
+            void applyMinSize().catch(() => {});
+            if (scale > 1) {
+                getCurrentWindow()
+                    .onMoved(() => {
+                        if (moveTimer !== null) clearTimeout(moveTimer);
+                        moveTimer = setTimeout(() => {
+                            moveTimer = null;
+                            if (!cancelled) void applyMinSize().catch(() => {});
+                        }, 250);
+                    })
+                    .then((fn) => {
+                        if (cancelled) fn();
+                        else unlistenMove = fn;
+                    })
+                    .catch(() => {});
+            }
         } catch {
             // Standalone browser previews do not provide Tauri's webview API.
         }
         return () => {
             cancelled = true;
+            if (moveTimer !== null) clearTimeout(moveTimer);
+            unlistenMove?.();
         };
     }, [zoomFactor]);
 

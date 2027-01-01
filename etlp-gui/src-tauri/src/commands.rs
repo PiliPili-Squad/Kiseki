@@ -5511,11 +5511,22 @@ fn read_log_lines_since(
             cursor
         };
 
+    let read_limit = actual_len - start;
     file.seek(SeekFrom::Start(start))
         .map_err(|e| format!("seek log file: {e}"))?;
-    let mut buf = Vec::with_capacity((actual_len - start) as usize);
-    file.read_to_end(&mut buf)
+    let mut buf = Vec::with_capacity(read_limit as usize);
+    (&file)
+        .take(read_limit)
+        .read_to_end(&mut buf)
         .map_err(|e| format!("read log file: {e}"))?;
+    let read_len = buf.len() as u64;
+    let next_bytes = if read_len == 0 {
+        // The file shrank to or below `start` between metadata and read;
+        // reset to 0 so the next poll detects the new file from its head.
+        0
+    } else {
+        start + read_len
+    };
 
     // When the window was advanced past the cursor the first chunk may be a
     // partial line; drop through the first newline so every returned line is
@@ -5526,7 +5537,7 @@ fn read_log_lines_since(
             buf.drain(..=pos);
             base = start + pos as u64 + 1;
         } else {
-            return Ok((Vec::new(), Vec::new(), actual_len));
+            return Ok((Vec::new(), Vec::new(), next_bytes));
         }
     }
 
@@ -5550,7 +5561,7 @@ fn read_log_lines_since(
         lines.push(String::from_utf8_lossy(seg).into_owned());
         offsets.push(base + line_start as u64);
     }
-    Ok((lines, offsets, actual_len))
+    Ok((lines, offsets, next_bytes))
 }
 
 /// Live-tail: return only the bytes appended since `since_bytes`.
@@ -5814,6 +5825,73 @@ pub async fn get_cache_size(state: State<'_, GuiState>) -> Result<u64, String> {
     .map_err(|e| format!("cache size task failed: {e}"))
 }
 
+fn is_reparse_entry(path: &Path, file_type: &std::fs::FileType) -> bool {
+    if file_type.is_symlink() {
+        return true;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        std::fs::symlink_metadata(path)
+            .map(|m| (m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+fn remove_reparse_entry(path: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0010;
+        // Directory symlinks and NTFS junctions require `remove_dir`; calling
+        // `remove_file` first returns ERROR_ACCESS_DENIED (PermissionDenied).
+        let meta = std::fs::symlink_metadata(path)?;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY) != 0 {
+            std::fs::remove_dir(path)
+        } else {
+            std::fs::remove_file(path)
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::fs::remove_file(path)
+    }
+}
+
+/// Returns `true` when `dir` contains any reparse point/symlink or `backup`.
+/// Used to refuse `elevated_fs::remove_dir_all` (PowerShell 5.1 `-Recurse`
+/// can traverse directory links and delete their targets).
+fn dir_has_protected_entry(dir: &Path, backup: Option<&Path>) -> bool {
+    if backup.is_some_and(|ex| ex.starts_with(dir)) {
+        return true;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return true;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if backup.is_some_and(|ex| path == ex) {
+            return true;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            return true;
+        };
+        if is_reparse_entry(&path, &file_type) {
+            return true;
+        }
+        if file_type.is_dir() && dir_has_protected_entry(&path, backup) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Delete every entry under `cache` (preserving `backup`) while summing the
 /// bytes freed in the same pass. Returns `(freed, errors)`.
 fn clear_cache_tree(cache: &Path, backup: Option<&Path>) -> (u64, Vec<String>) {
@@ -5827,14 +5905,28 @@ fn clear_cache_tree(cache: &Path, backup: Option<&Path>) -> (u64, Vec<String>) {
         if backup.is_some_and(|ex| path == ex) {
             continue;
         }
-        let is_dir = entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false);
-        if is_dir {
+        let Ok(file_type) = entry.file_type() else {
+            errors.push(format!("{}: read entry type failed", path.display()));
+            continue;
+        };
+        if is_reparse_entry(&path, &file_type) {
+            if let Err(e) = remove_reparse_entry(&path) {
+                errors.push(format!("{}: {e}", path.display()));
+            }
+            continue;
+        }
+        if file_type.is_dir() {
             let mut dir_freed = 0u64;
             match remove_dir_tree(&path, backup, &mut dir_freed) {
-                Ok(()) => match std::fs::remove_dir(&path) {
+                Ok(true) => {
+                    // A nested backup directory was preserved inside `path`.
+                    freed += dir_freed;
+                }
+                Ok(false) => match std::fs::remove_dir(&path) {
                     Ok(()) => freed += dir_freed,
                     Err(e)
-                        if e.kind() == std::io::ErrorKind::PermissionDenied =>
+                        if e.kind() == std::io::ErrorKind::PermissionDenied
+                            && !dir_has_protected_entry(&path, backup) =>
                     {
                         match crate::elevated_fs::remove_dir_all(&path) {
                             Ok(()) => freed += dir_freed,
@@ -5847,7 +5939,9 @@ fn clear_cache_tree(cache: &Path, backup: Option<&Path>) -> (u64, Vec<String>) {
                     Err(e) => errors.push(format!("{}: {e}", path.display())),
                 },
                 Err(e) => {
-                    if e.kind() == std::io::ErrorKind::PermissionDenied {
+                    if e.kind() == std::io::ErrorKind::PermissionDenied
+                        && !dir_has_protected_entry(&path, backup)
+                    {
                         let remaining = dir_size(&path, backup);
                         match crate::elevated_fs::remove_dir_all(&path) {
                             Ok(()) => freed += dir_freed + remaining,
@@ -5857,6 +5951,7 @@ fn clear_cache_tree(cache: &Path, backup: Option<&Path>) -> (u64, Vec<String>) {
                             )),
                         }
                     } else {
+                        freed += dir_freed;
                         errors.push(format!("{}: {e}", path.display()));
                     }
                 }
@@ -5882,22 +5977,31 @@ fn clear_cache_tree(cache: &Path, backup: Option<&Path>) -> (u64, Vec<String>) {
 }
 
 /// Recursively delete the contents of `dir`, summing deleted file bytes as it
-/// goes. The directory itself is left for the caller to remove.
+/// goes. Returns `Ok(true)` when a nested `backup` directory was preserved so
+/// callers leave its ancestor directories intact.
 fn remove_dir_tree(
     dir: &Path,
     backup: Option<&Path>,
     freed: &mut u64,
-) -> std::io::Result<()> {
+) -> std::io::Result<bool> {
+    let mut preserved_backup = false;
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
         if backup.is_some_and(|ex| path == ex) {
+            preserved_backup = true;
             continue;
         }
         let file_type = entry.file_type()?;
-        if file_type.is_dir() {
-            remove_dir_tree(&path, backup, freed)?;
-            std::fs::remove_dir(&path)?;
+        if is_reparse_entry(&path, &file_type) {
+            remove_reparse_entry(&path)?;
+        } else if file_type.is_dir() {
+            let child_preserved = remove_dir_tree(&path, backup, freed)?;
+            if child_preserved {
+                preserved_backup = true;
+            } else {
+                std::fs::remove_dir(&path)?;
+            }
         } else {
             let size = if file_type.is_file() {
                 entry.metadata().map(|m| m.len()).unwrap_or(0)
@@ -5908,7 +6012,7 @@ fn remove_dir_tree(
             *freed += size;
         }
     }
-    Ok(())
+    Ok(preserved_backup)
 }
 
 /// Clear the cache: truncate the log files and delete everything under `cache/`.
@@ -9334,6 +9438,31 @@ mod tests {
                 matches!(offsets.windows(2), _ if offsets.windows(2).all(|w| w[0] < w[1]))
             );
         }
+    }
+
+    #[test]
+    fn clear_cache_tree_preserves_nested_backup_without_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let nested = cache.join("sub");
+        let backup = nested.join("backup");
+        std::fs::create_dir_all(&backup).unwrap();
+        let keep = backup.join("config.toml.bak");
+        let drop_nested = nested.join("temp.bin");
+        let drop_root = cache.join("other.bin");
+        std::fs::write(&keep, b"backup").unwrap();
+        std::fs::write(&drop_nested, b"1234").unwrap();
+        std::fs::write(&drop_root, b"56789").unwrap();
+
+        let (freed, errors) =
+            crate::commands::clear_cache_tree(&cache, Some(&backup));
+        assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+        assert_eq!(freed, 9);
+        assert!(keep.exists());
+        assert!(!drop_nested.exists());
+        assert!(!drop_root.exists());
+        assert!(nested.exists());
+        assert!(backup.exists());
     }
 
     #[test]

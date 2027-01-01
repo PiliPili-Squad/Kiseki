@@ -14,7 +14,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useI18n, useLocale } from "../i18n";
 import { localizeSyncReason } from "../syncReason";
 import { useWindowActivity } from "../hooks/useWindowActivity";
-import { useServerUptime } from "../hooks/useServerUptime";
+import { useServerUptimeOrNull } from "../hooks/useServerUptime";
 import { prefersReducedMotion } from "../display";
 import { BangumiIcon, TraktIcon } from "../components/PlatformIcons";
 import { formatUptimeWithSeconds } from "../uptime";
@@ -413,8 +413,9 @@ function ServiceUptimeStrip({
     visible: boolean;
     stopped: boolean;
 }) {
-    const uptime = useServerUptime(visible);
+    const uptime = useServerUptimeOrNull(visible);
 
+    if (!stopped && uptime === null) return null;
     return (
         <div className="empty-arch-strip">
             <div className="empty-arch-cell">
@@ -424,7 +425,7 @@ function ServiceUptimeStrip({
                     <>
                         <span className="empty-arch-k">UPTIME</span>
                         <span className="empty-arch-v">
-                            {formatUptimeWithSeconds(uptime)}
+                            {formatUptimeWithSeconds(uptime ?? 0)}
                         </span>
                     </>
                 )}
@@ -968,7 +969,14 @@ export default function Overview({
             };
         };
         refresh();
+        const invalidateGeom = () => {
+            pullGeomRef.current = null;
+        };
         window.addEventListener("resize", refresh);
+        window.addEventListener("scroll", invalidateGeom, {
+            passive: true,
+            capture: true,
+        });
         let ro: ResizeObserver | null = null;
         if (typeof ResizeObserver !== "undefined") {
             ro = new ResizeObserver(refresh);
@@ -976,6 +984,9 @@ export default function Overview({
         }
         return () => {
             window.removeEventListener("resize", refresh);
+            window.removeEventListener("scroll", invalidateGeom, {
+                capture: true,
+            });
             ro?.disconnect();
         };
     }, [isOpen, recordsExist, curtainAnimating]);

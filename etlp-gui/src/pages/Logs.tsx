@@ -10,7 +10,6 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../i18n";
-import { useDocumentVisible } from "../hooks/useDocumentVisible";
 import { useWindowActivity } from "../hooks/useWindowActivity";
 import { maskSensitive } from "../logMask";
 
@@ -506,8 +505,7 @@ export default function Logs({
     // the loop pauses while the tab or window is hidden/minimized (Windows
     // WebView2 can keep `document.hidden` false when minimized), and resets
     // immediately on source switch, wake, or manual clear.
-    const documentVisible = useDocumentVisible();
-    const { minimized } = useWindowActivity();
+    const { minimized, documentVisible } = useWindowActivity();
     useEffect(() => {
         const logPath = source === "mpv" ? effectiveMpvPath : null;
         if (!active || !documentVisible || minimized || (source === "mpv" && !logPath)) {

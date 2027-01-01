@@ -191,8 +191,20 @@ fn evaluate(app: &tauri::AppHandle) {
 /// keep the actual WebView2 level and `applied` in lock-step.
 #[cfg(target_os = "windows")]
 fn schedule_apply(app: &tauri::AppHandle) {
+    if !should_schedule_apply(
+        WINDOW_ALIVE.load(Ordering::Acquire),
+        LEVEL_API_UNSUPPORTED.load(Ordering::Acquire),
+    ) {
+        return;
+    }
     let app_for_main = app.clone();
     let _ = app.run_on_main_thread(move || {
+        if !should_schedule_apply(
+            WINDOW_ALIVE.load(Ordering::Acquire),
+            LEVEL_API_UNSUPPORTED.load(Ordering::Acquire),
+        ) {
+            return;
+        }
         let level = {
             let shared = lock_shared();
             shared.tracker.level_at(Instant::now())
@@ -200,10 +212,13 @@ fn schedule_apply(app: &tauri::AppHandle) {
         if lock_shared().applied == Some(level) {
             return;
         }
-        if apply_target_level(&app_for_main, level) {
-            lock_shared().applied = Some(level);
-        }
+        apply_target_level(&app_for_main, level);
     });
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn should_schedule_apply(window_alive: bool, api_unsupported: bool) -> bool {
+    window_alive && !api_unsupported
 }
 
 /// Reset per-window state right after the main window is created. A fresh
@@ -216,7 +231,11 @@ pub fn on_window_created(window: &tauri::WebviewWindow) {
     }
 
     #[cfg(target_os = "windows")]
-    configure_webview_settings(window);
+    {
+        LEVEL_API_UNSUPPORTED.store(false, Ordering::Release);
+        WINDOW_ALIVE.store(true, Ordering::Release);
+        configure_webview_settings(window);
+    }
 
     #[cfg(not(target_os = "windows"))]
     let _ = window;
@@ -225,6 +244,8 @@ pub fn on_window_created(window: &tauri::WebviewWindow) {
 /// Forget the applied level once the WebView is destroyed so the next window
 /// applies the target level from scratch.
 pub fn on_window_destroyed() {
+    #[cfg(target_os = "windows")]
+    WINDOW_ALIVE.store(false, Ordering::Release);
     lock_shared().applied = None;
 }
 
@@ -303,6 +324,10 @@ pub fn report_ui_activity(
 
 // ── Windows WebView2 integration ──────────────────────────────────────────────
 
+#[cfg(target_os = "windows")]
+static WINDOW_ALIVE: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "windows")]
+static LEVEL_API_UNSUPPORTED: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "windows")]
 static WARNED_CORE_WEBVIEW: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "windows")]
@@ -396,7 +421,7 @@ fn configure_webview_settings(window: &tauri::WebviewWindow) {
 fn apply_level_to_controller(
     controller: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller,
     level: MemoryTargetLevel,
-) {
+) -> bool {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, ICoreWebView2_19,
@@ -411,18 +436,19 @@ fn apply_level_to_controller(
                 "WebView2 CoreWebView2 unavailable; memory target level not applied",
                 &e,
             );
-            return;
+            return false;
         }
     };
     let core19 = match core.cast::<ICoreWebView2_19>() {
         Ok(core19) => core19,
         Err(e) => {
+            LEVEL_API_UNSUPPORTED.store(true, Ordering::Release);
             warn_once(
                 &WARNED_LEVEL_INTERFACE,
                 "WebView2 ICoreWebView2_19 unavailable; memory target level not applied",
                 &e,
             );
-            return;
+            return false;
         }
     };
     let target = match level {
@@ -437,31 +463,28 @@ fn apply_level_to_controller(
             "WebView2 SetMemoryUsageTargetLevel failed",
             &e,
         );
+        return false;
     }
+    true
 }
 
 #[cfg(target_os = "windows")]
-fn apply_target_level(
-    app: &tauri::AppHandle,
-    level: MemoryTargetLevel,
-) -> bool {
+fn apply_target_level(app: &tauri::AppHandle, level: MemoryTargetLevel) {
     use tauri::Manager as _;
 
     let Some(window) = app.get_webview_window(crate::MAIN_WINDOW_LABEL) else {
-        return false;
+        return;
     };
-    match window.with_webview(move |webview| {
-        apply_level_to_controller(webview.controller(), level);
-    }) {
-        Ok(()) => true,
-        Err(e) => {
-            // The window may be mid-destroy; skipping is expected, not fatal.
-            tracing::debug!(
-                error = %e,
-                "with_webview unavailable; memory target level skipped"
-            );
-            false
+    if let Err(e) = window.with_webview(move |webview| {
+        if apply_level_to_controller(webview.controller(), level) {
+            lock_shared().applied = Some(level);
         }
+    }) {
+        // The window may be mid-destroy; skipping is expected, not fatal.
+        tracing::debug!(
+            error = %e,
+            "with_webview unavailable; memory target level skipped"
+        );
     }
 }
 
@@ -599,6 +622,14 @@ mod tests {
             tracker.observe(activity(true, true, false, true, false), t2),
             MemoryTargetLevel::Normal
         );
+    }
+
+    #[test]
+    fn schedule_apply_skips_when_window_absent_or_api_unsupported() {
+        assert!(!should_schedule_apply(false, false));
+        assert!(!should_schedule_apply(false, true));
+        assert!(!should_schedule_apply(true, true));
+        assert!(should_schedule_apply(true, false));
     }
 
     #[test]

@@ -2,17 +2,20 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 
 export interface ServerUptimeSnapshot {
     running: boolean;
-    /** Authoritative seconds since start at `anchoredAt`, or null when stopped. */
+    /** Authoritative seconds since start, or null when stopped/unavailable. */
     uptimeSecs: number | null;
-    /** `Date.now()` when the authoritative value was last observed. */
-    anchoredAt: number;
+    /** Monotonic revision bumped whenever an authoritative value is published. */
+    revision: number;
 }
 
 let snapshot: ServerUptimeSnapshot = {
     running: false,
     uptimeSecs: null,
-    anchoredAt: Date.now(),
+    revision: 0,
 };
+// Stored outside the immutable snapshot object so unchanged polls can re-anchor
+// the local clock without mutating the object returned by `getSnapshot`.
+let anchoredAt = Date.now();
 const listeners = new Set<() => void>();
 
 /**
@@ -22,11 +25,15 @@ const listeners = new Set<() => void>();
  */
 export function publishServerUptime(running: boolean, uptimeSecs: number | null): void {
     const nextUptime = running && uptimeSecs != null ? uptimeSecs : null;
+    anchoredAt = Date.now();
     if (snapshot.running === running && snapshot.uptimeSecs === nextUptime) {
-        snapshot.anchoredAt = Date.now();
         return;
     }
-    snapshot = { running, uptimeSecs: nextUptime, anchoredAt: Date.now() };
+    snapshot = {
+        running,
+        uptimeSecs: nextUptime,
+        revision: snapshot.revision + 1,
+    };
     for (const listener of listeners) listener();
 }
 
@@ -41,18 +48,17 @@ function getSnapshot(): ServerUptimeSnapshot {
     return snapshot;
 }
 
-/**
- * Live seconds-since-start for the running service. Each consumer owns its own
- * 1-second ticker so only that leaf re-renders; the authoritative value
- * re-anchors on each status poll without involving `AppInner`.
- */
 interface UptimeTick {
-    uptimeSecs: number;
-    anchoredAt: number;
+    revision: number;
     elapsed: number;
 }
 
-export function useServerUptime(visible: boolean): number {
+/**
+ * Live seconds-since-start for the running service, or `null` when stopped or
+ * no authoritative uptime value has been received yet. Each consumer owns its
+ * own 1-second ticker so only that leaf re-renders.
+ */
+export function useServerUptimeOrNull(visible: boolean): number | null {
     const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
     const [tick, setTick] = useState<UptimeTick | null>(null);
 
@@ -60,24 +66,25 @@ export function useServerUptime(visible: boolean): number {
         if (!visible || !snap.running || snap.uptimeSecs == null) return;
         const update = () => {
             setTick({
-                uptimeSecs: snap.uptimeSecs as number,
-                anchoredAt: snap.anchoredAt,
-                elapsed: Math.max(0, Math.floor((Date.now() - snap.anchoredAt) / 1000)),
+                revision: snap.revision,
+                elapsed: Math.max(0, Math.floor((Date.now() - anchoredAt) / 1000)),
             });
         };
         update();
         const iv = setInterval(update, 1000);
         return () => clearInterval(iv);
-    }, [visible, snap.running, snap.uptimeSecs, snap.anchoredAt]);
+    }, [visible, snap.running, snap.uptimeSecs, snap.revision]);
 
-    if (!snap.running || snap.uptimeSecs == null) return 0;
-    // Ignore `elapsed` measured against a previous anchor/snapshot so the first
-    // render after a poll never overshoots the authoritative value.
-    const elapsed =
-        tick !== null &&
-        tick.uptimeSecs === snap.uptimeSecs &&
-        tick.anchoredAt === snap.anchoredAt
-            ? tick.elapsed
-            : 0;
+    if (!snap.running || snap.uptimeSecs == null) return null;
+    // Ignore `elapsed` measured against a previous snapshot revision so the
+    // first render after a poll never overshoots the authoritative value.
+    const elapsed = tick !== null && tick.revision === snap.revision ? tick.elapsed : 0;
     return snap.uptimeSecs + elapsed;
+}
+
+/**
+ * Live seconds-since-start for the running service (`0` when stopped/unknown).
+ */
+export function useServerUptime(visible: boolean): number {
+    return useServerUptimeOrNull(visible) ?? 0;
 }
