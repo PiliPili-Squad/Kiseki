@@ -165,7 +165,7 @@ export const ar: typeof zhCN = {
     sys_autostart_desc: "بدء التطبيق تلقائيًا بعد تسجيل الدخول",
     sys_silent_start: "بدء صامت",
     sys_silent_start_desc:
-        "البدء مخفيًا في شريط الأيقونات دون إظهار النافذة الرئيسية (أكثر هدوءًا مع التشغيل عند تسجيل الدخول)",
+        "البدء مخفيًا في شريط المهام عند التشغيل التلقائي فقط؛ التشغيل اليدوي يُظهر النافذة الرئيسية دائمًا",
     sys_service: "Local Service",
     sys_listen_port: "Listen Port",
     sys_listen_port_desc:
@@ -482,13 +482,13 @@ export const ar: typeof zhCN = {
     nav_top_logs: "Logs",
     nav_top_prefs: "Prefs",
     sub_player: "Player",
-    sub_version_prefer: "Version & Subtitles",
+    sub_version_prefer: "الإصدار والترجمة",
     sub_bangumi: "Bangumi",
     sub_trakt: "Trakt",
     sub_logs_app: "Kiseki Log",
     sub_logs_mpv: "mpv Log",
-    sub_prefs_system: "System & Appearance",
-    sub_prefs_network: "Network & Paths",
+    sub_prefs_system: "النظام",
+    sub_prefs_network: "الشبكة والتنزيلات",
     sub_prefs_config: "Config File",
     topbar_coachmark: "Click the Kiseki icon to start or stop the local service anytime",
     topbar_coachmark_dismiss: "Got it",
@@ -679,9 +679,10 @@ export const ar: typeof zhCN = {
 
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "تخطيط التنقل",
-    sys_nav_layout_desc: "الشريط العلوي افتراضيًا، أو شريط جانبي للوحة تحكم قابل للطي",
+    sys_nav_layout_desc:
+        "استخدم الشريط العلوي افتراضيًا أو بدّل إلى شريط جانبي قابل للطي",
     sys_nav_layout_topbar: "الشريط العلوي",
-    sys_nav_layout_console: "لوحة التحكم · قابلة للطي",
+    sys_nav_layout_console: "الشريط الجانبي",
     sys_platform_columns: "أعمدة المنصات",
     sys_platform_columns_desc:
         "تدفق مضغوط داخل السطر افتراضيًا، أو أعمدة ثابتة مصطفّة حسب Bangumi / Trakt",
@@ -698,4 +699,37 @@ export const ar: typeof zhCN = {
     ov_today_digest: "اليوم",
     ov_today_tick_failed: "فشلت المزامنة",
     ov_recent_sync_extra_items: "استكمال {count} عنصر",
+
+    // Settings IA, unified proxy, onboarding residency & sync coachmark
+    sub_prefs_appearance: "المظهر",
+    sub_sync_records: "السجل والإشعارات",
+    sub_logs_settings: "إعدادات السجل",
+    pl_playlist: "قائمة التشغيل",
+    app_group_theme: "السمة والألوان",
+    app_group_layout: "التنقل والتخطيط",
+    app_group_display: "العرض والخطوط",
+    app_group_motion: "الأجواء والحركة",
+    net_proxy_address: "عنوان الوكيل",
+    net_proxy_address_desc:
+        "ينطبق على طلبات HTTP/HTTPS و mpv. يقبل http:// أو https:// أو host:port (الافتراضي http://)؛ لا يدعم SOCKS5. اتركه فارغًا للتعطيل",
+    net_proxy_err_scheme:
+        "بروتوكول الوكيل {scheme}:// غير مدعوم — استخدم http:// أو https://",
+    net_proxy_err_invalid:
+        "تنسيق عنوان الوكيل غير صالح — أدخل مثل 127.0.0.1:7890 أو http://127.0.0.1:7890",
+    net_proxy_https_notice:
+        "يشير https:// إلى اتصال TLS بخادم الوكيل نفسه (تستخدم الوكلاء المحلية http:// عادةً)، ودعم mpv لوكلاء https:// محدود",
+    net_proxy_legacy_split_notice:
+        "لا تزال إعدادات وكيل HTTP/HTTPS المنفصلة القديمة سارية؛ اضغط Enter أو توحيد وحفظ لدمجها",
+    net_proxy_unify_save: "توحيد وحفظ",
+    sys_silent_start_disabled_desc:
+        "فعّل التشغيل التلقائي أولًا — التشغيل الصامت ينطبق على تسجيل الدخول فقط؛ التشغيل اليدوي يُظهر النافذة الرئيسية دائمًا",
+    onboarding_residency_title: "البقاء في الخلفية",
+    onboarding_residency_desc:
+        "إغلاق النافذة يخفي Kiseki في شريط المهام لتستمر المزامنة في الخلفية.",
+    onboarding_sync_notify_note:
+        "تظهر إشعارات المزامنة افتراضيًا عند الفشل فقط — يمكنك التعديل من المزامنة › السجل والإشعارات.",
+    sync_coachmark_body:
+        "تظهر إشعارات المزامنة افتراضيًا عند الفشل فقط — عدّلها من المزامنة › السجل والإشعارات.",
+    sync_coachmark_action: "عرض الإعدادات",
+    sync_coachmark_dismiss: "حسنًا",
 };

@@ -169,7 +169,7 @@ export const it: typeof zhCN = {
     sys_autostart_desc: "Avvia automaticamente l'app dopo l'accesso",
     sys_silent_start: "Avvio silenzioso",
     sys_silent_start_desc:
-        "Avvia nascosto nella barra delle applicazioni senza mostrare la finestra principale (più discreto con l'avvio all'accesso)",
+        "Avvia nascosto nell'area di notifica all'accesso; l'avvio manuale mostra sempre la finestra principale",
     sys_service: "Local Service",
     sys_listen_port: "Listen Port",
     sys_listen_port_desc:
@@ -498,13 +498,13 @@ export const it: typeof zhCN = {
     nav_top_logs: "Logs",
     nav_top_prefs: "Prefs",
     sub_player: "Player",
-    sub_version_prefer: "Version & Subtitles",
+    sub_version_prefer: "Versione e sottotitoli",
     sub_bangumi: "Bangumi",
     sub_trakt: "Trakt",
     sub_logs_app: "Kiseki Log",
     sub_logs_mpv: "mpv Log",
-    sub_prefs_system: "System & Appearance",
-    sub_prefs_network: "Network & Paths",
+    sub_prefs_system: "Sistema",
+    sub_prefs_network: "Rete e download",
     sub_prefs_config: "Config File",
     topbar_coachmark: "Click the Kiseki icon to start or stop the local service anytime",
     topbar_coachmark_dismiss: "Got it",
@@ -696,9 +696,9 @@ export const it: typeof zhCN = {
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Layout di navigazione",
     sys_nav_layout_desc:
-        "Barra superiore per impostazione predefinita, o barra laterale della console comprimibile",
+        "Usa la barra superiore per impostazione predefinita o passa alla barra laterale richiudibile",
     sys_nav_layout_topbar: "Barra superiore",
-    sys_nav_layout_console: "Console · comprimibile",
+    sys_nav_layout_console: "Barra laterale",
     sys_platform_columns: "Colonne piattaforma",
     sys_platform_columns_desc:
         "Flusso compatto in linea per impostazione predefinita, o colonne fisse allineate per Bangumi / Trakt",
@@ -715,4 +715,37 @@ export const it: typeof zhCN = {
     ov_today_digest: "Oggi",
     ov_today_tick_failed: "Sincronizzazione non riuscita",
     ov_recent_sync_extra_items: "Recuperati {count} elementi",
+
+    // Settings IA, unified proxy, onboarding residency & sync coachmark
+    sub_prefs_appearance: "Aspetto",
+    sub_sync_records: "Cronologia e notifiche",
+    sub_logs_settings: "Impostazioni log",
+    pl_playlist: "Playlist",
+    app_group_theme: "Tema e colori",
+    app_group_layout: "Navigazione e layout",
+    app_group_display: "Schermo e tipografia",
+    app_group_motion: "Atmosfera e animazioni",
+    net_proxy_address: "Indirizzo proxy",
+    net_proxy_address_desc:
+        "Valido per richieste HTTP/HTTPS e mpv. Accetta http://, https:// o host:port (predefinito http://); SOCKS5 non supportato. Lascia vuoto per disattivare",
+    net_proxy_err_scheme:
+        "Lo schema proxy {scheme}:// non è supportato — usa http:// o https://",
+    net_proxy_err_invalid:
+        "Indirizzo proxy non valido — inserisci ad es. 127.0.0.1:7890 o http://127.0.0.1:7890",
+    net_proxy_https_notice:
+        "https:// usa TLS verso il server proxy stesso (i proxy locali usano di solito http://) e mpv ha supporto limitato per proxy https://",
+    net_proxy_legacy_split_notice:
+        "Sono ancora attivi valori HTTP/HTTPS separati precedenti; premi Invio o fai clic su Unifica e salva",
+    net_proxy_unify_save: "Unifica e salva",
+    sys_silent_start_disabled_desc:
+        "Attiva prima l'avvio automatico — l'avvio silenzioso vale solo all'accesso; l'avvio manuale mostra sempre la finestra principale",
+    onboarding_residency_title: "Esecuzione in background",
+    onboarding_residency_desc:
+        "Chiudendo la finestra Kiseki resta nell'area di notifica continuando la sincronizzazione.",
+    onboarding_sync_notify_note:
+        "Le notifiche di sincronizzazione sono attive solo per gli errori; puoi cambiarle in Sync › Cronologia e notifiche.",
+    sync_coachmark_body:
+        "Le notifiche di sincronizzazione sono attive solo per gli errori; regolale in Sync › Cronologia e notifiche.",
+    sync_coachmark_action: "Vai alle impostazioni",
+    sync_coachmark_dismiss: "OK",
 };

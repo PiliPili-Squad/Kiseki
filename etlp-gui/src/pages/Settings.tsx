@@ -28,6 +28,11 @@ import type { I18nKey } from "../i18n";
 import type { MappingJumpIntent, UpdateInstallState } from "../App";
 import { mapUpdateError, recordAutoUpdateCheckNow } from "../updateHelpers";
 import { readCachedTraktUsername, writeCachedTraktUsername } from "../traktUsernameCache";
+import {
+    normalizeProxyForComparison,
+    normalizeProxyInput,
+    resolveUnifiedProxyState,
+} from "../proxyUrl";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -99,12 +104,14 @@ interface ConfigDto {
 export type SectionTab =
     | "player"
     | "version-prefer"
-    | "network"
-    | "download"
-    | "config"
-    | "system"
     | "bangumi"
-    | "trakt";
+    | "trakt"
+    | "sync-records"
+    | "log-settings"
+    | "appearance"
+    | "system"
+    | "network"
+    | "config";
 
 interface Props {
     section: SectionTab;
@@ -117,6 +124,9 @@ interface Props {
     updateInstall: UpdateInstallState;
     pendingMappingJump?: MappingJumpIntent | null;
     onConsumeMappingJump?: (seq: number) => void;
+    pendingSyncNotifyJump?: { seq: number } | null;
+    onConsumeSyncNotifyJump?: (seq: number) => void;
+    staticMotion?: boolean;
     /**
      * Bumped by `App` whenever something outside Settings (e.g. onboarding)
      * wrote config through IPC, so the cached `get_config()` is reloaded.
@@ -541,6 +551,8 @@ function SegmentedRow({
     value,
     options,
     disabled,
+    highlighted,
+    rowRef,
     onChange,
 }: {
     label: string;
@@ -548,10 +560,15 @@ function SegmentedRow({
     value: string;
     options: { value: string; label: string }[];
     disabled?: boolean;
+    highlighted?: boolean;
+    rowRef?: React.Ref<HTMLDivElement>;
     onChange: (v: string) => void;
 }) {
     return (
-        <div className={`row${disabled ? " row-disabled" : ""}`}>
+        <div
+            ref={rowRef}
+            className={`row${disabled ? " row-disabled" : ""}${highlighted ? " is-highlight" : ""}`}
+        >
             <div className="row-label">
                 <div>{label}</div>
                 {desc && <div className="row-desc">{desc}</div>}
@@ -713,106 +730,127 @@ function HostScopeRow({
 
 // ── Proxy row ─────────────────────────────────────────────────────────────────
 
-type ProxyScheme = "http" | "https";
-
-function parseProxyUrl(full: string, def: ProxyScheme): [ProxyScheme, string] {
-    // A cleared proxy round-trips back as null/"" (proxy_http is Option<String>
-    // on the backend), so guard against non-string input before calling match().
-    if (typeof full !== "string" || full.length === 0) {
-        return [def, ""];
-    }
-    const m = full.match(/^(https?):\/\/(.+)$/i);
-    if (m) {
-        const s = m[1].toLowerCase() as ProxyScheme;
-        return [s, m[2]];
-    }
-    return [def, full];
-}
-
-function ProxyRow({
-    label,
-    desc,
-    value,
-    defaultScheme,
-    onCommit,
+function UnifiedProxyRow({
+    proxyHttp,
+    proxyHttps,
+    onCommitUnified,
 }: {
-    label: string;
-    desc?: string;
-    value: string;
-    defaultScheme: ProxyScheme;
-    onCommit: (v: string | null) => void;
+    proxyHttp: string;
+    proxyHttps: string;
+    onCommitUnified: (value: string | null) => Promise<boolean>;
 }) {
-    const [prevValue, setPrevValue] = useState(value);
-    const [scheme, setScheme] = useState<ProxyScheme>(
-        () => parseProxyUrl(value, defaultScheme)[0],
+    const t = useI18n();
+    const resolved = useMemo(
+        () => resolveUnifiedProxyState(proxyHttp, proxyHttps),
+        [proxyHttp, proxyHttps],
     );
-    const [hostPort, setHostPort] = useState(
-        () => parseProxyUrl(value, defaultScheme)[1],
-    );
+    const [prevDisplay, setPrevDisplay] = useState(resolved.displayValue);
+    const [draft, setDraft] = useState(resolved.displayValue);
+    const [errorText, setErrorText] = useState<string | null>(null);
+    const [saving, setSaving] = useState(false);
 
-    if (prevValue !== value) {
-        setPrevValue(value);
-        const [s, hp] = parseProxyUrl(value, defaultScheme);
-        setScheme(s);
-        setHostPort(hp);
+    if (prevDisplay !== resolved.displayValue) {
+        setPrevDisplay(resolved.displayValue);
+        setDraft(resolved.displayValue);
+        setErrorText(null);
     }
 
-    const handleInput = (raw: string) => {
-        const m = raw.match(/^(https?):\/\/(.+)$/i);
-        if (m) {
-            setScheme(m[1].toLowerCase() as ProxyScheme);
-            setHostPort(m[2]);
-        } else {
-            setHostPort(raw);
+    const commitDraft = async (raw: string, explicit: boolean) => {
+        if (saving) return;
+        const result = normalizeProxyInput(raw);
+        if (!result.ok) {
+            setErrorText(
+                result.reason === "unsupported_scheme"
+                    ? t("net_proxy_err_scheme", { scheme: result.scheme })
+                    : t("net_proxy_err_invalid"),
+            );
+            return;
+        }
+        setErrorText(null);
+        const nextNorm = normalizeProxyForComparison(result.value);
+        const currentNorm = normalizeProxyForComparison(resolved.displayValue);
+        if (!explicit && !resolved.isLegacySplit && nextNorm === currentNorm) {
+            setDraft(result.value ?? "");
+            return;
+        }
+        setSaving(true);
+        try {
+            const ok = await onCommitUnified(result.value);
+            if (ok) {
+                setDraft(result.value ?? "");
+                setErrorText(null);
+            } else {
+                setDraft(resolved.displayValue);
+                setErrorText(null);
+            }
+        } finally {
+            setSaving(false);
         }
     };
 
-    const commit = (hp: string, sc: ProxyScheme) => {
-        const trimmed = hp.trim();
-        onCommit(trimmed ? `${sc}://${trimmed}` : null);
-    };
+    const showHttpsNotice =
+        !errorText &&
+        (draft.trim().toLowerCase().startsWith("https://") ||
+            (resolved.usesHttpsScheme && draft.trim() === resolved.displayValue.trim()));
 
     return (
-        <div className="row">
+        <div className="row row-proxy-unified">
             <div className="row-label">
-                <div>{label}</div>
-                {desc && <div className="row-desc">{desc}</div>}
+                <div>{t("net_proxy_address")}</div>
+                <div className="row-desc">{t("net_proxy_address_desc")}</div>
+                {errorText && (
+                    <div className="proxy-inline-msg is-error" role="alert">
+                        {errorText}
+                    </div>
+                )}
+                {!errorText && resolved.isLegacySplit && (
+                    <div className="proxy-inline-msg is-warn">
+                        <span>{t("net_proxy_legacy_split_notice")}</span>
+                        <button
+                            type="button"
+                            className="btn-text proxy-unify-btn"
+                            disabled={saving}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => void commitDraft(draft, true)}
+                        >
+                            {t("net_proxy_unify_save")}
+                        </button>
+                    </div>
+                )}
+                {showHttpsNotice && (
+                    <div className="proxy-inline-msg is-note">
+                        {t("net_proxy_https_notice")}
+                    </div>
+                )}
             </div>
             <div className="row-control">
-                <div className="proxy-input">
-                    <SelectMenu
-                        value={scheme}
-                        options={[
-                            { value: "http", label: "http://" },
-                            { value: "https", label: "https://" },
-                        ]}
-                        minWidth={96}
-                        className="proxy-scheme-select"
-                        onChange={(v) => {
-                            const s = v as ProxyScheme;
-                            setScheme(s);
-                            if (hostPort.trim()) commit(hostPort, s);
-                        }}
-                    />
-                    <input
-                        className="input code"
-                        value={hostPort}
-                        placeholder="127.0.0.1:6152"
-                        onChange={(e) => handleInput(e.target.value)}
-                        onBlur={() => {
-                            // Only write when the canonical URL actually changed,
-                            // mirroring the other rows. Blurring an untouched
-                            // (empty) field must not round-trip a null back into
-                            // the config and re-render with a non-string value.
-                            const trimmed = hostPort.trim();
-                            const next = trimmed ? `${scheme}://${trimmed}` : "";
-                            if (next !== (value ?? "")) commit(hostPort, scheme);
-                        }}
-                        onKeyDown={(e) => {
-                            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                        }}
-                    />
-                </div>
+                <input
+                    className={`input code proxy-address-input${errorText ? " is-invalid" : ""}`}
+                    value={draft}
+                    disabled={saving}
+                    placeholder="http://127.0.0.1:7890"
+                    aria-label={t("net_proxy_address")}
+                    aria-invalid={errorText ? true : undefined}
+                    onChange={(e) => {
+                        setDraft(e.target.value);
+                        if (errorText) setErrorText(null);
+                    }}
+                    onBlur={() => {
+                        // Simple focus + blur without editing must never overwrite
+                        // a legacy split configuration.
+                        if (draft.trim() === resolved.displayValue.trim()) {
+                            if (errorText) setErrorText(null);
+                            return;
+                        }
+                        void commitDraft(draft, false);
+                    }}
+                    onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                            e.preventDefault();
+                            void commitDraft(draft, true);
+                        }
+                    }}
+                />
             </div>
         </div>
     );
@@ -1469,6 +1507,9 @@ export default function Settings({
     updateInstall,
     pendingMappingJump,
     onConsumeMappingJump,
+    pendingSyncNotifyJump,
+    onConsumeSyncNotifyJump,
+    staticMotion = false,
     configRev = 0,
 }: Props) {
     const t = useI18n();
@@ -1511,6 +1552,10 @@ export default function Settings({
     }, []);
 
     useEffect(() => {
+        // Appearance only reads local display preferences and Config is the
+        // recovery path for broken configs; skip config loading while on
+        // Appearance so a broken config never blocks or toasts on Appearance.
+        if (section === "appearance") return;
         const init = setTimeout(loadConfig, 0);
         return () => clearTimeout(init);
     }, [loadConfig, section]);
@@ -1520,9 +1565,10 @@ export default function Settings({
     useEffect(() => {
         if (lastConfigRevRef.current === configRev) return;
         lastConfigRevRef.current = configRev;
+        if (section === "appearance") return;
         const reload = setTimeout(loadConfig, 0);
         return () => clearTimeout(reload);
-    }, [configRev, loadConfig]);
+    }, [configRev, loadConfig, section]);
 
     const update = useCallback(
         async (sec: string, key: string, value: unknown): Promise<boolean> => {
@@ -1560,6 +1606,24 @@ export default function Settings({
         [addToast, t, refreshConfig],
     );
 
+    const commitUnifiedProxy = useCallback(
+        async (proxyUrl: string | null): Promise<boolean> => {
+            try {
+                await invoke("update_proxy_url", { proxyUrl });
+                const next = proxyUrl ?? "";
+                setCfg((prev) =>
+                    prev ? { ...prev, proxy_http: next, proxy_https: next } : prev,
+                );
+                return true;
+            } catch (e) {
+                addToast(mapBackendError(e, t), true);
+                void refreshConfig();
+                return false;
+            }
+        },
+        [addToast, t, refreshConfig],
+    );
+
     const handleAutostart = useCallback(
         async (enabled: boolean) => {
             try {
@@ -1572,6 +1636,12 @@ export default function Settings({
         },
         [addToast, t],
     );
+
+    // Appearance depends solely on local display preferences, so render it
+    // before the config loading/error gate (never flashes loading or blocks).
+    if (section === "appearance") {
+        return <AppearanceSection display={display} onDisplayChange={onDisplayChange} />;
+    }
 
     // Keep the Config tab reachable even when the config file failed to parse:
     // open/edit/reset/restore are the recovery paths for a broken config.
@@ -1596,7 +1666,14 @@ export default function Settings({
         return <PlayerSection cfg={cfg} update={update} addToast={addToast} />;
     if (section === "version-prefer")
         return <VersionPreferSection cfg={cfg} update={update} />;
-    if (section === "network") return <NetworkSection cfg={cfg} update={update} />;
+    if (section === "network")
+        return (
+            <NetworkSection
+                cfg={cfg}
+                update={update}
+                onCommitUnifiedProxy={commitUnifiedProxy}
+            />
+        );
     if (section === "bangumi")
         return (
             <BangumiSection
@@ -1616,7 +1693,18 @@ export default function Settings({
                 addToast={addToast}
             />
         );
-    if (section === "download") return <DownloadSection cfg={cfg} update={update} />;
+    if (section === "sync-records")
+        return (
+            <SyncRecordsSection
+                cfg={cfg}
+                update={update}
+                pendingSyncNotifyJump={pendingSyncNotifyJump}
+                onConsumeSyncNotifyJump={onConsumeSyncNotifyJump}
+                staticMotion={staticMotion}
+            />
+        );
+    if (section === "log-settings")
+        return <LogSettingsSection cfg={cfg} update={update} addToast={addToast} />;
     if (section === "system")
         return (
             <SystemSection
@@ -1624,8 +1712,6 @@ export default function Settings({
                 update={update}
                 autostart={autostart}
                 onAutostart={handleAutostart}
-                display={display}
-                onDisplayChange={onDisplayChange}
                 addToast={addToast}
                 onAbout={onAbout}
                 onOpenOnboarding={onOpenOnboarding}
@@ -1734,6 +1820,17 @@ function PlayerSection({
                     onChange={(v) => update("dev", "chapters_priority", v)}
                 />
             </div>
+            <div className="settings-group-title">{t("pl_playlist")}</div>
+            <div className="settings-group">
+                <NumberRow
+                    label={t("vp_max_eps")}
+                    desc={t("vp_max_eps_desc")}
+                    value={cfg.item_limit}
+                    min={0}
+                    unit={(count) => t("unit_eps", { count })}
+                    onCommit={(v) => update("playlist", "item_limit", v)}
+                />
+            </div>
         </>
     );
 }
@@ -1782,6 +1879,29 @@ function VersionPreferSection({
                     desc={t("vp_playlist_desc")}
                     checked={cfg.version_prefer_for_playlist}
                     onChange={(v) => update("dev", "version_prefer_for_playlist", v)}
+                />
+                <TextareaRow
+                    label={t("vp_filter")}
+                    desc={t("vp_filter_desc")}
+                    value={cfg.version_filter}
+                    placeholder={t("vp_filter_placeholder")}
+                    collapsible
+                    onCommit={(v) => update("playlist", "version_filter", v)}
+                    validate={async (v) => {
+                        if (!v.trim()) return null;
+                        try {
+                            await invoke("validate_regex", { pattern: v });
+                            return { ok: true, text: t("vp_filter_valid") };
+                        } catch (e) {
+                            const detail = typeof e === "string" ? e : "";
+                            return {
+                                ok: false,
+                                text: detail
+                                    ? `${t("vp_filter_invalid")}: ${detail}`
+                                    : t("vp_filter_invalid"),
+                            };
+                        }
+                    }}
                 />
             </div>
             <div className="settings-group-title">{t("vp_subtitle")}</div>
@@ -1839,40 +1959,6 @@ function VersionPreferSection({
                     }
                 />
             </div>
-            <div className="settings-group-title">{t("vp_limits")}</div>
-            <div className="settings-group">
-                <NumberRow
-                    label={t("vp_max_eps")}
-                    desc={t("vp_max_eps_desc")}
-                    value={cfg.item_limit}
-                    min={0}
-                    unit={(count) => t("unit_eps", { count })}
-                    onCommit={(v) => update("playlist", "item_limit", v)}
-                />
-                <TextareaRow
-                    label={t("vp_filter")}
-                    desc={t("vp_filter_desc")}
-                    value={cfg.version_filter}
-                    placeholder={t("vp_filter_placeholder")}
-                    collapsible
-                    onCommit={(v) => update("playlist", "version_filter", v)}
-                    validate={async (v) => {
-                        if (!v.trim()) return null;
-                        try {
-                            await invoke("validate_regex", { pattern: v });
-                            return { ok: true, text: t("vp_filter_valid") };
-                        } catch (e) {
-                            const detail = typeof e === "string" ? e : "";
-                            return {
-                                ok: false,
-                                text: detail
-                                    ? `${t("vp_filter_invalid")}: ${detail}`
-                                    : t("vp_filter_invalid"),
-                            };
-                        }
-                    }}
-                />
-            </div>
         </>
     );
 }
@@ -1882,9 +1968,11 @@ function VersionPreferSection({
 function NetworkSection({
     cfg,
     update,
+    onCommitUnifiedProxy,
 }: {
     cfg: ConfigDto;
     update: (s: string, k: string, v: unknown) => void;
+    onCommitUnifiedProxy: (value: string | null) => Promise<boolean>;
 }) {
     const t = useI18n();
     return (
@@ -1893,19 +1981,10 @@ function NetworkSection({
                 {t("net_proxy_section")}
             </div>
             <div className="settings-group">
-                <ProxyRow
-                    label={t("net_proxy_http")}
-                    desc={t("net_proxy_desc")}
-                    value={cfg.proxy_http}
-                    defaultScheme="http"
-                    onCommit={(v) => update("dev", "proxy_http", v)}
-                />
-                <ProxyRow
-                    label={t("net_proxy_https")}
-                    desc={t("net_proxy_https_desc")}
-                    value={cfg.proxy_https}
-                    defaultScheme="http"
-                    onCommit={(v) => update("dev", "proxy_https", v)}
+                <UnifiedProxyRow
+                    proxyHttp={cfg.proxy_http}
+                    proxyHttps={cfg.proxy_https}
+                    onCommitUnified={onCommitUnifiedProxy}
                 />
                 <ToggleRow
                     label={t("net_proxy_enabled")}
@@ -2478,109 +2557,18 @@ function DownloadSettings({
     );
 }
 
-/** Standalone download route (kept for the legacy `SectionTab` union). */
-function DownloadSection({
-    cfg,
-    update,
-}: {
-    cfg: ConfigDto;
-    update: (s: string, k: string, v: unknown) => void;
-}) {
-    return <DownloadSettings cfg={cfg} update={update} />;
-}
+// ── Appearance (local display preferences only, independent of config.toml) ────
 
-function SystemSection({
-    cfg,
-    update,
-    autostart,
-    onAutostart,
+function AppearanceSection({
     display,
     onDisplayChange,
-    addToast,
-    onAbout,
-    onOpenOnboarding,
-    updateInstall,
 }: {
-    cfg: ConfigDto;
-    update: (s: string, k: string, v: unknown) => void;
-    autostart: boolean;
-    onAutostart: (v: boolean) => void;
     display: DisplaySettings;
     onDisplayChange: (patch: Partial<DisplaySettings>) => void;
-    addToast: (msg: string, err?: boolean) => void;
-    onAbout: () => void;
-    onOpenOnboarding: () => void;
-    updateInstall: UpdateInstallState;
 }) {
     const t = useI18n();
-
     const dpr =
         typeof window !== "undefined" ? window.devicePixelRatio.toFixed(1) : "1.0";
-
-    // ── Cache ────────────────────────────────────────────────────────────────
-    const [cacheSize, setCacheSize] = useState<number | null>(null);
-    const [confirmClear, setConfirmClear] = useState(false);
-
-    const refreshCacheSize = useCallback(async () => {
-        try {
-            const size = await invoke<number>("get_cache_size");
-            setCacheSize(size);
-        } catch {
-            setCacheSize(null);
-        }
-    }, []);
-
-    useEffect(() => {
-        // Defer to a macrotask so the setState in refreshCacheSize does not run
-        // synchronously inside the effect body (avoids cascading renders).
-        const id = setTimeout(() => void refreshCacheSize(), 0);
-        return () => clearTimeout(id);
-    }, [refreshCacheSize]);
-
-    const doClearCache = async () => {
-        setConfirmClear(false);
-        try {
-            // Guard: clearing is only safe while the service is stopped.
-            const status = await invoke<{ running: boolean }>("get_server_status");
-            if (status.running) {
-                addToast(t("cache_stop_first"), true);
-                return;
-            }
-            const freed = await invoke<number>("clear_cache");
-            addToast(t("cache_cleared").replace("{size}", formatBytes(freed)));
-            await refreshCacheSize();
-        } catch (e) {
-            addToast(mapBackendError(e, t), true);
-        }
-    };
-
-    // ── Update ─────────────────────────────────────────────────────────────────
-    const [checking, setChecking] = useState(false);
-    const [updateResult, setUpdateResult] = useState<UpdateInfo | null>(null);
-    const {
-        downloading: downloadingUpdate,
-        progress: updateProgress,
-        startInstall: startInstallUpdate,
-    } = updateInstall;
-
-    const doCheckUpdate = async () => {
-        setChecking(true);
-        setUpdateResult(null);
-        try {
-            const info = await invoke<UpdateInfo>("check_update");
-            recordAutoUpdateCheckNow();
-            setUpdateResult(info);
-        } catch (e) {
-            addToast(mapUpdateError(e, t) ?? t("cfg_update_check_failed"), true);
-        } finally {
-            setChecking(false);
-        }
-    };
-
-    const doInstallUpdate = async () => {
-        if (!updateResult?.has_update || downloadingUpdate) return;
-        await startInstallUpdate(updateResult.latest, updateResult.channel ?? null);
-    };
 
     const LANG_OPTIONS = [
         { value: "system", label: t("sys_lang_system") },
@@ -2625,19 +2613,11 @@ function SystemSection({
         { value: "2", label: "200%" },
     ];
 
-    const LOG_LEVELS = [
-        { value: "error", label: t("log_error") },
-        { value: "warn", label: t("log_warn") },
-        { value: "info", label: t("log_info") },
-        { value: "debug", label: t("log_debug") },
-        { value: "trace", label: t("log_trace") },
-    ];
-
     return (
         <>
-            {/* Appearance */}
+            {/* Theme & Color */}
             <div className="settings-group-title" style={{ marginTop: 0 }}>
-                {t("sys_appearance")}
+                {t("app_group_theme")}
             </div>
             <div className="settings-group">
                 <SegmentedRow
@@ -2729,19 +2709,11 @@ function SystemSection({
                     value={display.accentColor ?? ""}
                     onChange={(hex) => onDisplayChange({ accentColor: hex })}
                 />
-                <SegmentedRow
-                    label={t("sys_nav_style")}
-                    desc={t("sys_nav_style_desc")}
-                    value={display.navStyle ?? "boxed"}
-                    disabled={(display.navLayout ?? "topbar") === "console"}
-                    options={[
-                        { value: "boxed", label: t("sys_nav_style_boxed") },
-                        { value: "flat", label: t("sys_nav_style_flat") },
-                    ]}
-                    onChange={(v) =>
-                        onDisplayChange({ navStyle: v as DisplaySettings["navStyle"] })
-                    }
-                />
+            </div>
+
+            {/* Navigation & Layout */}
+            <div className="settings-group-title">{t("app_group_layout")}</div>
+            <div className="settings-group">
                 <SegmentedRow
                     label={t("sys_nav_layout")}
                     desc={t("sys_nav_layout_desc")}
@@ -2756,11 +2728,25 @@ function SystemSection({
                         })
                     }
                 />
+                <SegmentedRow
+                    label={t("sys_nav_style")}
+                    desc={t("sys_nav_style_desc")}
+                    value={display.navStyle ?? "boxed"}
+                    disabled={(display.navLayout ?? "topbar") === "console"}
+                    options={[
+                        { value: "boxed", label: t("sys_nav_style_boxed") },
+                        { value: "flat", label: t("sys_nav_style_flat") },
+                    ]}
+                    onChange={(v) =>
+                        onDisplayChange({ navStyle: v as DisplaySettings["navStyle"] })
+                    }
+                />
                 <ToggleRow
-                    label={t("sys_air_depth")}
-                    desc={t("sys_air_depth_desc")}
-                    checked={display.airDepth ?? true}
-                    onChange={(v) => onDisplayChange({ airDepth: v })}
+                    label={t("sys_topbar_status")}
+                    desc={t("sys_topbar_status_desc")}
+                    checked={display.showTopbarStatus ?? false}
+                    disabled={(display.navLayout ?? "topbar") === "console"}
+                    onChange={(v) => onDisplayChange({ showTopbarStatus: v })}
                 />
                 <SegmentedRow
                     label={t("sys_platform_columns")}
@@ -2775,6 +2761,47 @@ function SystemSection({
                             platformColumns: v as DisplaySettings["platformColumns"],
                         })
                     }
+                />
+            </div>
+
+            {/* Display & Typography */}
+            <div className="settings-group-title">{t("app_group_display")}</div>
+            <div className="settings-group">
+                <SelectRow
+                    label={t("sys_lang")}
+                    desc={t("sys_lang_desc")}
+                    value={display.lang}
+                    options={LANG_OPTIONS}
+                    onChange={(v) => onDisplayChange({ lang: v as LangMode })}
+                />
+                <SelectRow
+                    label={t("sys_font_size")}
+                    desc={t("sys_font_size_desc")}
+                    value={String(display.fontSize)}
+                    options={FONT_SIZE_OPTIONS}
+                    onChange={(v) => onDisplayChange({ fontSize: parseInt(v, 10) })}
+                />
+                <SelectRow
+                    label={t("sys_zoom")}
+                    desc={t("sys_zoom_desc", { dpr })}
+                    value={String(display.zoom)}
+                    options={ZOOM_OPTIONS}
+                    onChange={(v) => onDisplayChange({ zoom: parseFloat(v) })}
+                />
+                <FontPickerRow
+                    value={display.fontFamily}
+                    onChange={(v) => onDisplayChange({ fontFamily: v })}
+                />
+            </div>
+
+            {/* Atmosphere & Motion */}
+            <div className="settings-group-title">{t("app_group_motion")}</div>
+            <div className="settings-group">
+                <ToggleRow
+                    label={t("sys_air_depth")}
+                    desc={t("sys_air_depth_desc")}
+                    checked={display.airDepth ?? true}
+                    onChange={(v) => onDisplayChange({ airDepth: v })}
                 />
                 <SegmentedRow
                     label={t("sys_bg_atmos")}
@@ -2804,23 +2831,103 @@ function SystemSection({
                         })
                     }
                 />
-                <ToggleRow
-                    label={t("sys_topbar_status")}
-                    desc={t("sys_topbar_status_desc")}
-                    checked={display.showTopbarStatus ?? false}
-                    disabled={(display.navLayout ?? "topbar") === "console"}
-                    onChange={(v) => onDisplayChange({ showTopbarStatus: v })}
-                />
-                <SelectRow
-                    label={t("sys_lang")}
-                    desc={t("sys_lang_desc")}
-                    value={display.lang}
-                    options={LANG_OPTIONS}
-                    onChange={(v) => onDisplayChange({ lang: v as LangMode })}
+            </div>
+        </>
+    );
+}
+
+// ── Sync Records & Notifications ──────────────────────────────────────────────
+
+function SyncRecordsSection({
+    cfg,
+    update,
+    pendingSyncNotifyJump,
+    onConsumeSyncNotifyJump,
+    staticMotion,
+}: {
+    cfg: ConfigDto;
+    update: (s: string, k: string, v: unknown) => void;
+    pendingSyncNotifyJump?: { seq: number } | null;
+    onConsumeSyncNotifyJump?: (seq: number) => void;
+    staticMotion: boolean;
+}) {
+    const t = useI18n();
+    const notifyRowRef = useRef<HTMLDivElement>(null);
+    const [highlightNotify, setHighlightNotify] = useState(false);
+    const activateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const handledSeqRef = useRef<number | null>(null);
+
+    useEffect(() => {
+        return () => {
+            if (activateTimerRef.current) {
+                clearTimeout(activateTimerRef.current);
+                activateTimerRef.current = null;
+                // If unmounted before activation fired (e.g. React StrictMode
+                // dev remount), allow the remount to handle the pending jump.
+                handledSeqRef.current = null;
+            }
+            if (highlightTimerRef.current) {
+                clearTimeout(highlightTimerRef.current);
+                highlightTimerRef.current = null;
+            }
+        };
+    }, []);
+
+    useEffect(() => {
+        if (!pendingSyncNotifyJump) return;
+        const seq = pendingSyncNotifyJump.seq;
+        if (handledSeqRef.current === seq) return;
+        handledSeqRef.current = seq;
+
+        const row = notifyRowRef.current;
+        if (row && typeof row.scrollIntoView === "function") {
+            row.scrollIntoView({
+                behavior: staticMotion ? "auto" : "smooth",
+                block: "center",
+            });
+        }
+        if (activateTimerRef.current) {
+            clearTimeout(activateTimerRef.current);
+        }
+        if (highlightTimerRef.current) {
+            clearTimeout(highlightTimerRef.current);
+        }
+        activateTimerRef.current = setTimeout(() => {
+            activateTimerRef.current = null;
+            setHighlightNotify(true);
+            onConsumeSyncNotifyJump?.(seq);
+        }, 0);
+        highlightTimerRef.current = setTimeout(() => {
+            setHighlightNotify(false);
+            highlightTimerRef.current = null;
+        }, 1600);
+    }, [pendingSyncNotifyJump, onConsumeSyncNotifyJump, staticMotion]);
+
+    return (
+        <>
+            <div className="settings-group-title" style={{ marginTop: 0 }}>
+                {t("sys_notifications")}
+            </div>
+            <div className="settings-group">
+                <SegmentedRow
+                    rowRef={notifyRowRef}
+                    highlighted={highlightNotify}
+                    label={t("sys_sync_notify_mode")}
+                    desc={t("sys_sync_notify_mode_desc")}
+                    value={cfg.sync_notify_mode || "failure_only"}
+                    options={[
+                        { value: "off", label: t("sys_sync_notify_off") },
+                        {
+                            value: "failure_only",
+                            label: t("sys_sync_notify_failure_only"),
+                        },
+                        { value: "all", label: t("sys_sync_notify_all") },
+                    ]}
+                    onChange={(v) => void update("gui", "sync_notify_mode", v)}
                 />
             </div>
 
-            {/* Recent sync history */}
             <div className="settings-group-title">{t("sys_recent_history")}</div>
             <div className="settings-group">
                 <ToggleRow
@@ -2840,32 +2947,176 @@ function SystemSection({
                     />
                 )}
             </div>
+        </>
+    );
+}
 
-            {/* Display */}
-            <div className="settings-group-title">{t("sys_display")}</div>
+// ── Log Settings ──────────────────────────────────────────────────────────────
+
+function LogSettingsSection({
+    cfg,
+    update,
+    addToast,
+}: {
+    cfg: ConfigDto;
+    update: (s: string, k: string, v: unknown) => void;
+    addToast: (msg: string, err?: boolean) => void;
+}) {
+    const t = useI18n();
+    const LOG_LEVELS = [
+        { value: "error", label: t("log_error") },
+        { value: "warn", label: t("log_warn") },
+        { value: "info", label: t("log_info") },
+        { value: "debug", label: t("log_debug") },
+        { value: "trace", label: t("log_trace") },
+    ];
+
+    return (
+        <>
+            <div className="settings-group-title" style={{ marginTop: 0 }}>
+                {t("sys_logs_title")}
+            </div>
             <div className="settings-group">
                 <SelectRow
-                    label={t("sys_font_size")}
-                    desc={t("sys_font_size_desc")}
-                    value={String(display.fontSize)}
-                    options={FONT_SIZE_OPTIONS}
-                    onChange={(v) => onDisplayChange({ fontSize: parseInt(v, 10) })}
+                    label={t("sys_log_level")}
+                    desc={t("sys_log_level_desc")}
+                    value={cfg.log_level}
+                    options={LOG_LEVELS}
+                    onChange={(v) => update("dev", "log_level", v)}
                 />
-                <SelectRow
-                    label={t("sys_zoom")}
-                    desc={t("sys_zoom_desc", { dpr })}
-                    value={String(display.zoom)}
-                    options={ZOOM_OPTIONS}
-                    onChange={(v) => onDisplayChange({ zoom: parseFloat(v) })}
+                <NumberRow
+                    label={t("sys_log_max_size")}
+                    desc={t("sys_log_max_size_desc")}
+                    value={cfg.log_max_size_mb}
+                    min={LOG_MAX_SIZE_MIN}
+                    max={LOG_MAX_SIZE_MAX}
+                    unit="MB"
+                    onCommit={(v) => update("dev", "log_max_size_mb", v)}
+                    onClamp={(bound) =>
+                        addToast(
+                            bound === "max"
+                                ? t("sys_log_max_size_capped")
+                                : t("sys_log_max_size_floored"),
+                        )
+                    }
                 />
-                <FontPickerRow
-                    value={display.fontFamily}
-                    onChange={(v) => onDisplayChange({ fontFamily: v })}
+                <NumberRow
+                    label={t("sys_log_max_files")}
+                    desc={t("sys_log_max_files_desc")}
+                    value={cfg.log_max_files}
+                    min={1}
+                    max={LOG_MAX_FILES_MAX}
+                    unit={(count) => t("unit_files", { count })}
+                    onCommit={(v) => update("dev", "log_max_files", v)}
+                    onClamp={(bound) => {
+                        if (bound === "max") addToast(t("sys_log_max_files_capped"));
+                    }}
+                />
+                <ToggleRow
+                    label={t("sys_log_mask")}
+                    desc={t("sys_log_mask_desc")}
+                    checked={cfg.mix_log}
+                    onChange={(v) => update("dev", "mix_log", v)}
                 />
             </div>
+        </>
+    );
+}
 
+// ── System ────────────────────────────────────────────────────────────────────
+
+function SystemSection({
+    cfg,
+    update,
+    autostart,
+    onAutostart,
+    addToast,
+    onAbout,
+    onOpenOnboarding,
+    updateInstall,
+}: {
+    cfg: ConfigDto;
+    update: (s: string, k: string, v: unknown) => void;
+    autostart: boolean;
+    onAutostart: (v: boolean) => void;
+    addToast: (msg: string, err?: boolean) => void;
+    onAbout: () => void;
+    onOpenOnboarding: () => void;
+    updateInstall: UpdateInstallState;
+}) {
+    const t = useI18n();
+
+    // ── Cache ────────────────────────────────────────────────────────────────
+    const [cacheSize, setCacheSize] = useState<number | null>(null);
+    const [confirmClear, setConfirmClear] = useState(false);
+
+    const refreshCacheSize = useCallback(async () => {
+        try {
+            const size = await invoke<number>("get_cache_size");
+            setCacheSize(size);
+        } catch {
+            setCacheSize(null);
+        }
+    }, []);
+
+    useEffect(() => {
+        // Defer to a macrotask so the setState in refreshCacheSize does not run
+        // synchronously inside the effect body (avoids cascading renders).
+        const id = setTimeout(() => void refreshCacheSize(), 0);
+        return () => clearTimeout(id);
+    }, [refreshCacheSize]);
+
+    const doClearCache = async () => {
+        setConfirmClear(false);
+        try {
+            // Guard: clearing is only safe while the service is stopped.
+            const status = await invoke<{ running: boolean }>("get_server_status");
+            if (status.running) {
+                addToast(t("cache_stop_first"), true);
+                return;
+            }
+            const freed = await invoke<number>("clear_cache");
+            addToast(t("cache_cleared").replace("{size}", formatBytes(freed)));
+            await refreshCacheSize();
+        } catch (e) {
+            addToast(mapBackendError(e, t), true);
+        }
+    };
+
+    // ── Update ─────────────────────────────────────────────────────────────────
+    const [checking, setChecking] = useState(false);
+    const [updateResult, setUpdateResult] = useState<UpdateInfo | null>(null);
+    const {
+        downloading: downloadingUpdate,
+        progress: updateProgress,
+        startInstall: startInstallUpdate,
+    } = updateInstall;
+
+    const doCheckUpdate = async () => {
+        setChecking(true);
+        setUpdateResult(null);
+        try {
+            const info = await invoke<UpdateInfo>("check_update");
+            recordAutoUpdateCheckNow();
+            setUpdateResult(info);
+        } catch (e) {
+            addToast(mapUpdateError(e, t) ?? t("cfg_update_check_failed"), true);
+        } finally {
+            setChecking(false);
+        }
+    };
+
+    const doInstallUpdate = async () => {
+        if (!updateResult?.has_update || downloadingUpdate) return;
+        await startInstallUpdate(updateResult.latest, updateResult.channel ?? null);
+    };
+
+    return (
+        <>
             {/* Startup */}
-            <div className="settings-group-title">{t("sys_startup")}</div>
+            <div className="settings-group-title" style={{ marginTop: 0 }}>
+                {t("sys_startup")}
+            </div>
             <div className="settings-group">
                 <ToggleRow
                     label={t("sys_autostart")}
@@ -2875,28 +3126,14 @@ function SystemSection({
                 />
                 <ToggleRow
                     label={t("sys_silent_start")}
-                    desc={t("sys_silent_start_desc")}
+                    desc={
+                        autostart
+                            ? t("sys_silent_start_desc")
+                            : t("sys_silent_start_disabled_desc")
+                    }
                     checked={cfg.silent_start}
+                    disabled={!autostart}
                     onChange={(v) => update("gui", "silent_start", v)}
-                />
-            </div>
-
-            {/* Notifications */}
-            <div className="settings-group-title">{t("sys_notifications")}</div>
-            <div className="settings-group">
-                <SegmentedRow
-                    label={t("sys_sync_notify_mode")}
-                    desc={t("sys_sync_notify_mode_desc")}
-                    value={cfg.sync_notify_mode || "failure_only"}
-                    options={[
-                        { value: "off", label: t("sys_sync_notify_off") },
-                        {
-                            value: "failure_only",
-                            label: t("sys_sync_notify_failure_only"),
-                        },
-                        { value: "all", label: t("sys_sync_notify_all") },
-                    ]}
-                    onChange={(v) => void update("gui", "sync_notify_mode", v)}
                 />
             </div>
 
@@ -3029,52 +3266,6 @@ function SystemSection({
                         </div>
                     </div>
                 ) : null}
-            </div>
-
-            {/* Logs */}
-            <div className="settings-group-title">{t("sys_logs_title")}</div>
-            <div className="settings-group">
-                <SelectRow
-                    label={t("sys_log_level")}
-                    desc={t("sys_log_level_desc")}
-                    value={cfg.log_level}
-                    options={LOG_LEVELS}
-                    onChange={(v) => update("dev", "log_level", v)}
-                />
-                <NumberRow
-                    label={t("sys_log_max_size")}
-                    desc={t("sys_log_max_size_desc")}
-                    value={cfg.log_max_size_mb}
-                    min={LOG_MAX_SIZE_MIN}
-                    max={LOG_MAX_SIZE_MAX}
-                    unit="MB"
-                    onCommit={(v) => update("dev", "log_max_size_mb", v)}
-                    onClamp={(bound) =>
-                        addToast(
-                            bound === "max"
-                                ? t("sys_log_max_size_capped")
-                                : t("sys_log_max_size_floored"),
-                        )
-                    }
-                />
-                <NumberRow
-                    label={t("sys_log_max_files")}
-                    desc={t("sys_log_max_files_desc")}
-                    value={cfg.log_max_files}
-                    min={1}
-                    max={LOG_MAX_FILES_MAX}
-                    unit={(count) => t("unit_files", { count })}
-                    onCommit={(v) => update("dev", "log_max_files", v)}
-                    onClamp={(bound) => {
-                        if (bound === "max") addToast(t("sys_log_max_files_capped"));
-                    }}
-                />
-                <ToggleRow
-                    label={t("sys_log_mask")}
-                    desc={t("sys_log_mask_desc")}
-                    checked={cfg.mix_log}
-                    onChange={(v) => update("dev", "mix_log", v)}
-                />
             </div>
 
             {/* Privacy */}

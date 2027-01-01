@@ -26,6 +26,7 @@ pub const CUSTOM_APP_ICON_FILE: &str = "custom-app-icon.png";
 pub const TRAY_ICON_ID: &str = "main";
 const WINDOW_STATE_FILE: &str = "window-state.json";
 pub const SERVER_STATE_FILE: &str = "server-state.json";
+const CLOSE_TRAY_NOTICE_MARKER: &str = ".close_tray_notice_shown";
 
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 struct ServerState {
@@ -752,6 +753,14 @@ fn build_windows_toast_xml(
 }
 
 #[cfg(target_os = "windows")]
+#[derive(Clone, Copy)]
+enum ToastClickAction {
+    ShowOverview,
+    RestoreMainWindow,
+}
+
+#[cfg(target_os = "windows")]
+#[allow(clippy::too_many_arguments)]
 fn send_windows_clickable_toast(
     app: &tauri::AppHandle,
     title: &str,
@@ -760,6 +769,7 @@ fn send_windows_clickable_toast(
     attribution: Option<&str>,
     dedup_group: Option<&str>,
     dedup_tag: Option<&str>,
+    click_action: ToastClickAction,
 ) -> Result<(), (&'static str, windows::core::Error)> {
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::Foundation::TypedEventHandler;
@@ -811,7 +821,14 @@ fn send_windows_clickable_toast(
                 let _keep = remove_active_toast(toast_id);
                 let app_on_main = app_for_activate.clone();
                 let _ = app_for_activate.run_on_main_thread(move || {
-                    show_overview_page(&app_on_main);
+                    match click_action {
+                        ToastClickAction::ShowOverview => {
+                            show_overview_page(&app_on_main);
+                        }
+                        ToastClickAction::RestoreMainWindow => {
+                            show_main_window(&app_on_main);
+                        }
+                    }
                 });
                 Ok(())
             },
@@ -878,6 +895,147 @@ fn send_windows_clickable_toast(
     Ok(())
 }
 
+fn should_register_windows_aumid(mode: etlp_config::SyncNotifyMode) -> bool {
+    mode != etlp_config::SyncNotifyMode::Off
+}
+
+fn dispatch_notification_with<FReg, FSend>(
+    mode: etlp_config::SyncNotifyMode,
+    register_aumid: FReg,
+    send: FSend,
+) where
+    FReg: FnOnce(),
+    FSend: FnOnce(),
+{
+    if should_register_windows_aumid(mode) {
+        register_aumid();
+    }
+    send();
+}
+
+fn close_tray_notice_copy(is_chinese: bool) -> (&'static str, &'static str) {
+    if is_chinese {
+        (
+            "Kiseki 已最小化到托盘",
+            "服务仍在后台运行，点击托盘图标可重新打开主窗口。",
+        )
+    } else {
+        (
+            "Kiseki is running in the tray",
+            "Background sync stays active. Click the tray icon to reopen.",
+        )
+    }
+}
+
+fn run_close_tray_notice_in_dir<FExiting, FSend>(
+    marker_dir: &std::path::Path,
+    is_exiting: FExiting,
+    send: FSend,
+) -> bool
+where
+    FExiting: Fn() -> bool,
+    FSend: FnOnce(),
+{
+    if is_exiting() {
+        return false;
+    }
+    let marker = marker_dir.join(CLOSE_TRAY_NOTICE_MARKER);
+    if marker.exists() {
+        return false;
+    }
+    if is_exiting() {
+        return false;
+    }
+    send();
+    if let Err(e) = std::fs::create_dir_all(marker_dir) {
+        tracing::warn!(
+            path = %marker_dir.display(),
+            error = %e,
+            "create close-tray notice marker dir failed"
+        );
+    } else if let Err(e) = std::fs::write(&marker, b"1") {
+        tracing::warn!(
+            path = %marker.display(),
+            error = %e,
+            "write close-tray notice marker failed"
+        );
+    }
+    true
+}
+
+fn notify_close_to_tray(app: &tauri::AppHandle) {
+    let mode = current_sync_notify_mode(app);
+    let (title, body) = close_tray_notice_copy(sys_is_chinese());
+    dispatch_notification_with(
+        mode,
+        || ensure_windows_aumid(app),
+        || {
+            #[cfg(target_os = "windows")]
+            {
+                match send_windows_clickable_toast(
+                    app,
+                    title,
+                    body,
+                    &[],
+                    None,
+                    Some("kiseki-tray"),
+                    Some("close-to-tray"),
+                    ToastClickAction::RestoreMainWindow,
+                ) {
+                    Ok(()) => return,
+                    Err((step, err)) => {
+                        tracing::warn!(
+                            step,
+                            error = %err,
+                            "close-to-tray windows toast failed; falling back to tauri_plugin_notification"
+                        );
+                    }
+                }
+            }
+            use tauri_plugin_notification::NotificationExt as _;
+            if let Err(err) =
+                app.notification().builder().title(title).body(body).show()
+            {
+                tracing::warn!(
+                    error = %err,
+                    "close-to-tray fallback notification failed"
+                );
+            }
+        },
+    );
+}
+
+fn maybe_send_close_to_tray_notice(app: &tauri::AppHandle) {
+    let Some(cfg_dir) = etlp_server::platform::config_dir() else {
+        return;
+    };
+    let state = app.state::<GuiState>();
+    run_close_tray_notice_in_dir(
+        &cfg_dir,
+        || state.is_app_exiting(),
+        || notify_close_to_tray(app),
+    );
+}
+
+/// Centralized programmatic application exit (tray quit, updater install).
+/// Marks `app_exiting` before calling `app.exit(0)` so `CloseRequested` never
+/// hides to tray or emits the close-to-tray notice.
+pub(crate) fn request_app_exit(app: &tauri::AppHandle) {
+    app.state::<GuiState>().mark_app_exiting();
+    app.exit(0);
+}
+
+fn resolve_silent_start(
+    initial_config: Option<&etlp_config::Config>,
+    is_autostart: bool,
+    is_explicit_silent: bool,
+) -> bool {
+    let silent_start_pref = initial_config
+        .map(|c| c.gui.silent_start)
+        .unwrap_or_else(|| etlp_config::GuiSection::default().silent_start);
+    is_explicit_silent || (is_autostart && silent_start_pref)
+}
+
 /// Show a best-effort system notification using an already-read mode, so the
 /// AUMID-registration decision and the sync-body formatting observe the same
 /// mode snapshot. Failures are logged and fall back to `tauri-plugin-notification`
@@ -887,7 +1045,7 @@ fn notify_formatted_with_mode(
     formatted: &etlp_server::FormattedNotification,
     mode: etlp_config::SyncNotifyMode,
 ) {
-    if mode != etlp_config::SyncNotifyMode::Off {
+    if should_register_windows_aumid(mode) {
         ensure_windows_aumid(app);
     }
     #[cfg(target_os = "windows")]
@@ -900,6 +1058,7 @@ fn notify_formatted_with_mode(
             Some(formatted.attribution.as_str()),
             Some(formatted.dedup_group.as_str()),
             Some(formatted.dedup_tag.as_str()),
+            ToastClickAction::ShowOverview,
         ) {
             Ok(()) => return,
             Err((step, err)) => {
@@ -934,7 +1093,7 @@ fn notify_with_mode(
     body: &str,
     mode: etlp_config::SyncNotifyMode,
 ) {
-    if mode != etlp_config::SyncNotifyMode::Off {
+    if should_register_windows_aumid(mode) {
         ensure_windows_aumid(app);
     }
     #[cfg(target_os = "windows")]
@@ -947,6 +1106,7 @@ fn notify_with_mode(
             None,
             None,
             None,
+            ToastClickAction::ShowOverview,
         ) {
             Ok(()) => return,
             Err((step, err)) => {
@@ -2039,12 +2199,11 @@ pub fn run() {
             || a == "--minimized"
             || a == "--hidden"
     });
-    let silent_start_pref = initial_config
-        .as_ref()
-        .map(|c| c.gui.silent_start)
-        .unwrap_or(false);
-    let silent_start =
-        is_explicit_silent || (is_autostart && silent_start_pref);
+    let silent_start = resolve_silent_start(
+        initial_config.as_ref(),
+        is_autostart,
+        is_explicit_silent,
+    );
     // Saved launch-at-login preference; reconciled against the OS in `setup` so
     // the persisted value stays the source of truth even if the registration
     // drifted (e.g. the macOS backend that cannot read its own state back).
@@ -2208,7 +2367,7 @@ pub fn run() {
                     "about" => {
                         show_about_modal(app);
                     }
-                    "quit" => app.exit(0),
+                    "quit" => request_app_exit(app),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -2285,6 +2444,7 @@ pub fn run() {
             commands::start_window_drag,
             commands::get_config,
             commands::update_config_field,
+            commands::update_proxy_url,
             commands::reload_config,
             commands::open_config_folder,
             commands::edit_config,
@@ -2351,17 +2511,36 @@ pub fn run() {
                 }
 
                 WindowEvent::CloseRequested { api, .. } => {
+                    let app_handle = window.app_handle();
+                    let state = app_handle.state::<GuiState>();
+                    if state.is_app_exiting() {
+                        // Programmatic quit or update installer exit: let the
+                        // window close without hiding to tray or dispatching
+                        // the close-to-tray notice.
+                        return;
+                    }
                     // Closing the window hides it immediately for instant
                     // reopen during the grace period, then destroys the WebView
                     // after 60s of inactivity so the tray process stays tiny.
                     persist_window_state(window);
                     let _ = window.hide();
-                    set_dock_visible(window.app_handle(), false);
+                    set_dock_visible(app_handle, false);
                     // Hiding the window must not abort an in-flight Trakt
                     // device-code login: the background poll continues until
                     // authorized, expired, or explicitly cancelled.
                     api.prevent_close();
-                    schedule_window_destroy(window.app_handle());
+                    schedule_window_destroy(app_handle);
+
+                    // Non-blocking one-shot close-to-tray notice: claim the
+                    // atomic in-memory gate before offloading marker check +
+                    // toast dispatch so the UI thread never touches disk and
+                    // rapid close/reopen/close cannot duplicate notifications.
+                    if state.try_claim_close_tray_notice() {
+                        let notify_app = app_handle.clone();
+                        drop(tauri::async_runtime::spawn_blocking(move || {
+                            maybe_send_close_to_tray_notice(&notify_app);
+                        }));
+                    }
                 }
 
                 WindowEvent::Destroyed => {
@@ -2692,5 +2871,116 @@ mod autostart_migration_tests {
         for sym in ['✓', '✗', '✕', '⚠'] {
             assert!(!xml.contains(sym));
         }
+    }
+
+    #[test]
+    fn resolve_silent_start_defaults_true_on_missing_config_with_autostart() {
+        // Missing config + --autostart follows GuiSection::default().silent_start (true).
+        assert!(super::resolve_silent_start(None, true, false));
+        // Missing config + manual launch always shows the main window.
+        assert!(!super::resolve_silent_start(None, false, false));
+        // Explicit --silent always starts hidden.
+        assert!(super::resolve_silent_start(None, false, true));
+
+        // Explicit silent_start = false disables autostart hiding.
+        let mut cfg = etlp_config::Config::with_defaults(
+            std::path::PathBuf::from("config.toml"),
+        );
+        cfg.gui.silent_start = false;
+        assert!(!super::resolve_silent_start(Some(&cfg), true, false));
+        // Explicit silent_start = true hides only with --autostart (not manual launch).
+        cfg.gui.silent_start = true;
+        assert!(super::resolve_silent_start(Some(&cfg), true, false));
+        assert!(!super::resolve_silent_start(Some(&cfg), false, false));
+    }
+
+    #[test]
+    fn close_tray_notice_gates_once_respects_exiting_and_marker()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // Atomic in-memory gate allows only the first claim per process.
+        let state = super::GuiState::default();
+        assert!(state.try_claim_close_tray_notice());
+        assert!(!state.try_claim_close_tray_notice());
+
+        // Exiting state blocks claiming entirely.
+        let exiting_state = super::GuiState::default();
+        exiting_state.mark_app_exiting();
+        assert!(!exiting_state.try_claim_close_tray_notice());
+
+        // Exiting flag prevents both notification delivery and marker write.
+        let dir = tempfile::tempdir()?;
+        let mut sent = 0usize;
+        let ran = super::run_close_tray_notice_in_dir(
+            dir.path(),
+            || true,
+            || {
+                sent += 1;
+            },
+        );
+        assert!(!ran);
+        assert_eq!(sent, 0);
+        assert!(!dir.path().join(super::CLOSE_TRAY_NOTICE_MARKER).exists());
+
+        // First normal close sends once and writes marker.
+        let ran_first = super::run_close_tray_notice_in_dir(
+            dir.path(),
+            || false,
+            || {
+                sent += 1;
+            },
+        );
+        assert!(ran_first);
+        assert_eq!(sent, 1);
+        assert!(dir.path().join(super::CLOSE_TRAY_NOTICE_MARKER).exists());
+
+        // Subsequent runs observe the marker and do not send again.
+        let ran_second = super::run_close_tray_notice_in_dir(
+            dir.path(),
+            || false,
+            || {
+                sent += 1;
+            },
+        );
+        assert!(!ran_second);
+        assert_eq!(sent, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn close_tray_notice_off_mode_skips_hkcu_aumid_registration_but_still_sends()
+     {
+        let mut aumid_calls = 0usize;
+        let mut send_calls = 0usize;
+        super::dispatch_notification_with(
+            etlp_config::SyncNotifyMode::Off,
+            || {
+                aumid_calls += 1;
+            },
+            || {
+                send_calls += 1;
+            },
+        );
+        assert_eq!(
+            aumid_calls, 0,
+            "SyncNotifyMode::Off must not touch HKCU AUMID registry"
+        );
+        assert_eq!(
+            send_calls, 1,
+            "close-to-tray notice must still attempt toast/fallback in Off mode"
+        );
+
+        let mut aumid_fail = 0usize;
+        let mut send_fail = 0usize;
+        super::dispatch_notification_with(
+            etlp_config::SyncNotifyMode::FailureOnly,
+            || {
+                aumid_fail += 1;
+            },
+            || {
+                send_fail += 1;
+            },
+        );
+        assert_eq!(aumid_fail, 1);
+        assert_eq!(send_fail, 1);
     }
 }

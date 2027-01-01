@@ -380,7 +380,7 @@ impl Default for GuiSection {
             speed_limit_mb: 0,
             server_cache_path: None,
             download_dir: None,
-            silent_start: false,
+            silent_start: true,
             check_update: true,
             update_channel: None,
             autostart: false,
@@ -1613,14 +1613,25 @@ dst = 'F:\media'
         write_config(dir.path(), "config.toml", "[gui]\ncheck_update = true\n");
         let cfg = Config::load_from_dir(dir.path())?;
         assert!(!cfg.gui.onboarding_completed);
+        assert!(cfg.gui.silent_start);
         assert!(cfg.gui.persist_recent_syncs);
         assert_eq!(cfg.gui.recent_sync_limit, DEFAULT_RECENT_SYNC_LIMIT);
         assert_eq!(cfg.gui.recent_sync_limit, 100);
 
         let defaults = GuiSection::default();
         assert!(!defaults.onboarding_completed);
+        assert!(defaults.silent_start);
         assert!(defaults.persist_recent_syncs);
         assert_eq!(defaults.recent_sync_limit, DEFAULT_RECENT_SYNC_LIMIT);
+
+        // Explicit `silent_start = false` is preserved.
+        write_config(
+            dir.path(),
+            "config.toml",
+            "[gui]\nsilent_start = false\n",
+        );
+        let explicit_false = Config::load_from_dir(dir.path())?;
+        assert!(!explicit_false.gui.silent_start);
 
         Ok(())
     }

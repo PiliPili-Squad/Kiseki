@@ -165,7 +165,7 @@ export const th: typeof zhCN = {
     sys_autostart_desc: "เริ่มต้นแอปพลิเคชันโดยอัตโนมัติเมื่อเข้าสู่ระบบ",
     sys_silent_start: "เริ่มต้นแบบเงียบ",
     sys_silent_start_desc:
-        "เริ่มซ่อนอยู่ใน system tray โดยไม่แสดงหน้าต่างหลัก (เงียบกว่าเมื่อใช้กับการเริ่มเมื่อเข้าสู่ระบบ)",
+        "ซ่อนไว้ในถาดระบบเฉพาะเมื่อเริ่มอัตโนมัติตอนเข้าสู่ระบบ การเปิดด้วยตนเองจะแสดงหน้าต่างหลักเสมอ",
     sys_service: "Local Service",
     sys_listen_port: "Listen Port",
     sys_listen_port_desc:
@@ -480,13 +480,13 @@ export const th: typeof zhCN = {
     nav_top_logs: "Logs",
     nav_top_prefs: "Prefs",
     sub_player: "Player",
-    sub_version_prefer: "Version & Subtitles",
+    sub_version_prefer: "เวอร์ชันและคำบรรยาย",
     sub_bangumi: "Bangumi",
     sub_trakt: "Trakt",
     sub_logs_app: "Kiseki Log",
     sub_logs_mpv: "mpv Log",
-    sub_prefs_system: "System & Appearance",
-    sub_prefs_network: "Network & Paths",
+    sub_prefs_system: "ระบบ",
+    sub_prefs_network: "เครือข่ายและดาวน์โหลด",
     sub_prefs_config: "Config File",
     topbar_coachmark: "Click the Kiseki icon to start or stop the local service anytime",
     topbar_coachmark_dismiss: "Got it",
@@ -677,9 +677,10 @@ export const th: typeof zhCN = {
 
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "เลย์เอาต์การนำทาง",
-    sys_nav_layout_desc: "ค่าเริ่มต้นเป็นแถบด้านบน หรือแถบด้านข้างคอนโซลแบบพับได้",
+    sys_nav_layout_desc:
+        "ใช้แถบด้านบนเป็นค่าเริ่มต้น หรือสลับเป็นแถบด้านข้างแบบพับเก็บได้",
     sys_nav_layout_topbar: "แถบด้านบน",
-    sys_nav_layout_console: "คอนโซล · พับได้",
+    sys_nav_layout_console: "แถบด้านข้าง",
     sys_platform_columns: "คอลัมน์แพลตฟอร์ม",
     sys_platform_columns_desc:
         "ค่าเริ่มต้นเป็นการไหลแบบกะทัดรัดในบรรทัด หรือคอลัมน์คงที่จัดเรียงตาม Bangumi / Trakt",
@@ -696,4 +697,37 @@ export const th: typeof zhCN = {
     ov_today_digest: "วันนี้",
     ov_today_tick_failed: "ซิงค์ล้มเหลว",
     ov_recent_sync_extra_items: "ซิงค์ย้อนหลัง {count} รายการ",
+
+    // Settings IA, unified proxy, onboarding residency & sync coachmark
+    sub_prefs_appearance: "รูปลักษณ์",
+    sub_sync_records: "ประวัติและการแจ้งเตือน",
+    sub_logs_settings: "ตั้งค่าบันทึก",
+    pl_playlist: "เพลย์ลิสต์",
+    app_group_theme: "ธีมและสี",
+    app_group_layout: "การนำทางและเลย์เอาต์",
+    app_group_display: "การแสดงผลและฟอนต์",
+    app_group_motion: "บรรยากาศและการเคลื่อนไหว",
+    net_proxy_address: "ที่อยู่พร็อกซี",
+    net_proxy_address_desc:
+        "ใช้กับคำขอ HTTP/HTTPS ทั้งหมดและ mpv รองรับ http://, https:// หรือ host:port (ค่าเริ่มต้น http://) ยังไม่รองรับ SOCKS5 เว้นว่างเพื่อปิด",
+    net_proxy_err_scheme:
+        "ไม่รองรับโปรโตคอลพร็อกซี {scheme}:// กรุณาใช้ http:// หรือ https://",
+    net_proxy_err_invalid:
+        "รูปแบบที่อยู่พร็อกซีไม่ถูกต้อง เช่น 127.0.0.1:7890 หรือ http://127.0.0.1:7890",
+    net_proxy_https_notice:
+        "https:// หมายถึงเชื่อมต่อ TLS ไปยังพร็อกซีเซิร์ฟเวอร์โดยตรง (พร็อกซีในเครื่องมักใช้ http://) และ mpv รองรับพร็อกซี https:// อย่างจำกัด",
+    net_proxy_legacy_split_notice:
+        "ยังใช้ค่าพร็อกซี HTTP/HTTPS แยกแบบเดิมอยู่ กด Enter หรือคลิก บันทึกแบบรวม เพื่อรวมค่า",
+    net_proxy_unify_save: "บันทึกแบบรวม",
+    sys_silent_start_disabled_desc:
+        "โปรดเปิดเริ่มอัตโนมัติก่อน การเริ่มแบบเงียบมีผลเฉพาะตอนเริ่มอัตโนมัติเท่านั้น การเปิดด้วยตนเองจะแสดงหน้าต่างหลักเสมอ",
+    onboarding_residency_title: "ทำงานเบื้องหลัง",
+    onboarding_residency_desc:
+        "เมื่อปิดหน้าต่าง Kiseki จะซ่อนไปที่ถาดระบบและซิงก์ต่อในเบื้องหลัง",
+    onboarding_sync_notify_note:
+        "การแจ้งเตือนการซิงก์ค่าเริ่มต้นจะเตือนเฉพาะเมื่อผิดพลาด ปรับได้ที่ ซิงก์ › ประวัติและการแจ้งเตือน",
+    sync_coachmark_body:
+        "การแจ้งเตือนการซิงก์ค่าเริ่มต้นจะเตือนเฉพาะเมื่อผิดพลาด ปรับได้ที่ ซิงก์ › ประวัติและการแจ้งเตือน",
+    sync_coachmark_action: "ไปที่ตั้งค่า",
+    sync_coachmark_dismiss: "รับทราบ",
 };

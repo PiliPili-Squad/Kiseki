@@ -166,7 +166,7 @@ export const tr: typeof zhCN = {
     sys_autostart_desc: "Sistem oturumu açıldığında uygulamayı otomatik başlat",
     sys_silent_start: "Sessiz Başlangıç",
     sys_silent_start_desc:
-        "Ana pencere gösterilmeden sistem tepsisinde gizli başlat (oturum açmada başlatmayla daha sessiz)",
+        "Yalnızca oturum açılışında tepsiye gizli başlat; elle başlatma her zaman ana pencereyi gösterir",
     sys_service: "Local Service",
     sys_listen_port: "Listen Port",
     sys_listen_port_desc:
@@ -487,13 +487,13 @@ export const tr: typeof zhCN = {
     nav_top_logs: "Logs",
     nav_top_prefs: "Prefs",
     sub_player: "Player",
-    sub_version_prefer: "Version & Subtitles",
+    sub_version_prefer: "Sürüm ve Altyazılar",
     sub_bangumi: "Bangumi",
     sub_trakt: "Trakt",
     sub_logs_app: "Kiseki Log",
     sub_logs_mpv: "mpv Log",
-    sub_prefs_system: "System & Appearance",
-    sub_prefs_network: "Network & Paths",
+    sub_prefs_system: "Sistem",
+    sub_prefs_network: "Ağ ve İndirmeler",
     sub_prefs_config: "Config File",
     topbar_coachmark: "Click the Kiseki icon to start or stop the local service anytime",
     topbar_coachmark_dismiss: "Got it",
@@ -685,9 +685,9 @@ export const tr: typeof zhCN = {
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Gezinme Yerleşimi",
     sys_nav_layout_desc:
-        "Varsayılan olarak üst çubuk veya daraltılabilir konsol kenar çubuğu",
+        "Varsayılan olarak üst çubuğu kullanın veya daraltılabilir kenar çubuğuna geçin",
     sys_nav_layout_topbar: "Üst çubuk",
-    sys_nav_layout_console: "Konsol · daraltılabilir",
+    sys_nav_layout_console: "Kenar çubuğu",
     sys_platform_columns: "Platform Sütunları",
     sys_platform_columns_desc:
         "Varsayılan olarak kompakt satır içi akış veya Bangumi / Trakt'a göre hizalanmış sabit sütunlar",
@@ -704,4 +704,37 @@ export const tr: typeof zhCN = {
     ov_today_digest: "Bugün",
     ov_today_tick_failed: "Senkronizasyon başarısız",
     ov_recent_sync_extra_items: "Tamamlanan {count} öğe",
+
+    // Settings IA, unified proxy, onboarding residency & sync coachmark
+    sub_prefs_appearance: "Görünüm",
+    sub_sync_records: "Kayıtlar ve Bildirimler",
+    sub_logs_settings: "Günlük Ayarları",
+    pl_playlist: "Oynatma Listesi",
+    app_group_theme: "Tema ve Renk",
+    app_group_layout: "Gezinme ve Düzen",
+    app_group_display: "Ekran ve Yazı Tipi",
+    app_group_motion: "Atmosfer ve Hareket",
+    net_proxy_address: "Proxy Adresi",
+    net_proxy_address_desc:
+        "HTTP/HTTPS istekleri ve mpv için geçerlidir. http://, https:// veya host:port (varsayılan http://) destekler; SOCKS5 desteklenmez. Kapatmak için boş bırakın",
+    net_proxy_err_scheme:
+        "{scheme}:// proxy protokolü desteklenmiyor — http:// veya https:// kullanın",
+    net_proxy_err_invalid:
+        "Geçersiz proxy adresi — örn. 127.0.0.1:7890 veya http://127.0.0.1:7890 girin",
+    net_proxy_https_notice:
+        "https:// proxy sunucusuna TLS ile bağlanır (yerel proxyler genelde http:// kullanır) ve mpv'nin https:// proxy desteği sınırlıdır",
+    net_proxy_legacy_split_notice:
+        "Eski ayrı HTTP/HTTPS proxy değerleri hâlâ etkin; birleştirmek için Enter'a basın veya Birleştir ve Kaydet'e tıklayın",
+    net_proxy_unify_save: "Birleştir ve Kaydet",
+    sys_silent_start_disabled_desc:
+        "Önce oturum açılışında başlatmayı etkinleştirin — sessiz başlatma yalnızca otomatik başlatmada geçerlidir; elle açılış ana pencereyi gösterir",
+    onboarding_residency_title: "Arka Planda Çalışma",
+    onboarding_residency_desc:
+        "Pencereyi kapatmak Kiseki'yi sistem tepsisine gizler ve arka plan senkronizasyonu sürer.",
+    onboarding_sync_notify_note:
+        "Senkronizasyon bildirimleri varsayılan olarak yalnızca hatalarda gösterilir — Eşitle › Kayıtlar ve Bildirimler'den değiştirin.",
+    sync_coachmark_body:
+        "Senkronizasyon bildirimleri varsayılan olarak yalnızca hatalarda gösterilir — Eşitle › Kayıtlar ve Bildirimler'den ayarlayın.",
+    sync_coachmark_action: "Ayarlara git",
+    sync_coachmark_dismiss: "Anladım",
 };

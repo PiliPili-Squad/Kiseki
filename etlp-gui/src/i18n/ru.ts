@@ -167,7 +167,7 @@ export const ru: typeof zhCN = {
     sys_autostart_desc: "Автоматически запускать приложение после входа в систему",
     sys_silent_start: "Тихий запуск",
     sys_silent_start_desc:
-        "Запускать скрыто в трее, не показывая главное окно (тише в сочетании с запуском при входе)",
+        "Скрывать в трей только при автозапуске; при ручном запуске главное окно всегда открывается",
     sys_service: "Local Service",
     sys_listen_port: "Listen Port",
     sys_listen_port_desc:
@@ -495,13 +495,13 @@ export const ru: typeof zhCN = {
     nav_top_logs: "Logs",
     nav_top_prefs: "Prefs",
     sub_player: "Player",
-    sub_version_prefer: "Version & Subtitles",
+    sub_version_prefer: "Версия и субтитры",
     sub_bangumi: "Bangumi",
     sub_trakt: "Trakt",
     sub_logs_app: "Kiseki Log",
     sub_logs_mpv: "mpv Log",
-    sub_prefs_system: "System & Appearance",
-    sub_prefs_network: "Network & Paths",
+    sub_prefs_system: "Система",
+    sub_prefs_network: "Сеть и загрузки",
     sub_prefs_config: "Config File",
     topbar_coachmark: "Click the Kiseki icon to start or stop the local service anytime",
     topbar_coachmark_dismiss: "Got it",
@@ -692,10 +692,9 @@ export const ru: typeof zhCN = {
 
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Расположение навигации",
-    sys_nav_layout_desc:
-        "По умолчанию верхняя панель или сворачиваемая боковая панель консоли",
+    sys_nav_layout_desc: "Верхняя панель по умолчанию или сворачиваемая боковая панель",
     sys_nav_layout_topbar: "Верхняя панель",
-    sys_nav_layout_console: "Консоль · сворачиваемая",
+    sys_nav_layout_console: "Боковая панель",
     sys_platform_columns: "Колонки платформ",
     sys_platform_columns_desc:
         "По умолчанию компактный поток в строке или фиксированные колонки с выравниванием по Bangumi / Trakt",
@@ -712,4 +711,37 @@ export const ru: typeof zhCN = {
     ov_today_digest: "Сегодня",
     ov_today_tick_failed: "Синхронизация не удалась",
     ov_recent_sync_extra_items: "Дозаполнено {count} элементов",
+
+    // Settings IA, unified proxy, onboarding residency & sync coachmark
+    sub_prefs_appearance: "Внешний вид",
+    sub_sync_records: "История и уведомления",
+    sub_logs_settings: "Настройки журнала",
+    pl_playlist: "Плейлист",
+    app_group_theme: "Тема и цвета",
+    app_group_layout: "Навигация и макет",
+    app_group_display: "Экран и шрифты",
+    app_group_motion: "Атмосфера и анимация",
+    net_proxy_address: "Адрес прокси",
+    net_proxy_address_desc:
+        "Применяется к HTTP/HTTPS-запросам и mpv. Поддерживаются http://, https:// или host:port (по умолчанию http://); SOCKS5 не поддерживается. Пусто — отключить",
+    net_proxy_err_scheme:
+        "Протокол {scheme}:// не поддерживается — используйте http:// или https://",
+    net_proxy_err_invalid:
+        "Некорректный адрес прокси — например, 127.0.0.1:7890 или http://127.0.0.1:7890",
+    net_proxy_https_notice:
+        "https:// означает TLS-подключение к самому прокси-серверу (локальные прокси обычно используют http://), а поддержка https://-прокси в mpv ограничена",
+    net_proxy_legacy_split_notice:
+        "Всё ещё действуют прежние раздельные настройки HTTP/HTTPS-прокси; нажмите Enter или «Объединить и сохранить»",
+    net_proxy_unify_save: "Объединить и сохранить",
+    sys_silent_start_disabled_desc:
+        "Сначала включите автозапуск — тихий запуск действует только при входе в систему; ручной запуск всегда открывает окно",
+    onboarding_residency_title: "Работа в фоне",
+    onboarding_residency_desc:
+        "Закрытие окна сворачивает Kiseki в трей, чтобы фоновая синхронизация продолжалась.",
+    onboarding_sync_notify_note:
+        "По умолчанию уведомления о синхронизации показываются только при ошибках — измените в «Синхронизация › История и уведомления».",
+    sync_coachmark_body:
+        "Уведомления о синхронизации по умолчанию показываются только при ошибках — измените в «Синхронизация › История и уведомления».",
+    sync_coachmark_action: "К настройкам",
+    sync_coachmark_dismiss: "Понятно",
 };

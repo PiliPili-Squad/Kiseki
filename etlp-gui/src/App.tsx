@@ -43,16 +43,29 @@ import Logs from "./pages/Logs";
 import { formatUptimeWithSeconds } from "./uptime";
 import { mapUpdateError } from "./updateHelpers";
 import { armWindowDrag } from "./windowDrag";
+import {
+    DEFAULTS_SUB,
+    LEGACY_LAST_TAB_KEY,
+    NAV_STATE_KEY,
+    SUB_TABS,
+    loadNavState,
+    type SectionId,
+} from "./navState";
+import { deriveSidebarFootDisplay } from "./sidebarStatus";
+import {
+    SYNC_COACHMARK_KEY,
+    computeSyncCoachmarkPosition,
+    isSyncCoachmarkVisible,
+    type CoachmarkPosition,
+} from "./syncCoachmark";
 
 export type { ThemeMode, LangMode, DisplaySettings } from "./display";
+export type { SectionId } from "./navState";
 
 export interface MappingJumpIntent {
     seq: number;
     prefill?: string;
 }
-
-/** Five number-free primary sections of the topbar. */
-export type SectionId = "overview" | "play" | "sync" | "logs" | "prefs";
 
 /** Server status reported by `get_server_status`. */
 export interface ServerStatus {
@@ -542,35 +555,6 @@ function AboutModal({
 
 // ── Navigation model ────────────────────────────────────────────────────────────
 
-const VALID_SECTIONS: SectionId[] = ["overview", "play", "sync", "logs", "prefs"];
-
-interface SubTabDef {
-    id: string;
-    labelKey: I18nKey;
-}
-
-/** Secondary tabs per primary section. The container stays mounted so the
- *  underline indicator glides bidirectionally instead of resetting to 0. */
-const SUB_TABS: Record<Exclude<SectionId, "overview">, SubTabDef[]> = {
-    play: [
-        { id: "player", labelKey: "sub_player" },
-        { id: "version-prefer", labelKey: "sub_version_prefer" },
-    ],
-    sync: [
-        { id: "bangumi", labelKey: "sub_bangumi" },
-        { id: "trakt", labelKey: "sub_trakt" },
-    ],
-    logs: [
-        { id: "app", labelKey: "sub_logs_app" },
-        { id: "mpv", labelKey: "sub_logs_mpv" },
-    ],
-    prefs: [
-        { id: "system", labelKey: "sub_prefs_system" },
-        { id: "network", labelKey: "sub_prefs_network" },
-        { id: "config", labelKey: "sub_prefs_config" },
-    ],
-};
-
 const TOP_TABS: { id: SectionId; labelKey: I18nKey }[] = [
     { id: "overview", labelKey: "nav_top_overview" },
     { id: "play", labelKey: "nav_top_play" },
@@ -579,82 +563,10 @@ const TOP_TABS: { id: SectionId; labelKey: I18nKey }[] = [
     { id: "prefs", labelKey: "nav_top_prefs" },
 ];
 
-const DEFAULTS_SUB: Record<string, string> = {
-    play: "player",
-    sync: "bangumi",
-    logs: "app",
-    prefs: "system",
-};
-
-const NAV_STATE_KEY = "etlp-nav-state";
-const LEGACY_LAST_TAB_KEY = "etlp-last-tab";
 // v2 key migrates users who only have the legacy `...-dismissed` key: they
 // see the coachmark once after upgrading, then the new key is persisted.
 const COACHMARK_KEY = "kiseki-logo-coachmark-v2";
 const LEGACY_COACHMARK_KEY = "kiseki-logo-coachmark-dismissed";
-
-/** Map a legacy leaf tab id onto the new section + sub-tab pair. */
-function migrateLegacyTab(tab: string): { section: SectionId; sub?: string } {
-    switch (tab) {
-        case "player":
-            return { section: "play", sub: "player" };
-        case "version-prefer":
-            return { section: "play", sub: "version-prefer" };
-        case "bangumi":
-            return { section: "sync", sub: "bangumi" };
-        case "trakt":
-            return { section: "sync", sub: "trakt" };
-        case "logs":
-            return { section: "logs", sub: "app" };
-        case "system":
-            return { section: "prefs", sub: "system" };
-        case "network":
-            return { section: "prefs", sub: "network" };
-        case "download":
-            return { section: "prefs", sub: "network" };
-        case "config":
-            return { section: "prefs", sub: "config" };
-        default:
-            return { section: "overview" };
-    }
-}
-
-function loadNavState(): { section: SectionId; subs: Record<string, string> } {
-    const fallback = { section: "overview" as SectionId, subs: { ...DEFAULTS_SUB } };
-    try {
-        const raw = localStorage.getItem(NAV_STATE_KEY);
-        if (raw) {
-            const parsed = JSON.parse(raw) as {
-                section?: string;
-                subs?: Record<string, string>;
-            };
-            const section = VALID_SECTIONS.includes(parsed.section as SectionId)
-                ? (parsed.section as SectionId)
-                : "overview";
-            const subs = { ...DEFAULTS_SUB };
-            for (const key of Object.keys(DEFAULTS_SUB)) {
-                const candidate = parsed.subs?.[key];
-                const tabs = SUB_TABS[key as keyof typeof SUB_TABS];
-                if (candidate && tabs.some((tab) => tab.id === candidate)) {
-                    subs[key] = candidate;
-                }
-            }
-            return { section, subs };
-        }
-        const legacy = localStorage.getItem(LEGACY_LAST_TAB_KEY);
-        if (legacy) {
-            const mapped = migrateLegacyTab(legacy);
-            const subs = { ...DEFAULTS_SUB };
-            if (mapped.sub && mapped.section !== "overview") {
-                subs[mapped.section] = mapped.sub;
-            }
-            return { section: mapped.section, subs };
-        }
-    } catch {
-        /* ignore corrupted storage */
-    }
-    return fallback;
-}
 
 // ── Update types ────────────────────────────────────────────────────────────────
 
@@ -772,19 +684,22 @@ const TopbarStatus = memo(function TopbarStatus({
 });
 
 /**
- * Bottom sidebar readout (`UPTIME` + live seconds). Keeps its layout height
- * even while hidden (offline or collapsed) so the sidebar never shifts; owns
- * its own 1-second ticker so AppInner and the always-mounted Logs buffer never
- * re-render on a second tick.
+ * Bottom sidebar two-column status readout (`LISTEN /:port` on the left,
+ * `UPTIME` + live seconds on the right). Keeps its layout height even while
+ * offline or collapsed so the sidebar never shifts vertically; owns its own
+ * 1-second ticker so AppInner and the kept-mounted Logs buffer never re-render
+ * on a second tick.
  */
 const SidebarFoot = memo(function SidebarFoot({
     running,
+    port,
     uptimeSecs,
     visible,
 }: {
     running: boolean;
+    port: number;
     uptimeSecs: number | null;
-    /** Whether the footer is shown (running + expanded + window visible). */
+    /** Whether the footer is visible (expanded + window visible). */
     visible: boolean;
 }) {
     const [uptime, setUptime] = useState(uptimeSecs ?? 0);
@@ -806,11 +721,26 @@ const SidebarFoot = memo(function SidebarFoot({
         };
     }, [running, uptimeSecs, visible]);
 
-    const shown = running && visible;
+    const info = deriveSidebarFootDisplay(running, port, uptime);
     return (
-        <div className={`side-foot${shown ? "" : " is-hidden"}`} aria-hidden={!shown}>
-            <span className="side-foot-k">UPTIME</span>
-            <span className="side-foot-v">{formatUptimeWithSeconds(uptime)}</span>
+        <div
+            className={`side-foot${visible ? "" : " is-hidden"}${info.offline ? " is-offline" : ""}`}
+            aria-hidden={!visible}
+        >
+            <div className="side-foot-col is-listen">
+                <span className="side-foot-k">
+                    <span className="side-foot-dot" aria-hidden="true" />
+                    <span className="side-foot-k-text">{info.listenLabel}</span>
+                </span>
+                <span className="side-foot-v">{info.portText || "\u00A0"}</span>
+            </div>
+            <div
+                className={`side-foot-col is-uptime${info.showUptime ? "" : " is-hidden"}`}
+                aria-hidden={!info.showUptime}
+            >
+                <span className="side-foot-k">UPTIME</span>
+                <span className="side-foot-v">{info.uptimeText}</span>
+            </div>
         </div>
     );
 });
@@ -835,12 +765,18 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     const [subs, setSubs] = useState<Record<string, string>>(initialNav.subs);
     const [toasts, setToasts] = useState<Toast[]>([]);
     const [showAbout, setShowAbout] = useState(false);
-    const [showOnboarding, setShowOnboarding] = useState(false);
+    const [onboardingMode, setOnboardingMode] = useState<"first-run" | "reopen" | null>(
+        null,
+    );
+    const [onboardingChecked, setOnboardingChecked] = useState(false);
+    const showOnboarding = onboardingMode !== null;
     // Bumped whenever the onboarding flow writes config behind Settings' back,
     // so a Settings panel that stayed mounted reloads its cached `get_config()`.
     const [configRev, setConfigRev] = useState(0);
     const [mappingJump, setMappingJump] = useState<MappingJumpIntent | null>(null);
     const mappingJumpSeqRef = useRef(0);
+    const [syncNotifyJump, setSyncNotifyJump] = useState<{ seq: number } | null>(null);
+    const syncNotifyJumpSeqRef = useRef(0);
     const [timelineJump, setTimelineJump] = useState<{ seq: number } | null>(null);
     const timelineJumpSeqRef = useRef(0);
     const [update, setUpdate] = useState<UpdateInfo | null>(null);
@@ -891,6 +827,23 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             return false;
         }
     });
+    // One-time sync notification coachmark: read initial unread state once into
+    // state so React StrictMode's double effect invocation never swallows the
+    // first display; localStorage is only marked read when actually displayed.
+    const [syncCoachmarkUnread] = useState(() => {
+        try {
+            return localStorage.getItem(SYNC_COACHMARK_KEY) !== "1";
+        } catch {
+            return false;
+        }
+    });
+    const [syncCoachmarkDismissed, setSyncCoachmarkDismissed] = useState(false);
+    const syncNavBtnRef = useRef<HTMLButtonElement>(null);
+    const sidebarRef = useRef<HTMLElement>(null);
+    const syncCoachmarkRef = useRef<HTMLDivElement>(null);
+    const [syncCoachmarkPos, setSyncCoachmarkPos] = useState<CoachmarkPosition | null>(
+        null,
+    );
 
     const addToast = useCallback((message: string, error = false) => {
         const id = ++toastIdRef.current;
@@ -963,6 +916,103 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         }
     }, []);
 
+    const syncCoachmarkVisible = isSyncCoachmarkVisible({
+        unread: syncCoachmarkUnread,
+        dismissed: syncCoachmarkDismissed,
+        onboardingChecked,
+        showOnboarding,
+        isConsole,
+        brandCoachmarkOpen: coachmarkOpen,
+    });
+
+    const dismissSyncCoachmark = useCallback(() => {
+        setSyncCoachmarkDismissed(true);
+        try {
+            localStorage.setItem(SYNC_COACHMARK_KEY, "1");
+        } catch {
+            /* ignore */
+        }
+    }, []);
+
+    const handleJumpToSyncNotifications = useCallback(() => {
+        dismissSyncCoachmark();
+        setSection("sync");
+        setSubs((prev) => ({ ...prev, sync: "records" }));
+        const seq = ++syncNotifyJumpSeqRef.current;
+        setSyncNotifyJump({ seq });
+    }, [dismissSyncCoachmark]);
+
+    const handleConsumeSyncNotifyJump = useCallback((seq: number) => {
+        setSyncNotifyJump((cur) => (cur?.seq === seq ? null : cur));
+    }, []);
+
+    // Persist the read flag only once the sync coachmark is actually visible
+    // (never while deferred behind onboarding or the topbar brand coachmark).
+    useEffect(() => {
+        if (!syncCoachmarkVisible) return;
+        try {
+            localStorage.setItem(SYNC_COACHMARK_KEY, "1");
+        } catch {
+            /* ignore */
+        }
+    }, [syncCoachmarkVisible]);
+
+    const repositionSyncCoachmark = useCallback(() => {
+        if (!syncCoachmarkVisible) return;
+        const anchorEl = syncNavBtnRef.current;
+        const bubbleEl = syncCoachmarkRef.current;
+        if (!anchorEl || !bubbleEl) return;
+        const anchor = anchorEl.getBoundingClientRect();
+        if (anchor.width === 0 && anchor.height === 0) return;
+        const bubbleRect = bubbleEl.getBoundingClientRect();
+        const isRtl =
+            typeof document !== "undefined" && document.documentElement.dir === "rtl";
+        setSyncCoachmarkPos(
+            computeSyncCoachmarkPosition({
+                anchor,
+                bubbleWidth: bubbleRect.width || 260,
+                bubbleHeight: bubbleRect.height || 64,
+                viewportWidth: window.innerWidth,
+                viewportHeight: window.innerHeight,
+                mode: isConsole ? "sidebar" : "topbar",
+                isRtl,
+            }),
+        );
+    }, [syncCoachmarkVisible, isConsole]);
+
+    useLayoutEffect(() => {
+        if (!syncCoachmarkVisible) return;
+        const raf = window.requestAnimationFrame(repositionSyncCoachmark);
+        // Also settle after CSS sidebar width transition (220ms) finishes, or
+        // immediately in static / reduced-motion mode.
+        const settleTimer = window.setTimeout(
+            repositionSyncCoachmark,
+            staticMotion ? 20 : 250,
+        );
+        const onResize = () => repositionSyncCoachmark();
+        const sidebarEl = sidebarRef.current;
+        const onTransitionEnd = (e: TransitionEvent) => {
+            if (e.propertyName === "width") repositionSyncCoachmark();
+        };
+        window.addEventListener("resize", onResize);
+        sidebarEl?.addEventListener("transitionend", onTransitionEnd);
+        return () => {
+            window.cancelAnimationFrame(raf);
+            window.clearTimeout(settleTimer);
+            window.removeEventListener("resize", onResize);
+            sidebarEl?.removeEventListener("transitionend", onTransitionEnd);
+        };
+    }, [
+        syncCoachmarkVisible,
+        repositionSyncCoachmark,
+        isConsole,
+        sidebarCollapsed,
+        staticMotion,
+        display.lang,
+        display.zoom,
+        display.fontSize,
+    ]);
+
     const toggleService = useCallback(async () => {
         dismissCoachmark();
         if (serverBusy) return;
@@ -995,10 +1045,12 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         invoke<{ should_show: boolean }>("get_onboarding_state")
             .then((state) => {
                 if (cancelled) return;
-                if (state?.should_show) setShowOnboarding(true);
+                if (state?.should_show) setOnboardingMode("first-run");
+                setOnboardingChecked(true);
             })
             .catch(() => {
                 /* older backend without the command: stay quiet */
+                if (!cancelled) setOnboardingChecked(true);
             });
         return () => {
             cancelled = true;
@@ -1006,13 +1058,13 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     }, []);
 
     const handleOnboardingDone = useCallback(async (result?: OnboardingResult) => {
-        setShowOnboarding(false);
+        setOnboardingMode(null);
         try {
             await invoke("complete_onboarding");
         } catch {
             /* ignore */
         }
-        // Onboarding writes player / sync settings directly through IPC.
+        // Onboarding writes player / sync / residency settings directly through IPC.
         setConfigRev((n) => n + 1);
         if (result?.openBangumi) {
             setSection("sync");
@@ -1441,7 +1493,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         const target = event.target as HTMLElement | null;
         if (
             target?.closest(
-                ".win-btn, .window-controls, .brand-btn, .coachmark, a, input, select",
+                ".win-btn, .window-controls, .brand-btn, .coachmark, .sync-coachmark, a, input, select",
             )
         ) {
             return;
@@ -1458,7 +1510,13 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     const handleSidebarMouseDown = useCallback((event: MouseEvent<HTMLElement>) => {
         if (event.button !== 0 || event.detail > 1) return;
         const target = event.target as HTMLElement | null;
-        if (target?.closest(".side-brand, .side-toggle, a, input, select")) return;
+        if (
+            target?.closest(
+                ".side-brand, .side-toggle, .sync-coachmark, a, input, select",
+            )
+        ) {
+            return;
+        }
         const fromNav = Boolean(target?.closest(".side-tab"));
         armWindowDrag(event.clientX, event.clientY, () => {
             if (fromNav) lastNavDragAtRef.current = Date.now();
@@ -1485,7 +1543,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             const target = event.target as HTMLElement | null;
             if (
                 target?.closest(
-                    "button, a, input, select, textarea, label, .curtain-pull",
+                    "button, a, input, select, textarea, label, .curtain-pull, .sync-coachmark",
                 )
             ) {
                 return false;
@@ -1532,17 +1590,21 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             case "play":
                 return activeSub === "version-prefer" ? "version-prefer" : "player";
             case "sync":
-                return activeSub === "trakt" ? "trakt" : "bangumi";
+                if (activeSub === "trakt") return "trakt";
+                if (activeSub === "records") return "sync-records";
+                return "bangumi";
+            case "logs":
+                return activeSub === "settings" ? "log-settings" : null;
             case "prefs":
-                return activeSub === "network"
-                    ? "network"
-                    : activeSub === "config"
-                      ? "config"
-                      : "system";
+                if (activeSub === "system") return "system";
+                if (activeSub === "network") return "network";
+                if (activeSub === "config") return "config";
+                return "appearance";
             default:
                 return null;
         }
     })();
+    const showLogsViewer = section === "logs" && activeSub !== "settings";
 
     const bannerText = (() => {
         if (!update) return "";
@@ -1628,7 +1690,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                         const target = event.target as HTMLElement | null;
                         if (
                             target?.closest(
-                                "button, a, input, select, nav, .coachmark, .win-btn, .window-controls",
+                                "button, a, input, select, nav, .coachmark, .sync-coachmark, .win-btn, .window-controls",
                             )
                         ) {
                             return;
@@ -1674,6 +1736,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                         {TOP_TABS.map((tab) => (
                             <button
                                 key={tab.id}
+                                ref={tab.id === "sync" ? syncNavBtnRef : undefined}
                                 type="button"
                                 className={`nav-tab${section === tab.id ? " is-active-tab active" : ""}`}
                                 onClick={() => {
@@ -1695,6 +1758,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
 
             {isConsole && (
                 <aside
+                    ref={sidebarRef}
                     className={`sidebar${sidebarCollapsed ? " is-collapsed" : ""}`}
                     onMouseDown={handleSidebarMouseDown}
                     onDoubleClick={handleSidebarDoubleClick}
@@ -1732,14 +1796,6 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                                 <IconPanelLeft />
                             </button>
                         </div>
-                        <div
-                            className={`side-status${status.running ? "" : " is-stopped"}`}
-                        >
-                            <span className="side-status-dot" aria-hidden="true" />
-                            <span className="side-status-text">
-                                {status.running ? `LISTEN · :${status.port}` : "OFFLINE"}
-                            </span>
-                        </div>
                     </div>
 
                     <nav className="side-nav" aria-label="Primary">
@@ -1749,6 +1805,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                             return (
                                 <button
                                     key={tab.id}
+                                    ref={tab.id === "sync" ? syncNavBtnRef : undefined}
                                     type="button"
                                     className={`side-tab${
                                         section === tab.id ? " active" : ""
@@ -1777,6 +1834,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
 
                     <SidebarFoot
                         running={status.running}
+                        port={status.port}
                         uptimeSecs={status.uptime_secs}
                         visible={documentVisible && !sidebarCollapsed}
                     />
@@ -1862,10 +1920,13 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                                     display={display}
                                     onDisplayChange={onDisplayChange}
                                     onAbout={() => setShowAbout(true)}
-                                    onOpenOnboarding={() => setShowOnboarding(true)}
+                                    onOpenOnboarding={() => setOnboardingMode("reopen")}
                                     updateInstall={updateInstall}
                                     pendingMappingJump={mappingJump}
                                     onConsumeMappingJump={handleConsumeMappingJump}
+                                    pendingSyncNotifyJump={syncNotifyJump}
+                                    onConsumeSyncNotifyJump={handleConsumeSyncNotifyJump}
+                                    staticMotion={staticMotion}
                                     configRev={configRev}
                                 />
                             ) : null}
@@ -1874,9 +1935,9 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
 
                     {/* Logs stays mounted so its buffer survives tab switches;
                         polling pauses while hidden via the `active` prop. */}
-                    <div style={{ display: section === "logs" ? "contents" : "none" }}>
+                    <div style={{ display: showLogsViewer ? "contents" : "none" }}>
                         <Logs
-                            active={section === "logs"}
+                            active={showLogsViewer}
                             source={subs.logs === "mpv" ? "mpv" : "app"}
                             onSourceChange={(sub) =>
                                 setSubs((prev) => ({ ...prev, logs: sub }))
@@ -1903,8 +1964,44 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                 />
             )}
 
-            {showOnboarding && (
+            {syncCoachmarkVisible && (
+                <div
+                    ref={syncCoachmarkRef}
+                    className={`sync-coachmark${syncCoachmarkPos ? ` is-ready arrow-${syncCoachmarkPos.arrowSide}` : ""}`}
+                    role="status"
+                    style={
+                        syncCoachmarkPos
+                            ? ({
+                                  left: `${syncCoachmarkPos.left}px`,
+                                  top: `${syncCoachmarkPos.top}px`,
+                                  "--sync-arrow-offset": `${syncCoachmarkPos.arrowOffset}px`,
+                              } as React.CSSProperties)
+                            : undefined
+                    }
+                >
+                    <div className="sync-coachmark-text">{t("sync_coachmark_body")}</div>
+                    <div className="sync-coachmark-actions">
+                        <button
+                            type="button"
+                            className="sync-coachmark-jump"
+                            onClick={handleJumpToSyncNotifications}
+                        >
+                            {t("sync_coachmark_action")}
+                        </button>
+                        <button
+                            type="button"
+                            className="sync-coachmark-close"
+                            onClick={dismissSyncCoachmark}
+                        >
+                            {t("sync_coachmark_dismiss")}
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {showOnboarding && onboardingMode && (
                 <Onboarding
+                    mode={onboardingMode}
                     addToast={addToast}
                     onDone={handleOnboardingDone}
                     onConfigChanged={handleOnboardingConfigChanged}

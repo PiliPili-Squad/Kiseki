@@ -25,7 +25,7 @@ use etlp_download::{
 use etlp_net::{HttpClient, HttpClientBuilder, build_media_download_client};
 use etlp_server::{AppState, SharedState, build_router, platform};
 
-use crate::config_patch::patch_field;
+use crate::config_patch::{patch_field, patch_fields, restore_raw_bytes};
 
 // ── Localized error helpers ───────────────────────────────────────────────────
 
@@ -652,6 +652,15 @@ pub struct GuiState {
     /// Latest background startup update-check result, readable by the WebView
     /// whenever it mounts (including after a silent start).
     pub startup_update: Mutex<Option<UpdateInfo>>,
+    /// Set right before programmatic application exit (tray quit, updater exit)
+    /// so `CloseRequested` does not hide to tray or send the close-to-tray notice.
+    /// Must never be set by idle WebView destruction (`RunEvent::ExitRequested`
+    /// with `code: None`).
+    pub app_exiting: AtomicBool,
+    /// In-memory once-gate ensuring `CloseRequested` dispatches the background
+    /// close-to-tray notice check at most once per process without synchronous
+    /// disk I/O on the UI thread.
+    pub close_tray_notice_dispatched: AtomicBool,
 }
 
 /// RAII guard that resets [`GuiState::update_in_progress`] when dropped.
@@ -722,6 +731,8 @@ impl GuiState {
             session_recovery_started: AtomicBool::new(false),
             kill_player_done: AtomicBool::new(false),
             startup_update: Mutex::new(None),
+            app_exiting: AtomicBool::new(false),
+            close_tray_notice_dispatched: AtomicBool::new(false),
         }
     }
 
@@ -755,6 +766,30 @@ impl GuiState {
     /// for the first caller in this process.
     pub fn claim_kill_players_once(&self) -> bool {
         !self.kill_player_done.swap(true, Ordering::AcqRel)
+    }
+
+    /// Record that the application is performing an intentional programmatic
+    /// exit (tray quit or update installer handoff).
+    pub fn mark_app_exiting(&self) {
+        self.app_exiting.store(true, Ordering::Release);
+    }
+
+    /// Return `true` once an intentional programmatic exit has started.
+    #[must_use]
+    pub fn is_app_exiting(&self) -> bool {
+        self.app_exiting.load(Ordering::Acquire)
+    }
+
+    /// Atomically claim the one-shot close-to-tray notice dispatch for this
+    /// process. Returns `false` if the app is exiting or a dispatch was already
+    /// claimed (even if rapid close/reopen/close races ahead of disk persistence).
+    pub fn try_claim_close_tray_notice(&self) -> bool {
+        if self.is_app_exiting() {
+            return false;
+        }
+        !self
+            .close_tray_notice_dispatched
+            .swap(true, Ordering::AcqRel)
     }
 
     /// Claim the single-flight update lock, returning a guard that releases it
@@ -1661,6 +1696,137 @@ async fn rollback_running_port_change(
     )
 }
 
+/// Atomically persist the unified proxy address to both `dev.proxy_http` and
+/// `dev.proxy_https` in a single config write, then reload/reconcile.
+///
+/// Passing `None` or an empty/whitespace string clears both keys. If the config
+/// file does not exist yet, the full default template is materialized first.
+/// Any post-write reload or parse failure rolls back the config file verbatim
+/// from the pre-write byte snapshot.
+#[tauri::command]
+pub async fn update_proxy_url(
+    state: State<'_, GuiState>,
+    proxy_url: Option<String>,
+) -> Result<(), String> {
+    let _cfg_guard = state.config_lock.lock().await;
+    let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
+    let data_dir = platform::data_dir().ok_or_else(err_no_data_dir)?;
+    let state_ref = state.inner();
+    let reload_dir = cfg_dir.clone();
+    update_proxy_url_in_dir(state_ref, &cfg_dir, &data_dir, proxy_url, || async move {
+        reload_config_in_dir_locked(state_ref, &reload_dir).await
+    })
+    .await
+}
+
+async fn update_proxy_url_in_dir<FReload, Fut>(
+    state: &GuiState,
+    cfg_dir: &Path,
+    data_dir: &Path,
+    proxy_url: Option<String>,
+    reload_fn: FReload,
+) -> Result<(), String>
+where
+    FReload: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let path = etlp_config::existing_config_path(cfg_dir)
+        .unwrap_or_else(|| cfg_dir.join("config.toml"));
+    let config_existed = path.exists();
+    if !config_existed {
+        let (_config, cleanup) =
+            load_or_create_config_with_state_at(state, cfg_dir, data_dir)
+                .await?;
+        if let Some(e) = cleanup {
+            return Err(e);
+        }
+    }
+
+    // Refuse to patch an unparseable config file.
+    load_or_default_config(cfg_dir)?;
+
+    let pre_write_snapshot = std::fs::read(&path)
+        .map_err(|e| format!("read config snapshot {}: {e}", path.display()))?;
+
+    let normalized = proxy_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let val = match normalized {
+        Some(url) => serde_json::Value::String(url.to_owned()),
+        None => serde_json::Value::Null,
+    };
+
+    patch_fields(
+        &path,
+        &[("dev", "proxy_http", &val), ("dev", "proxy_https", &val)],
+    )?;
+
+    let new_config = match load_or_default_config(cfg_dir) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            warn!(
+                path = %path.display(),
+                "config parse failed after unified proxy patch; rolling back: {e}"
+            );
+            if let Err(rb_err) = restore_raw_bytes(&path, &pre_write_snapshot) {
+                error!(
+                    path = %path.display(),
+                    error = %rb_err,
+                    "unified proxy rollback failed"
+                );
+            }
+            return Err(format!("load config after proxy patch: {e}"));
+        }
+    };
+
+    if let Err(e) = reload_fn().await {
+        warn!(
+            path = %path.display(),
+            "config reload failed after unified proxy patch; rolling back: {e}"
+        );
+        if let Err(rb_err) = restore_raw_bytes(&path, &pre_write_snapshot) {
+            error!(
+                path = %path.display(),
+                error = %rb_err,
+                "unified proxy rollback failed"
+            );
+        }
+        return Err(e);
+    }
+
+    let mut cleanup_errors: Vec<String> = Vec::new();
+    match trakt_post_save_action(
+        None,
+        &new_config.trakt.client_id,
+        config_existed,
+    ) {
+        TraktPostSaveAction::ExplicitChange => {}
+        TraktPostSaveAction::Reconcile => {
+            if let Err(e) = reconcile_trakt_client_id(state, &new_config).await
+            {
+                warn!("trakt credential reconciliation failed: {e}");
+                cleanup_errors.push(e);
+            }
+        }
+        TraktPostSaveAction::RecordUnknownBaseline => {
+            let next = effective_trakt_client_id(&new_config);
+            if let Err(e) = record_trakt_unknown_baseline(cfg_dir, &next) {
+                warn!("{e}");
+                cleanup_errors.push(e);
+            }
+            let _ = sync_trakt_effective_client_id(state, &next);
+            debug!("config was missing; preserving cached Trakt token");
+        }
+    }
+
+    if cleanup_errors.is_empty() {
+        Ok(())
+    } else {
+        Err(cleanup_errors.join("; "))
+    }
+}
+
 /// Patch exactly one field in the config file without rewriting the rest.
 ///
 /// `section` is the TOML table name (e.g. `"emby"`, `"dev"`, `"playlist"`).
@@ -2245,7 +2411,14 @@ pub async fn reload_config(state: State<'_, GuiState>) -> Result<(), String> {
 
 async fn reload_config_locked(state: &GuiState) -> Result<(), String> {
     let working_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
-    let path = etlp_config::existing_config_path(&working_dir)
+    reload_config_in_dir_locked(state, &working_dir).await
+}
+
+async fn reload_config_in_dir_locked(
+    state: &GuiState,
+    working_dir: &Path,
+) -> Result<(), String> {
+    let path = etlp_config::existing_config_path(working_dir)
         .unwrap_or_else(|| working_dir.join("config.toml"));
     let new_config = match Config::load_file(&path) {
         Ok(cfg) => cfg,
@@ -7342,7 +7515,7 @@ fn apply_installer_inner(
         .spawn()
         .map_err(|e| format!("launch install script: {e}"))?;
     info!("macOS update helper launched; exiting to allow bundle swap");
-    app.exit(0);
+    crate::request_app_exit(app);
     Ok(true)
 }
 
@@ -7458,7 +7631,7 @@ fn apply_installer_inner(
     // without a file-lock conflict.
     shell_execute_runas(dest, &windows_silent_install_args())?;
 
-    app.exit(0);
+    crate::request_app_exit(app);
     Ok(true)
 }
 
@@ -7543,7 +7716,7 @@ while kill -0 "$PID" 2>/dev/null; do sleep 0.3; done
             .arg(dest)
             .spawn()
             .map_err(|e| format!("launch AppImage helper: {e}"))?;
-        app.exit(0);
+        crate::request_app_exit(app);
         Ok(true)
     };
 
@@ -7594,7 +7767,7 @@ UPDATED=1
         .spawn()
         .map_err(|e| format!("launch install script: {e}"))?;
     info!("Linux update helper launched; exiting to allow AppImage swap");
-    app.exit(0);
+    crate::request_app_exit(app);
     Ok(true)
 }
 
@@ -7745,7 +7918,7 @@ pub async fn download_and_apply_update(
         )?;
 
         info!("updater-runner.exe launched; exiting to allow file swap");
-        app.exit(0);
+        crate::request_app_exit(&app);
         return Ok(true);
     }
 
@@ -11184,5 +11357,87 @@ mod tests {
         assert!(super::clear_recent_syncs_at(&state, Some(&good_path)).is_ok());
         assert!(!good_path.exists());
         assert_eq!(state.sync_history.lock().map(|b| b.len()).unwrap_or(0), 0);
+    }
+
+    #[tokio::test]
+    async fn unified_proxy_save_materializes_template_sets_and_clears_both_fields()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let cfg_dir = tempfile::tempdir()?;
+        let data_dir = tempfile::tempdir()?;
+        let state = super::GuiState::new_for_test();
+
+        // Missing config.toml must materialize the full default template before
+        // patching proxy_http and proxy_https together.
+        super::update_proxy_url_in_dir(
+            &state,
+            cfg_dir.path(),
+            data_dir.path(),
+            Some("http://127.0.0.1:7890".to_owned()),
+            || async { Ok(()) },
+        )
+        .await?;
+
+        let cfg_path = cfg_dir.path().join("config.toml");
+        let raw = std::fs::read_to_string(&cfg_path)?;
+        assert!(
+            raw.contains("[emby]") && raw.contains("[gui]"),
+            "full default template must be materialized, got:\n{raw}"
+        );
+        let cfg = etlp_config::Config::load_file(&cfg_path)?;
+        assert_eq!(
+            cfg.dev.proxy_http.as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        assert_eq!(
+            cfg.dev.proxy_https.as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+
+        // Clearing removes both keys in one write.
+        super::update_proxy_url_in_dir(
+            &state,
+            cfg_dir.path(),
+            data_dir.path(),
+            None,
+            || async { Ok(()) },
+        )
+        .await?;
+        let cleared = etlp_config::Config::load_file(&cfg_path)?;
+        assert_eq!(cleared.dev.proxy_http, None);
+        assert_eq!(cleared.dev.proxy_https, None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unified_proxy_save_rolls_back_verbatim_on_reload_failure()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let cfg_dir = tempfile::tempdir()?;
+        let data_dir = tempfile::tempdir()?;
+        let cfg_path = cfg_dir.path().join("config.toml");
+        let original = concat!(
+            "# keep my comment\n",
+            "[dev]\n",
+            "proxy_http = \"\" # explicit empty\n",
+            "proxy_https = \"http://legacy.local:8443\"\n",
+        );
+        std::fs::write(&cfg_path, original)?;
+        let original_bytes = std::fs::read(&cfg_path)?;
+
+        let state = super::GuiState::new_for_test();
+        let err = super::update_proxy_url_in_dir(
+            &state,
+            cfg_dir.path(),
+            data_dir.path(),
+            Some("http://127.0.0.1:7890".to_owned()),
+            || async { Err("simulated client rebuild failure".to_owned()) },
+        )
+        .await;
+        assert!(err.is_err());
+
+        // Exact byte snapshot (comments + empty string + legacy split value)
+        // must be restored verbatim.
+        let after_bytes = std::fs::read(&cfg_path)?;
+        assert_eq!(after_bytes, original_bytes);
+        Ok(())
     }
 }

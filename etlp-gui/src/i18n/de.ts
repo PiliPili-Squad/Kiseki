@@ -169,7 +169,7 @@ export const de: typeof zhCN = {
     sys_autostart_desc: "Die App nach der Anmeldung automatisch starten",
     sys_silent_start: "Stiller Start",
     sys_silent_start_desc:
-        "Versteckt im Infobereich starten, ohne das Hauptfenster anzuzeigen (in Kombination mit Autostart unauffälliger)",
+        "Nur beim Autostart minimiert im Tray starten; manuelle Starts zeigen weiterhin das Hauptfenster",
     sys_service: "Local Service",
     sys_listen_port: "Listen Port",
     sys_listen_port_desc:
@@ -500,13 +500,13 @@ export const de: typeof zhCN = {
     nav_top_logs: "Logs",
     nav_top_prefs: "Prefs",
     sub_player: "Player",
-    sub_version_prefer: "Version & Subtitles",
+    sub_version_prefer: "Version & Untertitel",
     sub_bangumi: "Bangumi",
     sub_trakt: "Trakt",
     sub_logs_app: "Kiseki Log",
     sub_logs_mpv: "mpv Log",
-    sub_prefs_system: "System & Appearance",
-    sub_prefs_network: "Network & Paths",
+    sub_prefs_system: "System",
+    sub_prefs_network: "Netzwerk & Downloads",
     sub_prefs_config: "Config File",
     topbar_coachmark: "Click the Kiseki icon to start or stop the local service anytime",
     topbar_coachmark_dismiss: "Got it",
@@ -698,9 +698,9 @@ export const de: typeof zhCN = {
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Navigationslayout",
     sys_nav_layout_desc:
-        "Standardmäßig obere Leiste oder einklappbare Konsolen-Seitenleiste",
+        "Standardmäßig die obere Leiste verwenden oder zur einklappbaren Seitenleiste wechseln",
     sys_nav_layout_topbar: "Obere Leiste",
-    sys_nav_layout_console: "Konsole · einklappbar",
+    sys_nav_layout_console: "Seitenleiste",
     sys_platform_columns: "Plattformspalten",
     sys_platform_columns_desc:
         "Standardmäßig kompakter Fluss inline oder feste Spalten, ausgerichtet nach Bangumi / Trakt",
@@ -717,4 +717,37 @@ export const de: typeof zhCN = {
     ov_today_digest: "Heute",
     ov_today_tick_failed: "Synchronisierung fehlgeschlagen",
     ov_recent_sync_extra_items: "Nachgeholt {count} Einträge",
+
+    // Settings IA, unified proxy, onboarding residency & sync coachmark
+    sub_prefs_appearance: "Erscheinungsbild",
+    sub_sync_records: "Verlauf & Benachrichtigungen",
+    sub_logs_settings: "Protokolleinstellungen",
+    pl_playlist: "Wiedergabeliste",
+    app_group_theme: "Design & Farbe",
+    app_group_layout: "Navigation & Layout",
+    app_group_display: "Anzeige & Typografie",
+    app_group_motion: "Atmosphäre & Bewegung",
+    net_proxy_address: "Proxy-Adresse",
+    net_proxy_address_desc:
+        "Gilt für HTTP/HTTPS-Anfragen und mpv. Akzeptiert http://, https:// oder host:port (Standard http://); SOCKS5 wird nicht unterstützt. Leer lassen zum Deaktivieren",
+    net_proxy_err_scheme:
+        "Proxy-Protokoll {scheme}:// wird nicht unterstützt — bitte http:// oder https:// verwenden",
+    net_proxy_err_invalid:
+        "Ungültige Proxy-Adresse — z. B. 127.0.0.1:7890 oder http://127.0.0.1:7890",
+    net_proxy_https_notice:
+        "https:// nutzt TLS zum Proxy-Server selbst (lokale Proxys nutzen meist http://), und mpv unterstützt https://-Proxys nur eingeschränkt",
+    net_proxy_legacy_split_notice:
+        "Ältere getrennte HTTP/HTTPS-Proxy-Einträge sind noch aktiv; Enter drücken oder Einheitlich speichern klicken",
+    net_proxy_unify_save: "Einheitlich speichern",
+    sys_silent_start_disabled_desc:
+        "Zuerst Autostart aktivieren — stiller Start gilt nur beim Login-Autostart; manuelle Starts zeigen immer das Hauptfenster",
+    onboarding_residency_title: "Im Hintergrund aktiv",
+    onboarding_residency_desc:
+        "Beim Schließen wird Kiseki in den System-Tray minimiert, damit die Synchronisierung weiterläuft.",
+    onboarding_sync_notify_note:
+        "Sync-Benachrichtigungen erscheinen standardmäßig nur bei Fehlern — anpassbar unter Sync › Verlauf & Benachrichtigungen.",
+    sync_coachmark_body:
+        "Sync-Benachrichtigungen erscheinen standardmäßig nur bei Fehlern — anpassbar unter Sync › Verlauf & Benachrichtigungen.",
+    sync_coachmark_action: "Einstellungen",
+    sync_coachmark_dismiss: "Verstanden",
 };

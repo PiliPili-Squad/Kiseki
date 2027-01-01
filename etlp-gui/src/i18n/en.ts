@@ -168,7 +168,7 @@ export const en: typeof zhCN = {
     sys_autostart_desc: "Automatically start the app after logging in",
     sys_silent_start: "Silent Start",
     sys_silent_start_desc:
-        "Start hidden in the tray without showing the main window (quieter with launch-at-login)",
+        "Start hidden to the tray on login; manual launches still show the main window",
     sys_notifications: "Notifications",
     sys_sync_notify_mode: "Sync Result Notifications",
     sys_sync_notify_mode_desc:
@@ -540,8 +540,8 @@ export const en: typeof zhCN = {
     sub_trakt: "Trakt",
     sub_logs_app: "Kiseki Log",
     sub_logs_mpv: "mpv Log",
-    sub_prefs_system: "System & Appearance",
-    sub_prefs_network: "Network & Paths",
+    sub_prefs_system: "System",
+    sub_prefs_network: "Network & Downloads",
     sub_prefs_config: "Config File",
     topbar_coachmark: "Click the Kiseki icon to start or stop the local service anytime",
     topbar_coachmark_dismiss: "Got it",
@@ -742,10 +742,9 @@ export const en: typeof zhCN = {
 
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Navigation Layout",
-    sys_nav_layout_desc:
-        "Use the topbar by default, or switch to a collapsible console sidebar",
+    sys_nav_layout_desc: "Use the topbar by default, or switch to a collapsible sidebar",
     sys_nav_layout_topbar: "Topbar",
-    sys_nav_layout_console: "Console · collapsible",
+    sys_nav_layout_console: "Sidebar",
     sys_platform_columns: "Platform Columns",
     sys_platform_columns_desc:
         "Compact inline flow by default, or fixed columns aligned by Bangumi / Trakt",
@@ -765,4 +764,37 @@ export const en: typeof zhCN = {
     ov_today_tick_failed: "Sync failed",
     ov_recent_sync_extra_items: "Backfill {count} items",
     ov_recent_sync_extra_items_one: "Backfill {count} item",
+
+    // Settings IA, unified proxy, onboarding residency & sync coachmark
+    sub_prefs_appearance: "Appearance",
+    sub_sync_records: "Records & Notifications",
+    sub_logs_settings: "Log Settings",
+    pl_playlist: "Playlist",
+    app_group_theme: "Theme & Color",
+    app_group_layout: "Navigation & Layout",
+    app_group_display: "Display & Typography",
+    app_group_motion: "Atmosphere & Motion",
+    net_proxy_address: "Proxy Address",
+    net_proxy_address_desc:
+        "Applies to HTTP/HTTPS requests and mpv. Accepts http://, https://, or host:port (defaults to http://); SOCKS5 is not supported. Leave blank to disable",
+    net_proxy_err_scheme:
+        "Proxy scheme {scheme}:// is not supported — use http:// or https://",
+    net_proxy_err_invalid:
+        "Invalid proxy address — enter e.g. 127.0.0.1:7890 or http://127.0.0.1:7890",
+    net_proxy_https_notice:
+        "https:// connects to the proxy server itself over TLS (local proxies usually use http://), and mpv has limited support for https:// proxies",
+    net_proxy_legacy_split_notice:
+        "Legacy separate HTTP/HTTPS proxy values are still active; press Enter or click Unify & Save to merge them",
+    net_proxy_unify_save: "Unify & Save",
+    sys_silent_start_disabled_desc:
+        "Enable Launch at Login first — silent start only applies to login autostart; manual launches still show the main window",
+    onboarding_residency_title: "Background Residency",
+    onboarding_residency_desc:
+        "Closing the window hides Kiseki to the system tray so background sync keeps running.",
+    onboarding_sync_notify_note:
+        "Sync notifications default to failures only — adjust anytime in Sync › Records & Notifications.",
+    sync_coachmark_body:
+        "Sync notifications default to failures only — adjust in Sync › Records & Notifications.",
+    sync_coachmark_action: "View Settings",
+    sync_coachmark_dismiss: "Got it",
 };

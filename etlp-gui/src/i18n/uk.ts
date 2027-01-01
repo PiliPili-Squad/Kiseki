@@ -170,7 +170,7 @@ export const uk: typeof zhCN = {
     sys_autostart_desc: "Автоматично запускати застосунок після входу в систему",
     sys_silent_start: "Тихий запуск",
     sys_silent_start_desc:
-        "Запускати прихованим у лотку без показу головного вікна (тихіше разом із запуском під час входу)",
+        "Ховати в трей лише під час автозапуску; при ручному запуску головне вікно завжди відкривається",
     sys_service: "Local Service",
     sys_listen_port: "Listen Port",
     sys_listen_port_desc:
@@ -494,13 +494,13 @@ export const uk: typeof zhCN = {
     nav_top_logs: "Logs",
     nav_top_prefs: "Prefs",
     sub_player: "Player",
-    sub_version_prefer: "Version & Subtitles",
+    sub_version_prefer: "Версія та субтитри",
     sub_bangumi: "Bangumi",
     sub_trakt: "Trakt",
     sub_logs_app: "Kiseki Log",
     sub_logs_mpv: "mpv Log",
-    sub_prefs_system: "System & Appearance",
-    sub_prefs_network: "Network & Paths",
+    sub_prefs_system: "Система",
+    sub_prefs_network: "Мережа та завантаження",
     sub_prefs_config: "Config File",
     topbar_coachmark: "Click the Kiseki icon to start or stop the local service anytime",
     topbar_coachmark_dismiss: "Got it",
@@ -691,10 +691,9 @@ export const uk: typeof zhCN = {
 
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Розташування навігації",
-    sys_nav_layout_desc:
-        "За замовчуванням верхня панель або згортувана бічна панель консолі",
+    sys_nav_layout_desc: "Верхня панель за замовчуванням або згортувана бічна панель",
     sys_nav_layout_topbar: "Верхня панель",
-    sys_nav_layout_console: "Консоль · згортувана",
+    sys_nav_layout_console: "Бічна панель",
     sys_platform_columns: "Колонки платформ",
     sys_platform_columns_desc:
         "За замовчуванням компактний потік у рядку або фіксовані колонки з вирівнюванням за Bangumi / Trakt",
@@ -711,4 +710,37 @@ export const uk: typeof zhCN = {
     ov_today_digest: "Сьогодні",
     ov_today_tick_failed: "Синхронізація не вдалася",
     ov_recent_sync_extra_items: "Доповнено {count} елементів",
+
+    // Settings IA, unified proxy, onboarding residency & sync coachmark
+    sub_prefs_appearance: "Зовнішній вигляд",
+    sub_sync_records: "Історія та сповіщення",
+    sub_logs_settings: "Налаштування журналу",
+    pl_playlist: "Плейлист",
+    app_group_theme: "Тема та кольори",
+    app_group_layout: "Навігація та макет",
+    app_group_display: "Дисплей і типографіка",
+    app_group_motion: "Атмосфера та рух",
+    net_proxy_address: "Адреса проксі",
+    net_proxy_address_desc:
+        "Застосовується до HTTP/HTTPS-запитів і mpv. Підтримує http://, https:// або host:port (типово http://); SOCKS5 не підтримується. Порожньо — вимкнути",
+    net_proxy_err_scheme:
+        "Схема {scheme}:// не підтримується — використовуйте http:// або https://",
+    net_proxy_err_invalid:
+        "Некоректна адреса проксі — напр. 127.0.0.1:7890 або http://127.0.0.1:7890",
+    net_proxy_https_notice:
+        "https:// означає TLS до самого проксі-сервера (локальні проксі зазвичай використовують http://), а mpv обмежено підтримує https://-проксі",
+    net_proxy_legacy_split_notice:
+        "Досі діють старі роздільні проксі HTTP/HTTPS; натисніть Enter або «Об'єднати й зберегти»",
+    net_proxy_unify_save: "Об'єднати й зберегти",
+    sys_silent_start_disabled_desc:
+        "Спочатку увімкніть автозапуск — тихий запуск діє лише при вході в систему; ручний запуск завжди показує головне вікно",
+    onboarding_residency_title: "Робота у фоні",
+    onboarding_residency_desc:
+        "Закриття вікна ховає Kiseki у трей, щоб фонова синхронізація продовжувалася.",
+    onboarding_sync_notify_note:
+        "Сповіщення про синхронізацію типово показуються лише при помилках — змініть у «Синхронізація › Історія та сповіщення».",
+    sync_coachmark_body:
+        "Сповіщення про синхронізацію типово показуються лише при помилках — змініть у «Синхронізація › Історія та сповіщення».",
+    sync_coachmark_action: "До налаштувань",
+    sync_coachmark_dismiss: "Зрозуміло",
 };

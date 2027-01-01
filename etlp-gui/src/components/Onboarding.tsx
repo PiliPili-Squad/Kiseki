@@ -13,6 +13,8 @@ import { BangumiIcon, TraktIcon } from "./PlatformIcons";
 export interface OnboardingResult {
     /** Navigate to `同步 → Bangumi` after closing the overlay. */
     openBangumi?: boolean;
+    /** True when the user exited via Skip (must never persist residency toggles). */
+    skipped?: boolean;
 }
 
 interface DetectedPlayer {
@@ -59,6 +61,7 @@ interface OnboardingConfigSnapshot {
     bangumi_enable_host?: string;
     bangumi_enabled?: boolean;
     trakt_enable_host?: string;
+    silent_start?: boolean;
 }
 
 const GREASYFORK_URL = "https://greasyfork.org/zh-CN/scripts/613472-kiseki";
@@ -86,24 +89,36 @@ function inferPlayerType(path: string): string {
 }
 
 export default function Onboarding({
+    mode = "first-run",
     addToast,
     onDone,
     onConfigChanged,
     windowControls,
 }: {
+    mode?: "first-run" | "reopen";
     addToast: (msg: string, err?: boolean) => void;
     onDone: (result?: OnboardingResult) => void;
     onConfigChanged?: () => void;
     windowControls?: ReactNode;
 }) {
     const t = useI18n();
+    const isFirstRun = mode === "first-run";
     const [step, setStep] = useState(0);
 
-    // ── Step 1: local player ──────────────────────────────────────────────────
+    // ── Step 1: local player & background residency ───────────────────────────
     const [players, setPlayers] = useState<DetectedPlayer[]>([]);
     const [detecting, setDetecting] = useState(true);
     const [selectedPath, setSelectedPath] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
+    const [residencyLoading, setResidencyLoading] = useState(!isFirstRun);
+    const [autostartEnabled, setAutostartEnabled] = useState(isFirstRun);
+    const [silentStartEnabled, setSilentStartEnabled] = useState(isFirstRun);
+    const autostartTouchedRef = useRef(false);
+    const silentStartTouchedRef = useRef(false);
+    const initialAutostartRef = useRef<boolean | null>(null);
+    const initialSilentStartRef = useRef<boolean | null>(null);
+    const finishingRef = useRef(false);
+    const [finishing, setFinishing] = useState(false);
 
     // ── Step 3: inline Bangumi + Trakt sync ───────────────────────────────────
     const [bgmOpen, setBgmOpen] = useState(false);
@@ -150,6 +165,35 @@ export default function Onboarding({
             cancelled = true;
         };
     }, []);
+
+    useEffect(() => {
+        if (isFirstRun) return;
+        let cancelled = false;
+        Promise.all([
+            invoke<boolean>("get_autostart").catch(() => false),
+            invoke<OnboardingConfigSnapshot>("get_config").catch(
+                () => ({}) as OnboardingConfigSnapshot,
+            ),
+        ])
+            .then(([realAutostart, cfg]) => {
+                if (cancelled) return;
+                const realSilent = cfg?.silent_start ?? true;
+                initialAutostartRef.current = realAutostart;
+                initialSilentStartRef.current = realSilent;
+                if (!autostartTouchedRef.current) {
+                    setAutostartEnabled(realAutostart);
+                }
+                if (!silentStartTouchedRef.current) {
+                    setSilentStartEnabled(realSilent);
+                }
+            })
+            .finally(() => {
+                if (!cancelled) setResidencyLoading(false);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [isFirstRun]);
 
     const refreshStep3State = useCallback(async () => {
         const req = ++step3ReqRef.current;
@@ -504,12 +548,71 @@ export default function Onboarding({
         }
     }, [deviceCode, addToast, t]);
 
-    const finish = useCallback(
+    const handleSkip = useCallback(
         (result?: OnboardingResult) => {
+            if (finishingRef.current) return;
+            finishingRef.current = true;
+            setFinishing(true);
             if (awaitingTrakt && traktOwnedRef.current) void cancelTrakt();
-            onDone(result);
+            // Skipping onboarding must NEVER register OS autostart or mutate
+            // gui.silent_start (leaves fresh-install default silent_start=true
+            // intact without adding a login item).
+            onDone({ ...result, skipped: true });
         },
         [awaitingTrakt, cancelTrakt, onDone],
+    );
+
+    const handleComplete = useCallback(
+        async (result?: OnboardingResult) => {
+            if (finishingRef.current) return;
+            finishingRef.current = true;
+            setFinishing(true);
+            if (awaitingTrakt && traktOwnedRef.current) void cancelTrakt();
+
+            const shouldWriteAutostart = isFirstRun
+                ? true
+                : autostartTouchedRef.current &&
+                  autostartEnabled !== initialAutostartRef.current;
+            const shouldWriteSilentStart = isFirstRun
+                ? true
+                : silentStartTouchedRef.current &&
+                  silentStartEnabled !== initialSilentStartRef.current;
+
+            let configWritten = false;
+            if (shouldWriteAutostart) {
+                try {
+                    await invoke("set_autostart", { enabled: autostartEnabled });
+                } catch (e) {
+                    addToast(String(e), true);
+                }
+            }
+            if (shouldWriteSilentStart) {
+                try {
+                    await invoke("update_config_field", {
+                        section: "gui",
+                        key: "silent_start",
+                        value: silentStartEnabled,
+                    });
+                    configWritten = true;
+                } catch (e) {
+                    addToast(String(e), true);
+                }
+            }
+            if (configWritten) {
+                onConfigChanged?.();
+            }
+            onDone({ ...result, skipped: false });
+        },
+        [
+            addToast,
+            autostartEnabled,
+            awaitingTrakt,
+            cancelTrakt,
+            isFirstRun,
+            onConfigChanged,
+            onDone,
+            silentStartEnabled,
+        ],
     );
 
     const handleDragMouseDown = useCallback((event: React.MouseEvent<HTMLElement>) => {
@@ -630,7 +733,7 @@ export default function Onboarding({
                                     <button
                                         type="button"
                                         className="btn-text"
-                                        disabled={busy}
+                                        disabled={busy || finishing}
                                         onClick={() => void pickManually()}
                                     >
                                         {t("onboarding_player_browse")}…
@@ -642,6 +745,53 @@ export default function Onboarding({
                                             })}
                                         </span>
                                     )}
+                                </div>
+
+                                <div className="onboarding-residency">
+                                    <div className="onboarding-residency-head">
+                                        <span className="onboarding-residency-title">
+                                            {t("onboarding_residency_title")}
+                                        </span>
+                                        <span className="onboarding-residency-desc">
+                                            {t("onboarding_residency_desc")}
+                                        </span>
+                                    </div>
+                                    <div className="onboarding-residency-toggles">
+                                        <label
+                                            className={`onboarding-check${residencyLoading || finishing ? " is-disabled" : ""}`}
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                checked={autostartEnabled}
+                                                disabled={residencyLoading || finishing}
+                                                onChange={(e) => {
+                                                    autostartTouchedRef.current = true;
+                                                    setAutostartEnabled(e.target.checked);
+                                                }}
+                                            />
+                                            <span>{t("sys_autostart")}</span>
+                                        </label>
+                                        <label
+                                            className={`onboarding-check${residencyLoading || finishing || !autostartEnabled ? " is-disabled" : ""}`}
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                checked={silentStartEnabled}
+                                                disabled={
+                                                    residencyLoading ||
+                                                    finishing ||
+                                                    !autostartEnabled
+                                                }
+                                                onChange={(e) => {
+                                                    silentStartTouchedRef.current = true;
+                                                    setSilentStartEnabled(
+                                                        e.target.checked,
+                                                    );
+                                                }}
+                                            />
+                                            <span>{t("sys_silent_start")}</span>
+                                        </label>
+                                    </div>
                                 </div>
                             </>
                         )}
@@ -827,6 +977,9 @@ export default function Onboarding({
                                     </div>
                                 )}
                                 <div className="onboarding-hint onboarding-sync-note">
+                                    {t("onboarding_sync_notify_note")}
+                                </div>
+                                <div className="onboarding-hint onboarding-sync-note">
                                     {t("onboarding_sync_skip_note")}
                                 </div>
                             </div>
@@ -837,7 +990,8 @@ export default function Onboarding({
                         <button
                             type="button"
                             className="btn-text dim"
-                            onClick={() => finish()}
+                            disabled={finishing}
+                            onClick={() => handleSkip()}
                         >
                             {t("onboarding_skip")}
                         </button>
@@ -846,6 +1000,7 @@ export default function Onboarding({
                                 <button
                                     type="button"
                                     className="btn"
+                                    disabled={finishing}
                                     onClick={() => setStep((s) => Math.max(0, s - 1))}
                                 >
                                     {t("onboarding_back")}
@@ -855,6 +1010,7 @@ export default function Onboarding({
                                 <button
                                     type="button"
                                     className="btn btn-ink"
+                                    disabled={finishing}
                                     onClick={() =>
                                         setStep((s) => Math.min(STEP_COUNT - 1, s + 1))
                                     }
@@ -865,7 +1021,8 @@ export default function Onboarding({
                                 <button
                                     type="button"
                                     className="btn btn-ink"
-                                    onClick={() => finish()}
+                                    disabled={finishing}
+                                    onClick={() => void handleComplete()}
                                 >
                                     {t("onboarding_finish")}
                                 </button>

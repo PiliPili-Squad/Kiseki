@@ -160,7 +160,7 @@ export const zhCN = {
     sys_autostart: "开机自启动",
     sys_autostart_desc: "登录后自动启动应用",
     sys_silent_start: "静默启动",
-    sys_silent_start_desc: "启动时不弹出主窗口，仅在托盘运行（配合开机自启更安静）",
+    sys_silent_start_desc: "仅在开机自启时隐藏到托盘运行，普通手动启动仍会显示主窗口",
     sys_notifications: "通知",
     sys_sync_notify_mode: "同步结果通知",
     sys_sync_notify_mode_desc:
@@ -505,13 +505,13 @@ export const zhCN = {
     nav_top_logs: "日志",
     nav_top_prefs: "偏好",
     sub_player: "播放器",
-    sub_version_prefer: "版本与字幕偏好",
+    sub_version_prefer: "版本与字幕",
     sub_bangumi: "Bangumi",
     sub_trakt: "Trakt",
     sub_logs_app: "Kiseki 日志",
     sub_logs_mpv: "mpv 日志",
-    sub_prefs_system: "系统与外观",
-    sub_prefs_network: "网络与路径",
+    sub_prefs_system: "系统",
+    sub_prefs_network: "网络与下载",
     sub_prefs_config: "配置文件",
     topbar_coachmark: "点按 Kiseki 图标可随时启停本地服务",
     topbar_coachmark_dismiss: "知道了",
@@ -710,9 +710,9 @@ export const zhCN = {
 
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "导航形态",
-    sys_nav_layout_desc: "默认使用顶栏，或切换为可收起的仪表侧栏",
+    sys_nav_layout_desc: "默认使用顶栏，或切换为可收起的侧栏",
     sys_nav_layout_topbar: "顶栏",
-    sys_nav_layout_console: "仪表·可收起",
+    sys_nav_layout_console: "侧栏",
     sys_platform_columns: "平台列布局",
     sys_platform_columns_desc: "默认紧凑行内排列，或按 Bangumi / Trakt 固定两列对齐",
     sys_platform_columns_compact: "紧凑",
@@ -731,4 +731,35 @@ export const zhCN = {
     ov_today_tick_failed: "同步失败",
     ov_recent_sync_extra_items: "回补 {count} 条",
     ov_recent_sync_extra_items_one: "回补 {count} 条",
+
+    // Settings IA, unified proxy, onboarding residency & sync coachmark
+    sub_prefs_appearance: "外观",
+    sub_sync_records: "记录与通知",
+    sub_logs_settings: "日志设置",
+    pl_playlist: "播放列表",
+    app_group_theme: "主题与配色",
+    app_group_layout: "导航与布局",
+    app_group_display: "显示与排版",
+    app_group_motion: "氛围与动效",
+    net_proxy_address: "代理地址",
+    net_proxy_address_desc:
+        "同时应用于 HTTP/HTTPS 请求与 mpv；支持 http://、https:// 或 host:port（默认 http://），当前不支持 SOCKS5；留空不使用",
+    net_proxy_err_scheme: "暂不支持 {scheme}:// 代理协议，请使用 http:// 或 https://",
+    net_proxy_err_invalid:
+        "代理地址格式无效，请输入如 127.0.0.1:7890 或 http://127.0.0.1:7890",
+    net_proxy_https_notice:
+        "https:// 表示以 TLS 连接代理服务器本身（本地代理通常应填 http://），且 mpv 对 https:// 代理支持有限",
+    net_proxy_legacy_split_notice:
+        "当前仍沿用旧版分协议代理配置；确认地址后按 Enter 或点击统一保存即可合并",
+    net_proxy_unify_save: "统一保存",
+    sys_silent_start_disabled_desc:
+        "请先开启「开机自启动」；静默启动仅影响开机自启，普通手动启动仍会显示主窗口",
+    onboarding_residency_title: "后台常驻",
+    onboarding_residency_desc: "关闭窗口后会隐藏到系统托盘，继续在后台同步播放进度。",
+    onboarding_sync_notify_note:
+        "同步结果通知默认仅在失败时提醒，可随时在「同步 › 记录与通知」调整。",
+    sync_coachmark_body:
+        "同步结果通知默认仅在失败时提醒，可在「同步 › 记录与通知」调整。",
+    sync_coachmark_action: "前往设置",
+    sync_coachmark_dismiss: "知道了",
 };

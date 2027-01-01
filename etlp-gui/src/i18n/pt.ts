@@ -168,7 +168,7 @@ export const pt: typeof zhCN = {
     sys_autostart_desc: "Iniciar a aplicação automaticamente após iniciar sessão",
     sys_silent_start: "Arranque silencioso",
     sys_silent_start_desc:
-        "Iniciar oculto na bandeja sem mostrar a janela principal (mais discreto com o arranque ao iniciar sessão)",
+        "Iniciar oculto na bandeja ao entrar; aberturas manuais sempre exibem a janela principal",
     sys_service: "Local Service",
     sys_listen_port: "Listen Port",
     sys_listen_port_desc:
@@ -499,13 +499,13 @@ export const pt: typeof zhCN = {
     nav_top_logs: "Logs",
     nav_top_prefs: "Prefs",
     sub_player: "Player",
-    sub_version_prefer: "Version & Subtitles",
+    sub_version_prefer: "Versão e legendas",
     sub_bangumi: "Bangumi",
     sub_trakt: "Trakt",
     sub_logs_app: "Kiseki Log",
     sub_logs_mpv: "mpv Log",
-    sub_prefs_system: "System & Appearance",
-    sub_prefs_network: "Network & Paths",
+    sub_prefs_system: "Sistema",
+    sub_prefs_network: "Rede e downloads",
     sub_prefs_config: "Config File",
     topbar_coachmark: "Click the Kiseki icon to start or stop the local service anytime",
     topbar_coachmark_dismiss: "Got it",
@@ -697,9 +697,9 @@ export const pt: typeof zhCN = {
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "Layout de navegação",
     sys_nav_layout_desc:
-        "Barra superior por padrão, ou barra lateral de console recolhível",
+        "Use a barra superior por padrão ou alterne para uma barra lateral recolhível",
     sys_nav_layout_topbar: "Barra superior",
-    sys_nav_layout_console: "Console · recolhível",
+    sys_nav_layout_console: "Barra lateral",
     sys_platform_columns: "Colunas de plataforma",
     sys_platform_columns_desc:
         "Fluxo compacto em linha por padrão, ou colunas fixas alinhadas por Bangumi / Trakt",
@@ -716,4 +716,37 @@ export const pt: typeof zhCN = {
     ov_today_digest: "Hoje",
     ov_today_tick_failed: "Falha na sincronização",
     ov_recent_sync_extra_items: "Preenchidos {count} itens",
+
+    // Settings IA, unified proxy, onboarding residency & sync coachmark
+    sub_prefs_appearance: "Aparência",
+    sub_sync_records: "Registros e notificações",
+    sub_logs_settings: "Configurações de log",
+    pl_playlist: "Lista de reprodução",
+    app_group_theme: "Tema e cores",
+    app_group_layout: "Navegação e layout",
+    app_group_display: "Exibição e tipografia",
+    app_group_motion: "Atmosfera e movimento",
+    net_proxy_address: "Endereço do proxy",
+    net_proxy_address_desc:
+        "Aplica-se a requisições HTTP/HTTPS e ao mpv. Aceita http://, https:// ou host:port (padrão http://); SOCKS5 não é suportado. Deixe em branco para desativar",
+    net_proxy_err_scheme:
+        "O esquema {scheme}:// não é suportado — use http:// ou https://",
+    net_proxy_err_invalid:
+        "Endereço de proxy inválido — informe p. ex. 127.0.0.1:7890 ou http://127.0.0.1:7890",
+    net_proxy_https_notice:
+        "https:// conecta ao próprio servidor proxy via TLS (proxies locais costumam usar http://), e o mpv tem suporte limitado para proxies https://",
+    net_proxy_legacy_split_notice:
+        "Valores HTTP/HTTPS separados de versão anterior continuam ativos; pressione Enter ou clique em Unificar e salvar",
+    net_proxy_unify_save: "Unificar e salvar",
+    sys_silent_start_disabled_desc:
+        "Ative primeiro a inicialização automática — o início silencioso só vale no login; aberturas manuais continuam exibindo a janela principal",
+    onboarding_residency_title: "Em segundo plano",
+    onboarding_residency_desc:
+        "Fechar a janela oculta o Kiseki na bandeja para manter a sincronização ativa.",
+    onboarding_sync_notify_note:
+        "As notificações de sincronização avisam apenas falhas por padrão — ajuste em Sync › Registros e notificações.",
+    sync_coachmark_body:
+        "As notificações de sincronização avisam apenas falhas por padrão — ajuste em Sync › Registros e notificações.",
+    sync_coachmark_action: "Ver ajustes",
+    sync_coachmark_dismiss: "Entendi",
 };

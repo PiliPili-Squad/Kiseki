@@ -138,7 +138,7 @@ onboarding_completed = false
 
 # Launch hidden to the tray instead of showing the main window (pairs with
 # OS autostart for a quiet login).
-silent_start = false
+silent_start = true
 
 # Periodically check GitHub for a newer release and show an update hint.
 check_update = true

@@ -21,17 +21,37 @@ fn write_config_str(path: &Path, content: &str) -> Result<(), String> {
     }
 }
 
-/// Patch a single field in a TOML config file without touching any other keys.
-///
-/// * `path`    – path to the `.toml` file (created if absent)
-/// * `section` – top-level table name, e.g. `"emby"` or `"dev"`
-/// * `key`     – key within that table
-/// * `value`   – new value as a `serde_json::Value`; `Null` removes the key
-pub fn patch_field(
+fn write_config_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("create config dir: {e}"))?;
+    }
+    match std::fs::write(path, bytes) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            let tmp = std::env::temp_dir()
+                .join(format!("etlp-config-{}.toml", std::process::id()));
+            std::fs::write(&tmp, bytes)
+                .map_err(|e| format!("write temp config: {e}"))?;
+            let result = crate::elevated_fs::copy_file(&tmp, path);
+            let _ = std::fs::remove_file(&tmp);
+            result.map_err(|e| format!("write config with elevation: {e}"))
+        }
+        Err(e) => Err(format!("write config: {e}")),
+    }
+}
+
+/// Restore a previously captured raw config snapshot verbatim (preserving exact
+/// encoding, comments, whitespace, and empty strings).
+pub fn restore_raw_bytes(path: &Path, raw: &[u8]) -> Result<(), String> {
+    write_config_bytes(path, raw)
+}
+
+/// Patch one or more fields in a TOML config file in a single atomic write
+/// without touching any other keys, comments, or whitespace.
+pub fn patch_fields(
     path: &Path,
-    section: &str,
-    key: &str,
-    value: &serde_json::Value,
+    patches: &[(&str, &str, &serde_json::Value)],
 ) -> Result<(), String> {
     let content = if path.exists() {
         // Refuse to edit a file the app itself cannot parse: a hand-edited
@@ -48,28 +68,45 @@ pub fn patch_field(
         .parse::<toml_edit::DocumentMut>()
         .map_err(|e| format!("parse toml: {e}"))?;
 
-    // Ensure the section table exists.
-    if !doc.contains_key(section) {
-        let mut tbl = toml_edit::Table::new();
-        tbl.set_implicit(true);
-        doc.insert(section, toml_edit::Item::Table(tbl));
-    }
-
-    let tbl = doc[section]
-        .as_table_mut()
-        .ok_or_else(|| format!("[{section}] is not a table"))?;
-
-    match json_to_toml_item(value) {
-        Ok(Some(item)) => set_value_preserving_decor(tbl, key, item)?,
-        Ok(None) => {
-            tbl.remove(key);
+    for (section, key, value) in patches {
+        // Ensure the section table exists.
+        if !doc.contains_key(section) {
+            let mut tbl = toml_edit::Table::new();
+            tbl.set_implicit(true);
+            doc.insert(section, toml_edit::Item::Table(tbl));
         }
-        Err(e) => return Err(e),
+
+        let tbl = doc[section]
+            .as_table_mut()
+            .ok_or_else(|| format!("[{section}] is not a table"))?;
+
+        match json_to_toml_item(value) {
+            Ok(Some(item)) => set_value_preserving_decor(tbl, key, item)?,
+            Ok(None) => {
+                tbl.remove(key);
+            }
+            Err(e) => return Err(e),
+        }
     }
 
     // Write with platform-appropriate encoding (UTF-8 BOM on Windows) so the
     // file renders correctly in native editors; creates parent dirs as needed.
     write_config_str(path, &doc.to_string())
+}
+
+/// Patch a single field in a TOML config file without touching any other keys.
+///
+/// * `path`    – path to the `.toml` file (created if absent)
+/// * `section` – top-level table name, e.g. `"emby"` or `"dev"`
+/// * `key`     – key within that table
+/// * `value`   – new value as a `serde_json::Value`; `Null` removes the key
+pub fn patch_field(
+    path: &Path,
+    section: &str,
+    key: &str,
+    value: &serde_json::Value,
+) -> Result<(), String> {
+    patch_fields(path, &[(section, key, value)])
 }
 
 /// Set `key` to `item` while preserving any existing formatting.

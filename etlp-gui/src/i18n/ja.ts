@@ -163,7 +163,7 @@ export const ja: typeof zhCN = {
     sys_autostart_desc: "ログイン後に自動でアプリを起動します",
     sys_silent_start: "サイレント起動",
     sys_silent_start_desc:
-        "メインウィンドウを表示せずトレイに隠して起動します（ログイン時起動と併用すると静かです）",
+        "ログイン自動起動時のみトレイに隠して起動します。手動起動時は常にメインウィンドウを表示します",
     sys_service: "Local Service",
     sys_listen_port: "Listen Port",
     sys_listen_port_desc:
@@ -487,8 +487,8 @@ export const ja: typeof zhCN = {
     sub_trakt: "Trakt",
     sub_logs_app: "Kiseki ログ",
     sub_logs_mpv: "mpv ログ",
-    sub_prefs_system: "システムと外観",
-    sub_prefs_network: "ネットワークとパス",
+    sub_prefs_system: "システム",
+    sub_prefs_network: "ネットワークとダウンロード",
     sub_prefs_config: "設定ファイル",
     topbar_coachmark:
         "Kiseki アイコンを押すといつでもローカルサービスを起動・停止できます",
@@ -681,9 +681,10 @@ export const ja: typeof zhCN = {
 
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "ナビゲーションの配置",
-    sys_nav_layout_desc: "既定ではトップバー、または折りたたみ式のコンソールサイドバー",
+    sys_nav_layout_desc:
+        "既定ではトップバーを使用し、折りたたみ可能なサイドバーに切り替えられます",
     sys_nav_layout_topbar: "トップバー",
-    sys_nav_layout_console: "コンソール · 折りたたみ",
+    sys_nav_layout_console: "サイドバー",
     sys_platform_columns: "プラットフォーム列",
     sys_platform_columns_desc:
         "既定ではコンパクトなインライン配置、または Bangumi / Trakt で揃えた固定 2 列",
@@ -700,4 +701,37 @@ export const ja: typeof zhCN = {
     ov_today_digest: "今日",
     ov_today_tick_failed: "同期に失敗",
     ov_recent_sync_extra_items: "{count} 件を補完",
+
+    // Settings IA, unified proxy, onboarding residency & sync coachmark
+    sub_prefs_appearance: "外観",
+    sub_sync_records: "履歴と通知",
+    sub_logs_settings: "ログ設定",
+    pl_playlist: "プレイリスト",
+    app_group_theme: "テーマと配色",
+    app_group_layout: "ナビゲーションとレイアウト",
+    app_group_display: "表示とタイポグラフィ",
+    app_group_motion: "雰囲気とモーション",
+    net_proxy_address: "プロキシアドレス",
+    net_proxy_address_desc:
+        "HTTP/HTTPS リクエストと mpv に適用されます。http://、https://、または host:port（既定 http://）に対応（SOCKS5 非対応）。空欄で無効",
+    net_proxy_err_scheme:
+        "{scheme}:// プロキシは非対応です。http:// または https:// を使用してください",
+    net_proxy_err_invalid:
+        "プロキシアドレスが無効です（例: 127.0.0.1:7890 または http://127.0.0.1:7890）",
+    net_proxy_https_notice:
+        "https:// はプロキシサーバー自体への TLS 接続を意味します（ローカルプロキシは通常 http://）。mpv の https:// プロキシ対応は限定的です",
+    net_proxy_legacy_split_notice:
+        "従来の HTTP/HTTPS 個別プロキシ設定が有効です。Enter または「統一して保存」で統合できます",
+    net_proxy_unify_save: "統一して保存",
+    sys_silent_start_disabled_desc:
+        "先に自動起動を有効にしてください。サイレント起動は自動起動時のみ有効で、手動起動時はメインウィンドウが表示されます",
+    onboarding_residency_title: "バックグラウンド常駐",
+    onboarding_residency_desc:
+        "ウィンドウを閉じるとトレイに格納され、バックグラウンド同期を継続します。",
+    onboarding_sync_notify_note:
+        "同期通知は既定で失敗時のみ表示されます。「同期 › 履歴と通知」で変更できます。",
+    sync_coachmark_body:
+        "同期通知は既定で失敗時のみ表示されます。「同期 › 履歴と通知」で変更できます。",
+    sync_coachmark_action: "設定を見る",
+    sync_coachmark_dismiss: "了解",
 };

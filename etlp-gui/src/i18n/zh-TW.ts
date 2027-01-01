@@ -169,7 +169,7 @@ export const zhTW: typeof zhCN = {
     sys_autostart: "開機自動啟動",
     sys_autostart_desc: "登入後自動啟動應用",
     sys_silent_start: "靜默啟動",
-    sys_silent_start_desc: "啟動時不彈出主視窗，僅在系統匣執行（搭配開機自動啟動更安靜）",
+    sys_silent_start_desc: "僅在開機自動啟動時隱藏至系統匣執行，手動啟動仍會顯示主視窗",
     sys_service: "本機服務",
     sys_listen_port: "監聽連接埠",
     sys_listen_port_desc:
@@ -489,13 +489,13 @@ export const zhTW: typeof zhCN = {
     nav_top_logs: "日誌",
     nav_top_prefs: "偏好",
     sub_player: "播放器",
-    sub_version_prefer: "版本與字幕偏好",
+    sub_version_prefer: "版本與字幕",
     sub_bangumi: "Bangumi",
     sub_trakt: "Trakt",
     sub_logs_app: "Kiseki 日誌",
     sub_logs_mpv: "mpv 日誌",
-    sub_prefs_system: "系統與外觀",
-    sub_prefs_network: "網路與路徑",
+    sub_prefs_system: "系統",
+    sub_prefs_network: "網路與下載",
     sub_prefs_config: "設定檔",
     topbar_coachmark: "點按 Kiseki 圖示即可隨時啟停本機服務",
     topbar_coachmark_dismiss: "知道了",
@@ -677,9 +677,9 @@ export const zhTW: typeof zhCN = {
 
     // Navigation shell, timeline polish & appearance options
     sys_nav_layout: "導覽形態",
-    sys_nav_layout_desc: "預設使用頂欄，或切換為可收起的儀表側欄",
+    sys_nav_layout_desc: "預設使用頂欄，或切換為可收合的側欄",
     sys_nav_layout_topbar: "頂欄",
-    sys_nav_layout_console: "儀表·可收起",
+    sys_nav_layout_console: "側欄",
     sys_platform_columns: "平台欄佈局",
     sys_platform_columns_desc: "預設緊湊行內排列，或依 Bangumi / Trakt 固定兩欄對齊",
     sys_platform_columns_compact: "緊湊",
@@ -695,4 +695,35 @@ export const zhTW: typeof zhCN = {
     ov_today_digest: "今日",
     ov_today_tick_failed: "同步失敗",
     ov_recent_sync_extra_items: "回補 {count} 筆",
+
+    // Settings IA, unified proxy, onboarding residency & sync coachmark
+    sub_prefs_appearance: "外觀",
+    sub_sync_records: "紀錄與通知",
+    sub_logs_settings: "日誌設定",
+    pl_playlist: "播放清單",
+    app_group_theme: "主題與配色",
+    app_group_layout: "導覽與版面",
+    app_group_display: "顯示與排版",
+    app_group_motion: "氛圍與動效",
+    net_proxy_address: "代理位址",
+    net_proxy_address_desc:
+        "同時套用於 HTTP/HTTPS 請求與 mpv；支援 http://、https:// 或 host:port（預設 http://），目前不支援 SOCKS5；留空不使用",
+    net_proxy_err_scheme: "暫不支援 {scheme}:// 代理協定，請使用 http:// 或 https://",
+    net_proxy_err_invalid:
+        "代理位址格式無效，請輸入如 127.0.0.1:7890 或 http://127.0.0.1:7890",
+    net_proxy_https_notice:
+        "https:// 表示以 TLS 連線代理伺服器本身（本機代理通常應填 http://），且 mpv 對 https:// 代理支援有限",
+    net_proxy_legacy_split_notice:
+        "目前仍沿用舊版分協定代理設定；確認位址後按 Enter 或點擊統一儲存即可合併",
+    net_proxy_unify_save: "統一儲存",
+    sys_silent_start_disabled_desc:
+        "請先開啟「開機自動啟動」；靜默啟動僅影響開機自啟，手動啟動仍會顯示主視窗",
+    onboarding_residency_title: "背景常駐",
+    onboarding_residency_desc: "關閉視窗後會隱藏至系統匣，繼續在背景同步播放進度。",
+    onboarding_sync_notify_note:
+        "同步結果通知預設僅在失敗時提醒，可隨時於「同步 › 紀錄與通知」調整。",
+    sync_coachmark_body:
+        "同步結果通知預設僅在失敗時提醒，可於「同步 › 紀錄與通知」調整。",
+    sync_coachmark_action: "前往設定",
+    sync_coachmark_dismiss: "知道了",
 };
