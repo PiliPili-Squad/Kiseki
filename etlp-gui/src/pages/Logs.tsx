@@ -15,17 +15,40 @@ import { maskSensitive } from "../logMask";
 
 interface LogResponse {
     lines: string[];
+    /** Absolute byte offsets where each line starts (optional on older backend). */
+    offsets?: number[];
     next_bytes: number;
 }
 interface TailResponse {
     lines: string[];
+    offsets?: number[];
     start_bytes: number;
     next_bytes: number;
 }
 interface BeforeResponse {
     lines: string[];
+    offsets?: number[];
     start_bytes: number;
 }
+
+// One resident log line with a stable identity for React reconciliation.
+interface LogLine {
+    text: string;
+    key: string;
+}
+
+// Per-line cache for display-only masking and filtering so live appends do not
+// recompute unchanged resident lines.
+interface LineDisplayCache {
+    masked?: string;
+    filterNeedle?: string;
+    filterAnon?: boolean;
+    filterMatch?: boolean;
+}
+
+// Module-level WeakMap keyed by resident line objects; entries are collected
+// when lines are evicted or the view unmounts.
+const lineDisplayCache = new WeakMap<LogLine, LineDisplayCache>();
 interface LogPaths {
     app_log: string;
     mpv_log: string | null;
@@ -172,7 +195,7 @@ export default function Logs({
     addToast: (message: string, error?: boolean) => void;
 }) {
     const t = useI18n();
-    const [lines, setLines] = useState<string[]>([]);
+    const [lines, setLines] = useState<LogLine[]>([]);
     const [autoScroll, setAutoScroll] = useState(true);
     const [filter, setFilter] = useState("");
     // Display-only anonymous mode; persisted so it survives a tab switch.
@@ -203,8 +226,36 @@ export default function Logs({
     const loadingOlderRef = useRef(false);
     const loadEpochRef = useRef(0);
     const scrollRafRef = useRef<number | null>(null);
+    const prependScrollRafRef = useRef<number | null>(null);
     const confirmClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const wakePollRef = useRef<(() => void) | null>(null);
+    // Bumped on source switch, clear, or file rotation/truncation so line keys
+    // from a previous file generation can never collide with the new file.
+    const genRef = useRef(0);
+    // Monotonic suffix used only when the backend does not return offsets.
+    const fallbackSeqRef = useRef(0);
+    // Mirror of the resident lines for synchronous capacity checks in loadOlder.
+    const linesRef = useRef<LogLine[]>([]);
+
+    const buildLogLines = useCallback(
+        (texts: string[], offsets: number[] | undefined, gen: number): LogLine[] => {
+            const out: LogLine[] = new Array(texts.length);
+            for (let i = 0; i < texts.length; i++) {
+                const off = offsets?.[i];
+                const key =
+                    typeof off === "number" && Number.isFinite(off)
+                        ? `${gen}:${off}`
+                        : `${gen}:i${fallbackSeqRef.current++}`;
+                out[i] = { text: texts[i], key };
+            }
+            return out;
+        },
+        [],
+    );
+
+    useEffect(() => {
+        linesRef.current = lines;
+    }, [lines]);
 
     const resetConfirmClear = useCallback(() => {
         if (confirmClearTimerRef.current !== null) {
@@ -251,12 +302,23 @@ export default function Logs({
                     path,
                 });
                 const changed = resp.lines.length > 0 || resp.next_bytes !== since;
+                // Cursor moved backwards: the file was rotated or truncated, so
+                // start a new key generation before inserting the new lines.
+                if (resp.next_bytes < since) {
+                    genRef.current += 1;
+                }
                 if (resp.lines.length > 0) {
+                    const incoming = buildLogLines(
+                        resp.lines,
+                        resp.offsets,
+                        genRef.current,
+                    );
                     setLines((prev) => {
-                        const merged = [...prev, ...resp.lines];
-                        return merged.length > MAX_LINES
-                            ? merged.slice(-MAX_LINES)
-                            : merged;
+                        const merged = [...prev, ...incoming];
+                        const next =
+                            merged.length > MAX_LINES ? merged.slice(-MAX_LINES) : merged;
+                        linesRef.current = next;
+                        return next;
                     });
                 }
                 return { nextBytes: resp.next_bytes, changed };
@@ -264,52 +326,85 @@ export default function Logs({
                 return { nextBytes: since, changed: false };
             }
         },
-        [],
+        [buildLogLines],
     );
 
     // Load an older page (scroll-up), preserving the visual scroll position by
     // restoring the distance from the bottom after the prepend.
-    const loadOlder = useCallback(async (path: string | null) => {
-        if (loadingOlderRef.current || oldestRef.current <= 0) {
-            setHasOlder(oldestRef.current > 0);
-            return;
-        }
-        loadingOlderRef.current = true;
-        setLoadingOlder(true);
-        const epoch = loadEpochRef.current;
-        const el = bodyRef.current;
-        const prevHeight = el?.scrollHeight ?? 0;
-        const prevTop = el?.scrollTop ?? 0;
-        try {
-            const resp = await invoke<BeforeResponse>("read_log_before", {
-                beforeBytes: oldestRef.current,
-                maxLines: PAGE_SIZE,
-                path,
-            });
-            if (epoch !== loadEpochRef.current) return;
-            if (resp.lines.length > 0) {
-                oldestRef.current = resp.start_bytes;
-                setHasOlder(resp.start_bytes > 0);
-                setLines((prev) => [...resp.lines, ...prev]);
-                // Restore scroll so the viewport stays on the same lines.
-                requestAnimationFrame(() => {
-                    const node = bodyRef.current;
-                    if (node) {
-                        node.scrollTop = node.scrollHeight - prevHeight + prevTop;
-                    }
-                });
-            } else {
+    const loadOlder = useCallback(
+        async (path: string | null) => {
+            if (loadingOlderRef.current) return;
+            if (oldestRef.current <= 0) {
                 setHasOlder(false);
+                return;
             }
-        } catch {
-            /* ignore: paging is best-effort */
-        } finally {
-            if (epoch === loadEpochRef.current) {
-                loadingOlderRef.current = false;
-                setLoadingOlder(false);
+            // Resident line cap reached: stop paging further back.
+            if (linesRef.current.length >= MAX_LINES) {
+                setHasOlder(false);
+                return;
             }
-        }
-    }, []);
+            loadingOlderRef.current = true;
+            setLoadingOlder(true);
+            const epoch = loadEpochRef.current;
+            const el = bodyRef.current;
+            const prevHeight = el?.scrollHeight ?? 0;
+            const prevTop = el?.scrollTop ?? 0;
+            try {
+                const resp = await invoke<BeforeResponse>("read_log_before", {
+                    beforeBytes: oldestRef.current,
+                    maxLines: PAGE_SIZE,
+                    path,
+                });
+                if (epoch !== loadEpochRef.current) return;
+                if (resp.lines.length > 0) {
+                    const room = Math.max(0, MAX_LINES - linesRef.current.length);
+                    if (room <= 0) {
+                        setHasOlder(false);
+                        return;
+                    }
+                    const capped = resp.lines.length > room;
+                    // Keep the newest slice of the older page so it stays
+                    // contiguous with the current top line; older lines beyond
+                    // the cap are dropped and further paging stops.
+                    const texts = capped ? resp.lines.slice(-room) : resp.lines;
+                    const offsets = resp.offsets
+                        ? capped
+                            ? resp.offsets.slice(-room)
+                            : resp.offsets
+                        : undefined;
+                    const older = buildLogLines(texts, offsets, genRef.current);
+                    oldestRef.current = resp.start_bytes;
+                    setHasOlder(!capped && resp.start_bytes > 0);
+                    setLines((prev) => {
+                        const next = [...older, ...prev];
+                        linesRef.current = next;
+                        return next;
+                    });
+                    // Restore scroll so the viewport stays on the same lines.
+                    if (prependScrollRafRef.current !== null) {
+                        cancelAnimationFrame(prependScrollRafRef.current);
+                    }
+                    prependScrollRafRef.current = requestAnimationFrame(() => {
+                        prependScrollRafRef.current = null;
+                        const node = bodyRef.current;
+                        if (node) {
+                            node.scrollTop = node.scrollHeight - prevHeight + prevTop;
+                        }
+                    });
+                } else {
+                    setHasOlder(false);
+                }
+            } catch {
+                /* ignore: paging is best-effort */
+            } finally {
+                if (epoch === loadEpochRef.current) {
+                    loadingOlderRef.current = false;
+                    setLoadingOlder(false);
+                }
+            }
+        },
+        [buildLogLines],
+    );
 
     // Empty the active log file on disk, then reset the view to match. The live
     // poll keeps running and will pick up anything written afterwards.
@@ -340,6 +435,8 @@ export default function Logs({
         } finally {
             setClearing(false);
         }
+        genRef.current += 1;
+        linesRef.current = [];
         setLines([]);
         posRef.current = 0;
         oldestRef.current = 0;
@@ -382,6 +479,12 @@ export default function Logs({
             posRef.current = 0;
             oldestRef.current = 0;
             initializedRef.current = false;
+            genRef.current += 1;
+            linesRef.current = [];
+            if (prependScrollRafRef.current !== null) {
+                cancelAnimationFrame(prependScrollRafRef.current);
+                prependScrollRafRef.current = null;
+            }
             setLines([]);
             setHasOlder(false);
             setLoadingOlder(false);
@@ -430,7 +533,13 @@ export default function Logs({
                         path: logPath,
                     });
                     if (!live) return;
-                    setLines(resp.lines);
+                    const initial = buildLogLines(
+                        resp.lines,
+                        resp.offsets,
+                        genRef.current,
+                    );
+                    linesRef.current = initial;
+                    setLines(initial);
                     posRef.current = resp.next_bytes;
                     oldestRef.current = resp.start_bytes;
                     setHasOlder(resp.start_bytes > 0);
@@ -480,7 +589,7 @@ export default function Logs({
                 timer = null;
             }
         };
-    }, [active, documentVisible, source, effectiveMpvPath, fetchTail]);
+    }, [active, documentVisible, source, effectiveMpvPath, fetchTail, buildLogLines]);
 
     useEffect(() => {
         if (autoScroll && bodyRef.current) {
@@ -492,10 +601,37 @@ export default function Logs({
     // expensive filtering runs at lower priority and is memoized.
     const deferredFilter = useDeferredValue(filter);
     const displayed = useMemo(() => {
-        const base = anon ? lines.map(maskSensitive) : lines;
-        if (!deferredFilter) return base;
-        const needle = deferredFilter.toLowerCase();
-        return base.filter((l) => l.toLowerCase().includes(needle));
+        const cache = lineDisplayCache;
+        const needle = deferredFilter ? deferredFilter.toLowerCase() : "";
+        const out: { key: string; text: string }[] = [];
+        for (const line of lines) {
+            let entry = cache.get(line);
+            if (!entry) {
+                entry = {};
+                cache.set(line, entry);
+            }
+            let text = line.text;
+            if (anon) {
+                if (entry.masked === undefined) {
+                    entry.masked = maskSensitive(line.text);
+                }
+                text = entry.masked;
+            }
+            if (needle) {
+                if (
+                    entry.filterNeedle !== needle ||
+                    entry.filterAnon !== anon ||
+                    entry.filterMatch === undefined
+                ) {
+                    entry.filterNeedle = needle;
+                    entry.filterAnon = anon;
+                    entry.filterMatch = text.toLowerCase().includes(needle);
+                }
+                if (!entry.filterMatch) continue;
+            }
+            out.push({ key: line.key, text });
+        }
+        return out;
     }, [lines, deferredFilter, anon]);
     const handleScrollFrame = useCallback(() => {
         scrollRafRef.current = null;
@@ -520,6 +656,10 @@ export default function Logs({
                 cancelAnimationFrame(scrollRafRef.current);
                 scrollRafRef.current = null;
             }
+            if (prependScrollRafRef.current !== null) {
+                cancelAnimationFrame(prependScrollRafRef.current);
+                prependScrollRafRef.current = null;
+            }
         };
     }, []);
 
@@ -542,6 +682,8 @@ export default function Logs({
             localStorage.setItem(MPV_CUSTOM_KEY, selected);
             setMpvCustomPath(selected);
             onSourceChange?.("mpv");
+            genRef.current += 1;
+            linesRef.current = [];
             setLines([]);
             posRef.current = 0;
             oldestRef.current = 0;
@@ -557,6 +699,8 @@ export default function Logs({
         localStorage.removeItem(MPV_CUSTOM_KEY);
         setMpvCustomPath(null);
         onSourceChange?.("mpv");
+        genRef.current += 1;
+        linesRef.current = [];
         setLines([]);
         posRef.current = 0;
         oldestRef.current = 0;
@@ -711,8 +855,8 @@ export default function Logs({
                                         : t("logs_scroll_older")}
                                 </div>
                             )}
-                            {displayed.map((line, i) => (
-                                <LogLineView key={i} raw={line} />
+                            {displayed.map((line) => (
+                                <LogLineView key={line.key} raw={line.text} />
                             ))}
                         </>
                     )}

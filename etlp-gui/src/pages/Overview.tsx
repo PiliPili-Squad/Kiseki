@@ -13,7 +13,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useI18n, useLocale } from "../i18n";
 import { localizeSyncReason } from "../syncReason";
-import { useDocumentVisible } from "../hooks/useDocumentVisible";
+import { useWindowActivity } from "../hooks/useWindowActivity";
+import { useServerUptime } from "../hooks/useServerUptime";
 import { prefersReducedMotion } from "../display";
 import { BangumiIcon, TraktIcon } from "../components/PlatformIcons";
 import { formatUptimeWithSeconds } from "../uptime";
@@ -406,34 +407,14 @@ interface Props {
  * running empty state so Overview itself never re-renders every second.
  */
 function ServiceUptimeStrip({
-    uptimeSecs,
     visible,
     stopped,
 }: {
-    uptimeSecs: number | null;
     visible: boolean;
     stopped: boolean;
 }) {
-    const [uptime, setUptime] = useState(uptimeSecs ?? 0);
+    const uptime = useServerUptime(visible);
 
-    useEffect(() => {
-        if (uptimeSecs == null) {
-            const reset = setTimeout(() => setUptime(0), 0);
-            return () => clearTimeout(reset);
-        }
-        const anchoredAt = Date.now();
-        const sync = setTimeout(() => setUptime(uptimeSecs), 0);
-        if (!visible) return () => clearTimeout(sync);
-        const iv = setInterval(() => {
-            setUptime(uptimeSecs + Math.floor((Date.now() - anchoredAt) / 1000));
-        }, 1000);
-        return () => {
-            clearTimeout(sync);
-            clearInterval(iv);
-        };
-    }, [uptimeSecs, visible]);
-
-    if (!stopped && uptimeSecs == null) return null;
     return (
         <div className="empty-arch-strip">
             <div className="empty-arch-cell">
@@ -482,24 +463,30 @@ interface DrawerEntry {
 
 /**
  * Single-tone warm-white trail rail spanning from a day group's first node to
- * its last node. Re-measures while the backfill drawer animates open/closed so
- * the line length always tracks the real node positions.
+ * its last node. Re-measures while this group's backfill drawer animates
+ * open/closed (or the layout actually changes) so the line length always
+ * tracks the real node positions.
  */
 function DayRail({
-    expanded,
+    expandedKey,
     staticMotion,
     active,
 }: {
-    expanded: Record<number, boolean>;
+    /** Per-group expansion signature; only changing groups restart tracking. */
+    expandedKey: string;
     staticMotion: boolean;
     active: boolean;
 }) {
     const railRef = useRef<HTMLSpanElement>(null);
+    const prevRef = useRef<{ active: boolean; expandedKey: string } | null>(null);
 
     useLayoutEffect(() => {
         const rail = railRef.current;
         const container = rail?.parentElement;
+        const prev = prevRef.current;
+        prevRef.current = { active, expandedKey };
         if (!rail || !container || !active) return;
+        const expandedChanged = prev !== null && prev.expandedKey !== expandedKey;
 
         let trackRaf = 0;
         let resizeRaf = 0;
@@ -545,8 +532,9 @@ function DayRail({
             rail.style.opacity = opacity;
         };
 
-        // Coalesce ResizeObserver / window resize notifications into their own
-        // frame handle so they never collide with or cancel the drawer track loop.
+        // Coalesce ResizeObserver / window resize / transition-end notifications
+        // into their own frame handle so they never collide with or cancel the
+        // drawer track loop.
         const scheduleResizeMeasure = () => {
             if (resizeRaf !== 0) return;
             if (typeof window.requestAnimationFrame === "function") {
@@ -559,6 +547,15 @@ function DayRail({
             }
         };
 
+        const stopTrack = () => {
+            if (trackRaf !== 0) {
+                if (typeof window.cancelAnimationFrame === "function") {
+                    window.cancelAnimationFrame(trackRaf);
+                }
+                trackRaf = 0;
+            }
+        };
+
         measure();
 
         let ro: ResizeObserver | null = null;
@@ -568,21 +565,32 @@ function DayRail({
         }
         window.addEventListener("resize", scheduleResizeMeasure);
 
-        // Track the drawer's grid-template-rows transition frame by frame.
-        const start = performance.now();
-        const tick = () => {
-            measure();
-            if (performance.now() - start < 320) {
-                trackRaf = window.requestAnimationFrame(tick);
-            } else {
-                trackRaf = 0;
-            }
+        // The drawer grid animates `grid-template-rows` on its own; finish the
+        // final position as soon as that transition ends instead of polling.
+        const onTransitionEnd = (event: TransitionEvent) => {
+            if (event.propertyName !== "grid-template-rows") return;
+            stopTrack();
+            scheduleResizeMeasure();
         };
+        container.addEventListener("transitionend", onTransitionEnd);
+
+        // Track this group's drawer transition frame by frame only when its own
+        // expansion state changed. An `active` flip just measures once.
         if (
+            expandedChanged &&
             typeof window.requestAnimationFrame === "function" &&
             !staticMotion &&
             !prefersReducedMotion()
         ) {
+            const start = performance.now();
+            const tick = () => {
+                measure();
+                if (performance.now() - start < 320) {
+                    trackRaf = window.requestAnimationFrame(tick);
+                } else {
+                    trackRaf = 0;
+                }
+            };
             trackRaf = window.requestAnimationFrame(tick);
         }
 
@@ -593,8 +601,9 @@ function DayRail({
             }
             ro?.disconnect();
             window.removeEventListener("resize", scheduleResizeMeasure);
+            container.removeEventListener("transitionend", onTransitionEnd);
         };
-    }, [expanded, staticMotion, active]);
+    }, [expandedKey, staticMotion, active]);
 
     return <span ref={railRef} className="trail-rail" aria-hidden="true" />;
 }
@@ -615,7 +624,8 @@ export default function Overview({
 }: Props) {
     const t = useI18n();
     const locale = useLocale();
-    const documentVisible = useDocumentVisible();
+    const { focused, minimized, documentVisible } = useWindowActivity();
+    const pollsSuspended = minimized || !documentVisible;
     const [recentSyncs, setRecentSyncs] = useState<SyncRecord[]>([]);
     const [totalSyncs, setTotalSyncs] = useState(0);
     const [todayTotal, setTodayTotal] = useState<number | null>(null);
@@ -635,7 +645,11 @@ export default function Overview({
     const [curtainDragging, setCurtainDragging] = useState(false);
     const [curtainAnimating, setCurtainAnimating] = useState(false);
     const [showPull, setShowPull] = useState(false);
+    const showPullRef = useRef(false);
     const stageRef = useRef<HTMLDivElement>(null);
+    const pullGeomRef = useRef<{ centerX: number; pullTop: number } | null>(null);
+    const pendingStagePointRef = useRef<{ x: number; y: number } | null>(null);
+    const pointerMoveRafRef = useRef(0);
     const trailRef = useRef<HTMLElement>(null);
     const curtainRef = useRef<HTMLElement>(null);
     const liftRef = useRef<HTMLButtonElement>(null);
@@ -665,11 +679,14 @@ export default function Overview({
     const isOpen = initialLoaded && recordsExist && curtainPref !== "closed";
     const isOpenRef = useRef(isOpen);
     const recordsExistRef = useRef(recordsExist);
+    const curtainAnimatingRef = useRef(curtainAnimating);
 
     useEffect(() => {
         isOpenRef.current = isOpen;
         recordsExistRef.current = recordsExist;
-    }, [isOpen, recordsExist]);
+        curtainAnimatingRef.current = curtainAnimating;
+        showPullRef.current = showPull;
+    }, [isOpen, recordsExist, curtainAnimating, showPull]);
 
     const clearAnimTimer = useCallback(() => {
         if (animTimerRef.current !== null) {
@@ -878,6 +895,90 @@ export default function Overview({
         [initialLoaded, isOpen],
     );
 
+    const clearPendingStageMove = useCallback(() => {
+        pendingStagePointRef.current = null;
+        if (pointerMoveRafRef.current !== 0) {
+            if (typeof window.cancelAnimationFrame === "function") {
+                window.cancelAnimationFrame(pointerMoveRafRef.current);
+            }
+            pointerMoveRafRef.current = 0;
+        }
+    }, []);
+
+    const applyStagePointerMoveFrame = useCallback(() => {
+        pointerMoveRafRef.current = 0;
+        const point = pendingStagePointRef.current;
+        pendingStagePointRef.current = null;
+        if (!point) return;
+        if (
+            !isOpenRef.current ||
+            !recordsExistRef.current ||
+            curtainAnimatingRef.current ||
+            (upDragRef.current?.moved ?? false) ||
+            (downDragRef.current?.moved ?? false)
+        ) {
+            showPullRef.current = false;
+            setShowPull((prev) => (prev ? false : prev));
+            return;
+        }
+        const stage = stageRef.current;
+        if (!stage) return;
+        const rect = stage.getBoundingClientRect();
+        const pull = pullRef.current;
+        const pullRect = pull?.getBoundingClientRect();
+        const overPull =
+            showPullRef.current &&
+            pullRect !== undefined &&
+            point.x >= pullRect.left &&
+            point.x <= pullRect.right &&
+            point.y >= pullRect.top &&
+            point.y <= pullRect.bottom;
+        const dx = point.x - (rect.left + rect.width / 2);
+        // Layout top, not the transformed rect: the hidden handle is
+        // offset by translateY(-4px), which would otherwise flip showPull
+        // at the 4px boundary on every pointer move.
+        const pullTop = rect.top + (pull?.offsetTop ?? 0);
+        const nearTop =
+            overPull ||
+            (point.y >= pullTop &&
+                point.y - pullTop <= CURTAIN_PULL_TRIGGER_HEIGHT &&
+                Math.abs(dx) <= CURTAIN_PULL_TRIGGER_HALF_WIDTH);
+        showPullRef.current = nearTop;
+        setShowPull((prev) => (prev === nearTop ? prev : nearTop));
+    }, []);
+
+    // Cache the stage/pull geometry used for the coarse sensing-zone early exit;
+    // exact boundaries are still read fresh inside the coalesced frame.
+    useEffect(() => {
+        if (!isOpen || !recordsExist) {
+            pullGeomRef.current = null;
+            return;
+        }
+        const stage = stageRef.current;
+        const pull = pullRef.current;
+        if (!stage || !pull) return;
+        const refresh = () => {
+            const rect = stage.getBoundingClientRect();
+            pullGeomRef.current = {
+                centerX: rect.left + rect.width / 2,
+                pullTop: rect.top + pull.offsetTop,
+            };
+        };
+        refresh();
+        window.addEventListener("resize", refresh);
+        let ro: ResizeObserver | null = null;
+        if (typeof ResizeObserver !== "undefined") {
+            ro = new ResizeObserver(refresh);
+            ro.observe(stage);
+        }
+        return () => {
+            window.removeEventListener("resize", refresh);
+            ro?.disconnect();
+        };
+    }, [isOpen, recordsExist, curtainAnimating]);
+
+    useEffect(() => clearPendingStageMove, [clearPendingStageMove]);
+
     const handleStagePointerMove = useCallback(
         (e: ReactPointerEvent<HTMLDivElement>) => {
             if (
@@ -887,36 +988,58 @@ export default function Overview({
                 (upDragRef.current?.moved ?? false) ||
                 (downDragRef.current?.moved ?? false)
             ) {
+                clearPendingStageMove();
+                showPullRef.current = false;
                 setShowPull((prev) => (prev ? false : prev));
                 return;
             }
-            const rect = e.currentTarget.getBoundingClientRect();
-            const pullRect = pullRef.current?.getBoundingClientRect();
-            const overPull =
-                showPull &&
-                pullRect !== undefined &&
-                e.clientX >= pullRect.left &&
-                e.clientX <= pullRect.right &&
-                e.clientY >= pullRect.top &&
-                e.clientY <= pullRect.bottom;
-            const dx = e.clientX - (rect.left + rect.width / 2);
-            // Layout top, not the transformed rect: the hidden handle is
-            // offset by translateY(-4px), which would otherwise flip showPull
-            // at the 4px boundary on every pointer move.
-            const pullTop = rect.top + (pullRef.current?.offsetTop ?? 0);
-            const nearTop =
-                overPull ||
-                (e.clientY >= pullTop &&
-                    e.clientY - pullTop <= CURTAIN_PULL_TRIGGER_HEIGHT &&
-                    Math.abs(dx) <= CURTAIN_PULL_TRIGGER_HALF_WIDTH);
-            setShowPull((prev) => (prev === nearTop ? prev : nearTop));
+            let geom = pullGeomRef.current;
+            if (geom === null) {
+                const stage = stageRef.current;
+                const pull = pullRef.current;
+                if (!stage || !pull) return;
+                const rect = stage.getBoundingClientRect();
+                geom = {
+                    centerX: rect.left + rect.width / 2,
+                    pullTop: rect.top + pull.offsetTop,
+                };
+                pullGeomRef.current = geom;
+            }
+            // Coarse sensing-zone early exit: the 24px-tall, 72px-wide trigger
+            // strip and the 40×32 pull handle both sit inside this box, so
+            // events outside it can never change `showPull`.
+            const dxCoarse = e.clientX - geom.centerX;
+            const dyCoarse = e.clientY - geom.pullTop;
+            if (Math.abs(dxCoarse) > 96 || dyCoarse < -32 || dyCoarse > 72) {
+                clearPendingStageMove();
+                showPullRef.current = false;
+                setShowPull((prev) => (prev ? false : prev));
+                return;
+            }
+            pendingStagePointRef.current = { x: e.clientX, y: e.clientY };
+            if (pointerMoveRafRef.current !== 0) return;
+            if (typeof window.requestAnimationFrame === "function") {
+                pointerMoveRafRef.current = window.requestAnimationFrame(
+                    applyStagePointerMoveFrame,
+                );
+            } else {
+                applyStagePointerMoveFrame();
+            }
         },
-        [isOpen, recordsExist, curtainAnimating, showPull],
+        [
+            isOpen,
+            recordsExist,
+            curtainAnimating,
+            clearPendingStageMove,
+            applyStagePointerMoveFrame,
+        ],
     );
 
     const handleStagePointerLeave = useCallback(() => {
+        clearPendingStageMove();
+        showPullRef.current = false;
         setShowPull((prev) => (prev ? false : prev));
-    }, []);
+    }, [clearPendingStageMove]);
 
     const requestCurtain = useCallback(
         (nextOpen: boolean, focusTarget: "trail" | "lift" | "core" | null) => {
@@ -1325,8 +1448,12 @@ export default function Overview({
         staticMotion,
     ]);
 
+    // The 5s recent-syncs contract stays alive while merely unfocused; only a
+    // minimized/hidden window suspends it, and becoming visible or focused
+    // again refreshes one round immediately (this effect also owns the initial
+    // load, so there is never more than one in-flight refresh chain).
     useEffect(() => {
-        if (!documentVisible) return;
+        if (pollsSuspended) return;
         const init = setTimeout(() => {
             void Promise.all([refreshConfig(), refreshSyncs()]).finally(() =>
                 setInitialLoaded(true),
@@ -1337,16 +1464,16 @@ export default function Overview({
             clearTimeout(init);
             clearInterval(iv);
         };
-    }, [documentVisible, refreshConfig, refreshSyncs]);
+    }, [pollsSuspended, focused, refreshConfig, refreshSyncs]);
 
     // Onboarding saves player/sync config directly via IPC and bumps
     // `configRev`; refresh the local sync readiness so the empty state and CTA
     // reflect the new config without waiting for a remount.
     useEffect(() => {
-        if (!documentVisible) return;
+        if (pollsSuspended) return;
         const id = setTimeout(() => void refreshConfig(), 0);
         return () => clearTimeout(id);
-    }, [configRev, documentVisible, refreshConfig]);
+    }, [configRev, pollsSuspended, refreshConfig]);
 
     const resetConfirmClearSyncs = useCallback(() => {
         window.clearTimeout(confirmClearTimerRef.current);
@@ -1641,8 +1768,7 @@ export default function Overview({
             <div className="empty-title">{title}</div>
             <div className="empty-sub">{sub}</div>
             <ServiceUptimeStrip
-                uptimeSecs={status.running ? status.uptime_secs : null}
-                visible={documentVisible && !staticMotion && !isOpen && status.running}
+                visible={!pollsSuspended && !staticMotion && !isOpen && status.running}
                 stopped={!status.running}
             />
             <div className="empty-action-slot">
@@ -1834,7 +1960,11 @@ export default function Overview({
 
                                     <div className="day-rows">
                                         <DayRail
-                                            expanded={expanded}
+                                            expandedKey={group.records
+                                                .map((rec) =>
+                                                    expanded[rec.id] === true ? "1" : "0",
+                                                )
+                                                .join("")}
                                             staticMotion={staticMotion}
                                             active={isOpen || curtainDragging}
                                         />

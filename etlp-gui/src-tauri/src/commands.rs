@@ -25,7 +25,9 @@ use etlp_download::{
 use etlp_net::{HttpClient, HttpClientBuilder, build_media_download_client};
 use etlp_server::{AppState, SharedState, build_router, platform};
 
-use crate::config_patch::{patch_field, patch_fields, restore_raw_bytes};
+use crate::config_patch::{
+    patch_field, patch_fields, patch_fields_prevalidated, restore_raw_bytes,
+};
 
 // ── Localized error helpers ───────────────────────────────────────────────────
 
@@ -330,19 +332,92 @@ fn sync_history_path() -> Option<PathBuf> {
     platform::data_dir().map(|dir| dir.join(SYNC_HISTORY_FILE))
 }
 
+/// Incrementally maintained count of buffered records at/after the caller's
+/// local-midnight cutoff. The cutoff changes at most once per day; until the
+/// first query seeds it (`cutoff == None`) the next query recomputes once.
+#[derive(Debug, Default)]
+pub(crate) struct TodayCountCache {
+    cutoff: Option<u64>,
+    total: usize,
+}
+
+impl TodayCountCache {
+    fn on_push(&mut self, rec: &etlp_server::SyncRecord) {
+        if self.cutoff.is_some_and(|cutoff| rec.timestamp_ms >= cutoff) {
+            self.total += 1;
+        }
+    }
+
+    fn on_pop(&mut self, rec: &etlp_server::SyncRecord) {
+        if self.cutoff.is_some_and(|cutoff| rec.timestamp_ms >= cutoff) {
+            self.total = self.total.saturating_sub(1);
+        }
+    }
+
+    fn on_clear(&mut self) {
+        self.total = 0;
+    }
+
+    fn reset(&mut self) {
+        self.cutoff = None;
+        self.total = 0;
+    }
+
+    /// Return the count for `cutoff`, recomputing the cache once when the
+    /// cutoff differs from the tracked one.
+    fn count_for(
+        &mut self,
+        buf: &VecDeque<etlp_server::SyncRecord>,
+        cutoff: u64,
+    ) -> usize {
+        if self.cutoff == Some(cutoff) {
+            return self.total;
+        }
+        let total = buf.iter().filter(|rec| rec.timestamp_ms >= cutoff).count();
+        self.cutoff = Some(cutoff);
+        self.total = total;
+        total
+    }
+}
+
 /// Drop the oldest records until at most `limit` remain (`0` = unlimited).
 ///
-/// The buffer is newest-first, so the tail holds the oldest entries.
+/// The buffer is newest-first, so the tail holds the oldest entries. The
+/// today-count cache (when present) is decremented for each dropped record so
+/// it stays in lock-step with the buffer.
 fn truncate_recent_history(
     buf: &mut VecDeque<etlp_server::SyncRecord>,
+    mut cache: Option<&mut TodayCountCache>,
     limit: usize,
 ) {
     if limit == 0 {
         return;
     }
     while buf.len() > limit {
-        let _ = buf.pop_back();
+        let Some(rec) = buf.pop_back() else {
+            break;
+        };
+        if let Some(cache) = cache.as_deref_mut() {
+            cache.on_pop(&rec);
+        }
     }
+}
+
+/// Append records into an already-locked buffer and apply the retention limit,
+/// updating the today-count cache on every push/pop.
+fn append_recent_syncs_core(
+    buf: &mut VecDeque<etlp_server::SyncRecord>,
+    mut cache: Option<&mut TodayCountCache>,
+    limit: usize,
+    batch: &etlp_server::SyncBatchSummary,
+) {
+    for item in batch.items.iter().rev() {
+        buf.push_front(item.clone());
+        if let Some(cache) = cache.as_deref_mut() {
+            cache.on_push(item);
+        }
+    }
+    truncate_recent_history(buf, cache, limit);
 }
 
 /// Append actionable records from `batch` into `history` (newest first) and
@@ -350,6 +425,7 @@ fn truncate_recent_history(
 ///
 /// Deliberately returns nothing: callers that need the resulting list snapshot
 /// it themselves, so appending never clones the whole buffer.
+#[cfg(test)]
 pub(crate) fn append_recent_syncs(
     history: &Mutex<VecDeque<etlp_server::SyncRecord>>,
     limit: usize,
@@ -358,10 +434,7 @@ pub(crate) fn append_recent_syncs(
     let Ok(mut buf) = history.lock() else {
         return;
     };
-    for item in batch.items.iter().rev() {
-        buf.push_front(item.clone());
-    }
-    truncate_recent_history(&mut buf, limit);
+    append_recent_syncs_core(&mut buf, None, limit, batch);
 }
 
 /// Write `body` to `path` through a sibling `.tmp` file + `sync_all` + rename so
@@ -526,7 +599,10 @@ pub(crate) fn push_recent_syncs(
     batch: &etlp_server::SyncBatchSummary,
 ) {
     let limit = state.recent_sync_limit.load(Ordering::Acquire);
-    append_recent_syncs(&state.sync_history, limit, batch);
+    if let Ok(mut buf) = state.sync_history.lock() {
+        let mut cache = state.sync_today_cache.lock().ok();
+        append_recent_syncs_core(&mut buf, cache.as_deref_mut(), limit, batch);
+    }
     if !state.persist_recent_syncs.load(Ordering::Acquire) {
         return;
     }
@@ -576,7 +652,9 @@ pub(crate) fn set_recent_sync_limit(
     let Ok(mut buf) = state.sync_history.lock() else {
         return Err("lock sync_history".to_owned());
     };
-    truncate_recent_history(&mut buf, limit);
+    let mut cache = state.sync_today_cache.lock().ok();
+    truncate_recent_history(&mut buf, cache.as_deref_mut(), limit);
+    drop(cache);
     let snapshot: Vec<etlp_server::SyncRecord> = buf.iter().cloned().collect();
     drop(buf);
     if state.persist_recent_syncs.load(Ordering::Acquire) {
@@ -642,6 +720,9 @@ pub(crate) fn load_recent_syncs_on_startup(state: &GuiState) -> usize {
         for record in records {
             buf.push_back(record);
         }
+        if let Ok(mut cache) = state.sync_today_cache.lock() {
+            cache.reset();
+        }
     }
     etlp_server::seed_next_record_id(max_id.saturating_add(1));
     info!(count, max_id, "restored recent sync history");
@@ -691,6 +772,9 @@ pub struct GuiState {
     /// Lives on `GuiState` so restarting/reloading the embedded server does not
     /// wipe history.
     pub sync_history: Arc<Mutex<VecDeque<etlp_server::SyncRecord>>>,
+    /// Incremental cache for `RecentSyncsPage::today_total`, kept in sync with
+    /// every mutation of `sync_history` (lock order: history, then cache).
+    pub(crate) sync_today_cache: Mutex<TodayCountCache>,
     /// Reusable channel sender attached to each newly created `AppState`.
     pub sync_notify_tx: Mutex<Option<etlp_server::SyncNotifySender>>,
     /// Live mirror of `[gui].persist_recent_syncs`.
@@ -785,6 +869,7 @@ impl GuiState {
                 OVERVIEW_NAV_NOT_READY,
             ),
             sync_history: Arc::new(Mutex::new(VecDeque::new())),
+            sync_today_cache: Mutex::new(TodayCountCache::default()),
             sync_notify_tx: Mutex::new(None),
             persist_recent_syncs: AtomicBool::new(initial_persist),
             recent_sync_limit: AtomicUsize::new(initial_limit),
@@ -963,32 +1048,33 @@ pub struct RecentSyncsPage {
 /// when the first page only loads the newest records.
 fn recent_syncs_page_from(
     history: &Mutex<VecDeque<etlp_server::SyncRecord>>,
+    today_cache: &Mutex<TodayCountCache>,
     offset: usize,
     limit: usize,
     cutoff: u64,
 ) -> RecentSyncsPage {
-    history
-        .lock()
-        .map(|buf| {
-            let total = buf.len();
-            let today_total =
-                buf.iter().filter(|rec| rec.timestamp_ms >= cutoff).count();
-            let records = if limit == 0 {
-                Vec::new()
-            } else {
-                buf.iter().skip(offset).take(limit).cloned().collect()
-            };
-            RecentSyncsPage {
-                total,
-                records,
-                today_total,
-            }
-        })
-        .unwrap_or(RecentSyncsPage {
+    let Ok(buf) = history.lock() else {
+        return RecentSyncsPage {
             total: 0,
             records: Vec::new(),
             today_total: 0,
-        })
+        };
+    };
+    let total = buf.len();
+    let today_total = match today_cache.lock() {
+        Ok(mut cache) => cache.count_for(&buf, cutoff),
+        Err(_) => buf.iter().filter(|rec| rec.timestamp_ms >= cutoff).count(),
+    };
+    let records = if limit == 0 {
+        Vec::new()
+    } else {
+        buf.iter().skip(offset).take(limit).cloned().collect()
+    };
+    RecentSyncsPage {
+        total,
+        records,
+        today_total,
+    }
 }
 
 /// Return a page of recent actionable sync records (newest first) from
@@ -1001,7 +1087,13 @@ pub fn get_recent_syncs_page(
     limit: usize,
     cutoff: u64,
 ) -> RecentSyncsPage {
-    recent_syncs_page_from(&state.sync_history, offset, limit, cutoff)
+    recent_syncs_page_from(
+        &state.sync_history,
+        &state.sync_today_cache,
+        offset,
+        limit,
+        cutoff,
+    )
 }
 
 /// Clear all in-memory recent sync records and remove the persisted file.
@@ -1038,6 +1130,9 @@ fn clear_recent_syncs_at(
         .lock()
         .map_err(|e| format!("lock sync_history: {e}"))?;
     buf.clear();
+    if let Ok(mut cache) = state.sync_today_cache.lock() {
+        cache.on_clear();
+    }
     Ok(())
 }
 
@@ -1603,10 +1698,7 @@ pub async fn get_config(
 ///
 /// Both fields are read together because [`LogHandle::set_rotation`] needs the
 /// full policy, while a field patch only carries the one key that changed.
-fn apply_log_rotation(state: &GuiState, cfg_dir: &std::path::Path) {
-    let Ok(config) = load_or_default_config(cfg_dir) else {
-        return;
-    };
+fn apply_log_rotation(state: &GuiState, config: &Config) {
     let rotation = etlp_logging::LogRotation::from_mb(
         config.dev.log_max_size_mb,
         config.dev.log_max_files,
@@ -1648,6 +1740,7 @@ fn config_listen_port(config: &Config) -> Result<u16, String> {
         .map_err(|e| format!("invalid listen port: {e}"))
 }
 
+#[cfg(test)]
 fn configured_listen_port(cfg_dir: &std::path::Path) -> Result<u16, String> {
     let config = load_or_default_config(cfg_dir)?;
     config_listen_port(&config)
@@ -1688,9 +1781,8 @@ async fn apply_running_port_change_locked(
     value: &serde_json::Value,
     previous_port: u16,
     next_port: u16,
+    old_config: Config,
 ) -> Result<(), String> {
-    let cfg_dir = platform::config_dir().ok_or_else(err_no_config_dir)?;
-    let old_config = load_or_default_config(&cfg_dir)?;
     let mut new_config = old_config.clone();
     new_config.server.listen_port = u32::from(next_port);
 
@@ -1716,7 +1808,20 @@ async fn apply_running_port_change_locked(
         listener,
     )?;
 
-    if let Err(e) = patch_field(path, "server", "listen_port", value) {
+    let patch_path = path.to_path_buf();
+    let patch_value = value.clone();
+    let persist_result = match tokio::task::spawn_blocking(move || {
+        patch_fields_prevalidated(
+            &patch_path,
+            &[("server", "listen_port", &patch_value)],
+        )
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(e) => Err(format!("config patch task failed: {e}")),
+    };
+    if let Err(e) = persist_result {
         error!(
             path = %path.display(),
             previous_port,
@@ -1900,6 +2005,18 @@ where
     }
 }
 
+/// Load the config on the blocking pool so file IO and TOML parsing never stall
+/// the async runtime.
+async fn load_config_blocking(cfg_dir: &Path) -> Result<Config, String> {
+    let dir = cfg_dir.to_path_buf();
+    match tokio::task::spawn_blocking(move || load_or_default_config(&dir))
+        .await
+    {
+        Ok(result) => result,
+        Err(e) => Err(format!("config load task failed: {e}")),
+    }
+}
+
 /// Patch exactly one field in the config file without rewriting the rest.
 ///
 /// `section` is the TOML table name (e.g. `"emby"`, `"dev"`, `"playlist"`).
@@ -1920,31 +2037,37 @@ pub async fn update_config_field(
         .unwrap_or_else(|| cfg_dir.join("config.toml"));
 
     let config_existed = path.exists();
-    // If the file does not exist yet, write the default template so toml_edit
-    // has a valid document to patch into. Going through the state-aware helper
-    // records the unknown-baseline sentinel before publishing, cancels any
-    // active device-auth poll for the new effective Client ID, and reconciles
-    // cached credentials even if a later validation returns early.
-    if !config_existed {
-        let (_config, cleanup) =
+    // One pre-patch load covers both validation and the previous-value reads
+    // (`listen_port`, `trakt.client_id`) instead of re-reading the file for
+    // each. If the file does not exist yet, write the default template so
+    // toml_edit has a valid document to patch into. Going through the
+    // state-aware helper records the unknown-baseline sentinel before
+    // publishing, cancels any active device-auth poll for the new effective
+    // Client ID, and reconciles cached credentials even if a later validation
+    // returns early.
+    let pre_config = if !config_existed {
+        let (config, cleanup) =
             load_or_create_config_with_state(&state, &cfg_dir).await?;
         if let Some(e) = cleanup {
             return Err(e);
         }
-    }
+        config
+    } else {
+        // Refuse to patch a config file that cannot be parsed: a typo
+        // elsewhere in the file must be reported to the user rather than
+        // silently rewritten.
+        load_config_blocking(&cfg_dir).await?
+    };
 
-    // Refuse to patch a config file that cannot be parsed: a typo elsewhere in
-    // the file must be reported to the user rather than silently rewritten.
-    load_or_default_config(&cfg_dir)?;
-
-    let next_listen_port = if is_listen_port_field(&section, &key) {
+    let is_port_field = is_listen_port_field(&section, &key);
+    let next_listen_port = if is_port_field {
         Some(requested_listen_port(&value)?)
     } else {
         None
     };
 
-    let previous_listen_port = if is_listen_port_field(&section, &key) {
-        Some(configured_listen_port(&cfg_dir)?)
+    let previous_listen_port = if is_port_field {
+        Some(config_listen_port(&pre_config)?)
     } else {
         None
     };
@@ -1962,7 +2085,7 @@ pub async fn update_config_field(
             && state.port.load(Ordering::Acquire) == previous
         {
             return apply_running_port_change_locked(
-                &state, &path, &value, previous, next,
+                &state, &path, &value, previous, next, pre_config,
             )
             .await;
         }
@@ -1972,12 +2095,27 @@ pub async fn update_config_field(
     // explicit edit/clear can cancel the active poll and drop the old token.
     let previous_custom_trakt_client_id =
         if section == "trakt" && key == "client_id" {
-            Some(configured_trakt_client_id(&cfg_dir))
+            Some(pre_config.trakt.client_id.trim().to_owned())
         } else {
             None
         };
 
-    match patch_field(&path, &section, &key, &value) {
+    let patch_path = path.clone();
+    let patch_section = section.clone();
+    let patch_key = key.clone();
+    let patch_value = value.clone();
+    let patch_result = match tokio::task::spawn_blocking(move || {
+        patch_fields_prevalidated(
+            &patch_path,
+            &[(&patch_section, &patch_key, &patch_value)],
+        )
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(e) => Err(format!("config patch task failed: {e}")),
+    };
+    match patch_result {
         Ok(()) => {
             debug!(
                 path = %path.display(),
@@ -1985,6 +2123,9 @@ pub async fn update_config_field(
                 key = %key,
                 "config field saved"
             );
+            // Re-read the persisted config once after the successful patch and
+            // reuse it for every live-apply / post-save path below.
+            let post_config = load_config_blocking(&cfg_dir).await;
             // A log-level change takes effect immediately — the logging
             // subscriber uses a reload handle, so no restart is needed.
             if section == "dev"
@@ -1997,16 +2138,18 @@ pub async fn update_config_field(
                 info!(level, "log level applied live");
             }
             // Log-rotation changes apply live too: the writer reads its budget
-            // from a shared handle, so re-read both fields and push them down.
+            // from a shared handle, so push both fields down from the config
+            // already reloaded above.
             if section == "dev"
                 && (key == "log_max_size_mb" || key == "log_max_files")
+                && let Ok(config) = &post_config
             {
-                apply_log_rotation(&state, &cfg_dir);
+                apply_log_rotation(&state, config);
             }
             if ((section == "dev" && key == "mix_log")
                 || (section == "bangumi" && key == "username")
                 || (section == "trakt" && key == "user_name"))
-                && let Ok(new_config) = load_or_default_config(&cfg_dir)
+                && let Ok(new_config) = &post_config
                 && let Ok(guard) = state.log_handle.lock()
                 && let Some(handle) = guard.as_ref()
             {
@@ -2024,7 +2167,8 @@ pub async fn update_config_field(
             // The reloaded config is authoritative (it also covers a key
             // removal that falls back to the default).
             if section == "gui" && key == "persist_recent_syncs" {
-                let enabled = load_or_default_config(&cfg_dir)
+                let enabled = post_config
+                    .as_ref()
                     .map(|cfg| cfg.gui.persist_recent_syncs)
                     .unwrap_or_else(|_| value.as_bool().unwrap_or(false));
                 apply_persist_recent_syncs_live(&state, enabled);
@@ -2034,16 +2178,17 @@ pub async fn update_config_field(
                     .as_u64()
                     .and_then(|raw| usize::try_from(raw).ok())
                     .unwrap_or(usize::MAX);
-                let limit = load_or_default_config(&cfg_dir)
+                let limit = post_config
+                    .as_ref()
                     .map(|cfg| cfg.gui.recent_sync_limit)
                     .unwrap_or(fallback);
                 apply_recent_sync_limit_live(&state, limit);
             }
-            // Re-read the persisted config after every successful patch so an
-            // external hand edit (e.g. changing `trakt.client_id`) followed by
-            // saving an unrelated UI field still reconciles the cached token.
+            // The reloaded config above is authoritative for every post-save
+            // step (Trakt reconciliation, live reload decisions, app-state
+            // refresh), so the file is parsed only once per side of the write.
             let mut cleanup_errors: Vec<String> = Vec::new();
-            match load_or_default_config(&cfg_dir) {
+            match &post_config {
                 Ok(new_config) => {
                     match trakt_post_save_action(
                         previous_custom_trakt_client_id.as_deref(),
@@ -2062,7 +2207,7 @@ pub async fn update_config_field(
                                     &state,
                                     &cfg_dir,
                                     &path,
-                                    &new_config,
+                                    new_config,
                                     token_path.as_deref(),
                                 )
                                 .await,
@@ -2070,7 +2215,7 @@ pub async fn update_config_field(
                         }
                         TraktPostSaveAction::Reconcile => {
                             if let Err(e) =
-                                reconcile_trakt_client_id(&state, &new_config)
+                                reconcile_trakt_client_id(&state, new_config)
                                     .await
                             {
                                 warn!(
@@ -2084,7 +2229,7 @@ pub async fn update_config_field(
                             // its effective ID so unrelated saves/restarts keep
                             // preserving the pre-existing token until the ID
                             // actually changes.
-                            let next = effective_trakt_client_id(&new_config);
+                            let next = effective_trakt_client_id(new_config);
                             if let Err(e) =
                                 record_trakt_unknown_baseline(&cfg_dir, &next)
                             {
@@ -2106,7 +2251,10 @@ pub async fn update_config_field(
                 }
             }
             let should_reload = if let Some(previous) = previous_listen_port {
-                let next = configured_listen_port(&cfg_dir)?;
+                let next = match &post_config {
+                    Ok(cfg) => config_listen_port(cfg)?,
+                    Err(e) => return Err(e.clone()),
+                };
                 if listen_port_changed(previous, next) {
                     true
                 } else {
@@ -2130,18 +2278,21 @@ pub async fn update_config_field(
                     .ok()
                     .and_then(|guard| guard.as_ref().cloned());
                 if let Some(app_state) = app_state {
-                    let new_config = match Config::load_file(&path) {
-                        Ok(cfg) => cfg,
-                        Err(e) => {
-                            warn!(
-                                path = %path.display(),
-                                "config reload failed; keeping existing in-memory config: {e}"
-                            );
-                            return Err(format!(
-                                "reload config {}: {e}",
-                                path.display()
-                            ));
-                        }
+                    let new_config = match &post_config {
+                        Ok(cfg) => cfg.clone(),
+                        Err(_) => match Config::load_file(&path) {
+                            Ok(cfg) => cfg,
+                            Err(e) => {
+                                warn!(
+                                    path = %path.display(),
+                                    "config reload failed; keeping existing in-memory config: {e}"
+                                );
+                                return Err(format!(
+                                    "reload config {}: {e}",
+                                    path.display()
+                                ));
+                            }
+                        },
                     };
                     let (bangumi_or_tmdb_changed, old_bgm_cache) = {
                         let mut cfg = app_state
@@ -3399,14 +3550,6 @@ fn legacy_bind_left_conflict(token_path: &Path, next: &str) -> bool {
         .is_some_and(|bound| trakt_client_id_changed(&bound, next))
 }
 
-/// Read `[trakt].client_id` (trimmed) from the config on disk; an unreadable
-/// config yields an empty string.
-fn configured_trakt_client_id(cfg_dir: &Path) -> String {
-    load_or_default_config(cfg_dir)
-        .map(|config| config.trakt.client_id.trim().to_owned())
-        .unwrap_or_default()
-}
-
 /// Delete a token file, treating an absent file as success (test helper).
 #[cfg(test)]
 fn delete_token_file_at(path: &Path) -> Result<bool, String> {
@@ -4281,7 +4424,7 @@ fn log_file_timestamp_bounds(path: &Path) -> (Option<i64>, Option<i64>) {
     let last = std::fs::metadata(path)
         .ok()
         .and_then(|m| read_lines_before(path, m.len(), 1).ok())
-        .and_then(|(_, lines)| lines.last().cloned())
+        .and_then(|(_, lines, _)| lines.last().cloned())
         .and_then(|line| parse_log_timestamp_ms(&line));
     (first, last)
 }
@@ -4297,7 +4440,7 @@ fn collect_recent_bangumi_lines(
         let Ok(len) = std::fs::metadata(path).map(|m| m.len()) else {
             continue;
         };
-        let Ok((_, lines)) =
+        let Ok((_, lines, _)) =
             read_lines_before(path, len, DIAGNOSTIC_LOG_TAIL_LINES)
         else {
             continue;
@@ -4399,7 +4542,7 @@ fn scan_log_file_window_backwards(
     };
     let mut reached_before_window = false;
     while end > 0 {
-        let Ok((start, lines)) =
+        let Ok((start, lines, _)) =
             read_lines_before(path, end, DIAGNOSTIC_LOG_TAIL_LINES)
         else {
             break;
@@ -5188,14 +5331,16 @@ fn resolve_log_path(
 
 /// Read up to `max_lines` whole lines ending at byte offset `end`, scanning the
 /// file backwards in fixed chunks so a multi-hundred-MB log is never fully
-/// loaded. Returns `(start_offset, lines)` where bytes `[start_offset, end)`
-/// exactly cover the returned lines (each line excludes its trailing `\n`).
-/// `start_offset == 0` means the file head was reached (no older lines remain).
+/// loaded. Returns `(start_offset, lines, offsets)` where bytes
+/// `[start_offset, end)` exactly cover the returned lines (each line excludes
+/// its trailing `\n`) and `offsets[i]` is the absolute byte offset in the file
+/// where `lines[i]` starts. `start_offset == 0` means the file head was reached
+/// (no older lines remain).
 fn read_lines_before(
     path: &std::path::Path,
     end: u64,
     max_lines: usize,
-) -> std::io::Result<(u64, Vec<String>)> {
+) -> std::io::Result<(u64, Vec<String>, Vec<u64>)> {
     use std::io::{Read as _, Seek as _, SeekFrom};
 
     const CHUNK: u64 = 64 * 1024;
@@ -5241,7 +5386,8 @@ fn read_lines_before(
                 .into_owned()
         })
         .collect();
-    Ok((start_offset, out))
+    let offsets: Vec<u64> = kept.iter().map(|&(o, _)| o).collect();
+    Ok((start_offset, out, offsets))
 }
 
 /// Return the newest `max_lines` lines of the log (the initial page).
@@ -5260,16 +5406,21 @@ pub async fn tail_log(
     let log_path = resolve_log_path(&state, path)?;
     if !log_path.exists() {
         return Ok(serde_json::json!({
-            "lines": [], "start_bytes": 0u64, "next_bytes": 0u64,
+            "lines": [],
+            "offsets": [],
+            "start_bytes": 0u64,
+            "next_bytes": 0u64,
         }));
     }
     let len = std::fs::metadata(&log_path)
         .map_err(|e| format!("stat log file: {e}"))?
         .len();
-    let (start_bytes, lines) = read_lines_before(&log_path, len, max_lines)
-        .map_err(|e| format!("read log file: {e}"))?;
+    let (start_bytes, lines, offsets) =
+        read_lines_before(&log_path, len, max_lines)
+            .map_err(|e| format!("read log file: {e}"))?;
     Ok(serde_json::json!({
         "lines": lines,
+        "offsets": offsets,
         "start_bytes": start_bytes,
         "next_bytes": len,
     }))
@@ -5288,13 +5439,18 @@ pub async fn read_log_before(
 ) -> Result<serde_json::Value, String> {
     let log_path = resolve_log_path(&state, path)?;
     if !log_path.exists() || before_bytes == 0 {
-        return Ok(serde_json::json!({ "lines": [], "start_bytes": 0u64 }));
+        return Ok(serde_json::json!({
+            "lines": [],
+            "offsets": [],
+            "start_bytes": 0u64,
+        }));
     }
-    let (start_bytes, lines) =
+    let (start_bytes, lines, offsets) =
         read_lines_before(&log_path, before_bytes, max_lines)
             .map_err(|e| format!("read log file: {e}"))?;
     Ok(serde_json::json!({
         "lines": lines,
+        "offsets": offsets,
         "start_bytes": start_bytes,
     }))
 }
@@ -5305,13 +5461,13 @@ pub async fn read_log_before(
 fn read_log_lines_since(
     log_path: &Path,
     since_bytes: u64,
-) -> Result<(Vec<String>, u64), String> {
+) -> Result<(Vec<String>, Vec<u64>, u64), String> {
     use std::io::{Read as _, Seek as _, SeekFrom};
 
     let len = match std::fs::metadata(log_path) {
         Ok(meta) => meta.len(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok((Vec::new(), 0));
+            return Ok((Vec::new(), Vec::new(), 0));
         }
         Err(e) => return Err(format!("stat log file: {e}")),
     };
@@ -5319,13 +5475,13 @@ fn read_log_lines_since(
     // Truncation/rotation guard: if the file shrank below our cursor, restart.
     let from = if since_bytes > len { 0 } else { since_bytes };
     if from >= len {
-        return Ok((Vec::new(), len));
+        return Ok((Vec::new(), Vec::new(), len));
     }
 
     let mut file = match std::fs::File::open(log_path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok((Vec::new(), 0));
+            return Ok((Vec::new(), Vec::new(), 0));
         }
         Err(e) => return Err(format!("open log file: {e}")),
     };
@@ -5339,7 +5495,7 @@ fn read_log_lines_since(
         since_bytes
     };
     if from >= actual_len {
-        return Ok((Vec::new(), actual_len));
+        return Ok((Vec::new(), Vec::new(), actual_len));
     }
 
     file.seek(SeekFrom::Start(from))
@@ -5348,9 +5504,27 @@ fn read_log_lines_since(
     file.read_to_end(&mut buf)
         .map_err(|e| format!("read log file: {e}"))?;
 
-    let text = String::from_utf8_lossy(&buf);
-    let lines = text.lines().map(str::to_owned).collect();
-    Ok((lines, actual_len))
+    // Split raw bytes (not the lossy-decoded string) so offsets stay exact even
+    // with CRLF endings or multi-byte UTF-8 sequences.
+    let mut lines = Vec::new();
+    let mut offsets = Vec::new();
+    let mut line_start = 0usize;
+    for (i, &b) in buf.iter().enumerate() {
+        if b == b'\n' {
+            let seg = &buf[line_start..i];
+            let seg = seg.strip_suffix(b"\r").unwrap_or(seg);
+            lines.push(String::from_utf8_lossy(seg).into_owned());
+            offsets.push(from + line_start as u64);
+            line_start = i + 1;
+        }
+    }
+    if line_start < buf.len() {
+        let seg = &buf[line_start..];
+        let seg = seg.strip_suffix(b"\r").unwrap_or(seg);
+        lines.push(String::from_utf8_lossy(seg).into_owned());
+        offsets.push(from + line_start as u64);
+    }
+    Ok((lines, offsets, actual_len))
 }
 
 /// Live-tail: return only the bytes appended since `since_bytes`.
@@ -5364,10 +5538,12 @@ pub async fn get_log_lines(
     path: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let log_path = resolve_log_path(&state, path)?;
-    let (lines, next_bytes) = read_log_lines_since(&log_path, since_bytes)?;
+    let (lines, offsets, next_bytes) =
+        read_log_lines_since(&log_path, since_bytes)?;
 
     Ok(serde_json::json!({
         "lines": lines,
+        "offsets": offsets,
         "next_bytes": next_bytes,
     }))
 }
@@ -5593,16 +5769,120 @@ fn dir_size(dir: &std::path::Path, exclude: Option<&std::path::Path>) -> u64 {
 /// Total clearable cache size: the log files plus everything under `cache/`.
 #[tauri::command]
 pub async fn get_cache_size(state: State<'_, GuiState>) -> Result<u64, String> {
-    let mut total: u64 = cache_log_paths(&state)?
-        .iter()
-        .filter_map(|p| std::fs::metadata(p).ok())
-        .map(|m| m.len())
-        .sum();
-    if let Some(cache) = platform::cache_dir() {
-        // Config backups are not cache — never count them.
-        total += dir_size(&cache, platform::backup_dir().as_deref());
+    let logs = cache_log_paths(&state)?;
+    let cache = platform::cache_dir();
+    let backup = platform::backup_dir();
+    tokio::task::spawn_blocking(move || {
+        let mut total: u64 = logs
+            .iter()
+            .filter_map(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .sum();
+        if let Some(cache) = cache {
+            // Config backups are not cache — never count them.
+            total += dir_size(&cache, backup.as_deref());
+        }
+        total
+    })
+    .await
+    .map_err(|e| format!("cache size task failed: {e}"))
+}
+
+/// Delete every entry under `cache` (preserving `backup`) while summing the
+/// bytes freed in the same pass. Returns `(freed, errors)`.
+fn clear_cache_tree(cache: &Path, backup: Option<&Path>) -> (u64, Vec<String>) {
+    let mut freed = 0u64;
+    let mut errors = Vec::new();
+    let Ok(entries) = std::fs::read_dir(cache) else {
+        return (0, errors);
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if backup.is_some_and(|ex| path == ex) {
+            continue;
+        }
+        let is_dir = entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false);
+        if is_dir {
+            let mut dir_freed = 0u64;
+            match remove_dir_tree(&path, backup, &mut dir_freed) {
+                Ok(()) => match std::fs::remove_dir(&path) {
+                    Ok(()) => freed += dir_freed,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::PermissionDenied =>
+                    {
+                        match crate::elevated_fs::remove_dir_all(&path) {
+                            Ok(()) => freed += dir_freed,
+                            Err(elevated_err) => errors.push(format!(
+                                "{}: {e}; elevated: {elevated_err}",
+                                path.display()
+                            )),
+                        }
+                    }
+                    Err(e) => errors.push(format!("{}: {e}", path.display())),
+                },
+                Err(e) => {
+                    if e.kind() == std::io::ErrorKind::PermissionDenied {
+                        let remaining = dir_size(&path, backup);
+                        match crate::elevated_fs::remove_dir_all(&path) {
+                            Ok(()) => freed += dir_freed + remaining,
+                            Err(elevated_err) => errors.push(format!(
+                                "{}: {e}; elevated: {elevated_err}",
+                                path.display()
+                            )),
+                        }
+                    } else {
+                        errors.push(format!("{}: {e}", path.display()));
+                    }
+                }
+            }
+        } else {
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            match std::fs::remove_file(&path) {
+                Ok(()) => freed += size,
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                    match crate::elevated_fs::remove_file(&path) {
+                        Ok(()) => freed += size,
+                        Err(elevated_err) => errors.push(format!(
+                            "{}: {e}; elevated: {elevated_err}",
+                            path.display()
+                        )),
+                    }
+                }
+                Err(e) => errors.push(format!("{}: {e}", path.display())),
+            }
+        }
     }
-    Ok(total)
+    (freed, errors)
+}
+
+/// Recursively delete the contents of `dir`, summing deleted file bytes as it
+/// goes. The directory itself is left for the caller to remove.
+fn remove_dir_tree(
+    dir: &Path,
+    backup: Option<&Path>,
+    freed: &mut u64,
+) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if backup.is_some_and(|ex| path == ex) {
+            continue;
+        }
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            remove_dir_tree(&path, backup, freed)?;
+            std::fs::remove_dir(&path)?;
+        } else {
+            let size = if file_type.is_file() {
+                entry.metadata().map(|m| m.len()).unwrap_or(0)
+            } else {
+                0
+            };
+            std::fs::remove_file(&path)?;
+            *freed += size;
+        }
+    }
+    Ok(())
 }
 
 /// Clear the cache: truncate the log files and delete everything under `cache/`.
@@ -5652,40 +5932,19 @@ pub async fn clear_cache(state: State<'_, GuiState>) -> Result<u64, String> {
         // Clear the cache tree entry-by-entry, preserving config backups: they
         // are not cache and must survive a cache clear (they live under
         // `backup/`, but skip the dir explicitly so the guarantee holds even if
-        // that ever moves under `cache/`).
+        // that ever moves under `cache/`). Size is accumulated during the
+        // single removal pass instead of a separate pre-delete scan.
         let backup = platform::backup_dir();
-        freed += dir_size(&cache, backup.as_deref());
-        if let Ok(entries) = std::fs::read_dir(&cache) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if backup.as_deref().is_some_and(|ex| path == ex) {
-                    continue;
-                }
-                let is_dir =
-                    entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false);
-                let res = if is_dir {
-                    std::fs::remove_dir_all(&path)
-                } else {
-                    std::fs::remove_file(&path)
-                };
-                if let Err(e) = res {
-                    if e.kind() != std::io::ErrorKind::PermissionDenied {
-                        errors.push(format!("{}: {e}", path.display()));
-                        continue;
-                    }
-                    let elevated = if is_dir {
-                        crate::elevated_fs::remove_dir_all(&path)
-                    } else {
-                        crate::elevated_fs::remove_file(&path)
-                    };
-                    if let Err(elevated_err) = elevated {
-                        errors.push(format!(
-                            "{}: {e}; elevated: {elevated_err}",
-                            path.display()
-                        ));
-                    }
-                }
+        match tokio::task::spawn_blocking(move || {
+            clear_cache_tree(&cache, backup.as_deref())
+        })
+        .await
+        {
+            Ok((delta, tree_errors)) => {
+                freed += delta;
+                errors.extend(tree_errors);
             }
+            Err(e) => errors.push(format!("clear cache task failed: {e}")),
         }
     }
     if errors.is_empty() {
@@ -5902,6 +6161,11 @@ pub struct UpdateProgress {
     /// Total units; `0` when the size is unknown (renders as indeterminate).
     pub total: u64,
 }
+
+/// Minimum gap between progress event frames for the download and extract
+/// phases, so a fast transfer/archive cannot flood the event channel.
+const UPDATE_PROGRESS_INTERVAL: std::time::Duration =
+    std::time::Duration::from_millis(120);
 
 /// Broadcast a single [`UpdateProgress`] frame; emit failures are non-fatal.
 fn emit_update_progress(
@@ -7305,9 +7569,6 @@ where
     use sha2::{Digest as _, Sha256};
     use tokio::io::AsyncWriteExt as _;
 
-    const PROGRESS_INTERVAL: std::time::Duration =
-        std::time::Duration::from_millis(120);
-
     let mut resp = client
         .get(url)
         .send()
@@ -7352,7 +7613,7 @@ where
             .map_err(|e| format!("write downloaded file: {e}"))?;
         hasher.update(&chunk);
         received += chunk.len() as u64;
-        if last_emit.elapsed() >= PROGRESS_INTERVAL {
+        if last_emit.elapsed() >= UPDATE_PROGRESS_INTERVAL {
             on_progress(received, total);
             last_emit = std::time::Instant::now();
         }
@@ -7432,6 +7693,7 @@ fn extract_zip(
 
     let entry_count = archive.len();
     emit_update_progress(app, "extract", 0, entry_count as u64);
+    let mut last_emit = std::time::Instant::now();
     for i in 0..entry_count {
         let mut entry = archive
             .by_index(i)
@@ -7462,12 +7724,15 @@ fn extract_zip(
             std::io::Write::write_all(&mut out, &buf)
                 .map_err(|e| format!("write {}: {e}", entry_path.display()))?;
         }
-        emit_update_progress(
-            app,
-            "extract",
-            (i + 1) as u64,
-            entry_count as u64,
-        );
+        // Throttle per-entry progress like the download phase, while always
+        // emitting the final frame so the bar settles at 100%.
+        let done = (i + 1) as u64;
+        if i + 1 == entry_count
+            || last_emit.elapsed() >= UPDATE_PROGRESS_INTERVAL
+        {
+            emit_update_progress(app, "extract", done, entry_count as u64);
+            last_emit = std::time::Instant::now();
+        }
     }
     Ok(())
 }
@@ -8907,19 +9172,23 @@ mod tests {
     fn tail_returns_last_n_lines() {
         let f = write_tmp("a\nb\nc\nd\ne\n");
         let len = f.path().metadata().unwrap().len();
-        let (start, lines) = read_lines_before(f.path(), len, 2).unwrap();
+        let (start, lines, offsets) =
+            read_lines_before(f.path(), len, 2).unwrap();
         assert_eq!(lines, vec!["d".to_owned(), "e".to_owned()]);
         // "d\n" begins at byte 6 ("a\nb\nc\n" == 6 bytes).
         assert_eq!(start, 6);
+        assert_eq!(offsets, vec![6, 8]);
     }
 
     #[test]
     fn tail_clamps_to_available_lines() {
         let f = write_tmp("only\ntwo\n");
         let len = f.path().metadata().unwrap().len();
-        let (start, lines) = read_lines_before(f.path(), len, 10).unwrap();
+        let (start, lines, offsets) =
+            read_lines_before(f.path(), len, 10).unwrap();
         assert_eq!(lines, vec!["only".to_owned(), "two".to_owned()]);
         assert_eq!(start, 0); // file head reached
+        assert_eq!(offsets, vec![0, 5]);
     }
 
     #[test]
@@ -8927,20 +9196,34 @@ mod tests {
         let f = write_tmp("a\nb\nc\nd\ne\n");
         let len = f.path().metadata().unwrap().len();
         // First page: last 2 lines, starting at byte 6.
-        let (start, _) = read_lines_before(f.path(), len, 2).unwrap();
+        let (start, _, _) = read_lines_before(f.path(), len, 2).unwrap();
         // Older page ending just before byte 6.
-        let (older_start, older) =
+        let (older_start, older, older_offsets) =
             read_lines_before(f.path(), start, 2).unwrap();
         assert_eq!(older, vec!["b".to_owned(), "c".to_owned()]);
         assert_eq!(older_start, 2); // "b\n" begins at byte 2
+        assert_eq!(older_offsets, vec![2, 4]);
     }
 
     #[test]
     fn crlf_endings_are_trimmed() {
         let f = write_tmp("x\r\ny\r\n");
         let len = f.path().metadata().unwrap().len();
-        let (_, lines) = read_lines_before(f.path(), len, 5).unwrap();
+        let (_, lines, offsets) = read_lines_before(f.path(), len, 5).unwrap();
         assert_eq!(lines, vec!["x".to_owned(), "y".to_owned()]);
+        assert_eq!(offsets, vec![0, 3]);
+    }
+
+    #[test]
+    fn multibyte_utf8_offsets_are_exact() {
+        let f = write_tmp("中文\n日本語\n");
+        let len = f.path().metadata().unwrap().len();
+        let (start, lines, offsets) =
+            read_lines_before(f.path(), len, 5).unwrap();
+        assert_eq!(lines, vec!["中文".to_owned(), "日本語".to_owned()]);
+        assert_eq!(start, 0);
+        // "中文" = 6 bytes + '\n' = 7; "日本語" = 9 bytes.
+        assert_eq!(offsets, vec![0, 7]);
     }
 
     #[test]
@@ -8948,32 +9231,41 @@ mod tests {
         use crate::commands::read_log_lines_since;
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("missing.log");
-        assert_eq!(read_log_lines_since(&missing, 42).unwrap(), (vec![], 0));
+        assert_eq!(
+            read_log_lines_since(&missing, 42).unwrap(),
+            (vec![], vec![], 0)
+        );
 
         let path = dir.path().join("app.log");
         std::fs::write(&path, "line1\nline2\n").unwrap();
         let len1 = std::fs::metadata(&path).unwrap().len();
         // Idle: same offset returns empty and preserves offset.
-        assert_eq!(read_log_lines_since(&path, len1).unwrap(), (vec![], len1));
+        assert_eq!(
+            read_log_lines_since(&path, len1).unwrap(),
+            (vec![], vec![], len1)
+        );
 
         // Append: reads only the newly appended bytes.
         std::fs::write(&path, "line1\nline2\nline3\n").unwrap();
         let len2 = std::fs::metadata(&path).unwrap().len();
         assert_eq!(
             read_log_lines_since(&path, len1).unwrap(),
-            (vec!["line3".to_owned()], len2)
+            (vec!["line3".to_owned()], vec![len1], len2)
         );
 
         // Truncated to zero: wraps cursor back to 0.
         std::fs::write(&path, "").unwrap();
-        assert_eq!(read_log_lines_since(&path, len2).unwrap(), (vec![], 0));
+        assert_eq!(
+            read_log_lines_since(&path, len2).unwrap(),
+            (vec![], vec![], 0)
+        );
 
         // Rotated / shrunk to smaller non-empty file: reads from head.
         std::fs::write(&path, "new\n").unwrap();
         let len3 = std::fs::metadata(&path).unwrap().len();
         assert_eq!(
             read_log_lines_since(&path, len2).unwrap(),
-            (vec!["new".to_owned()], len3)
+            (vec!["new".to_owned()], vec![0], len3)
         );
     }
 
@@ -11478,14 +11770,25 @@ mod tests {
                 buf.push_back(simple_record(id));
             }
         }
-        let page =
-            super::recent_syncs_page_from(&history, 1, 1, 1_700_000_000_002);
+        let cache = std::sync::Mutex::new(super::TodayCountCache::default());
+        let page = super::recent_syncs_page_from(
+            &history,
+            &cache,
+            1,
+            1,
+            1_700_000_000_002,
+        );
         assert_eq!(page.total, 3);
         assert_eq!(page.today_total, 2);
         assert_eq!(page.records.len(), 1);
         assert_eq!(page.records.first().map(|r| r.id), Some(2));
-        let empty =
-            super::recent_syncs_page_from(&history, 0, 0, 1_700_000_000_000);
+        let empty = super::recent_syncs_page_from(
+            &history,
+            &cache,
+            0,
+            0,
+            1_700_000_000_000,
+        );
         assert_eq!(empty.total, 3);
         assert_eq!(empty.today_total, 3);
         assert!(empty.records.is_empty());

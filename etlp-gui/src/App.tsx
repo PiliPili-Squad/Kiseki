@@ -1,5 +1,7 @@
 import {
+    lazy,
     memo,
+    Suspense,
     useState,
     useEffect,
     useCallback,
@@ -10,7 +12,9 @@ import {
     type ReactElement,
 } from "react";
 import { usePlatform } from "./hooks/usePlatform";
-import { useDocumentVisible } from "./hooks/useDocumentVisible";
+import { useWindowActivity } from "./hooks/useWindowActivity";
+import { publishServerUptime, useServerUptime } from "./hooks/useServerUptime";
+import { useUiActivityReporter } from "./hooks/useUiActivityReporter";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -23,7 +27,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { KisekiLiveLogo, KisekiStaticLogo, type LogoAnim } from "./components/KisekiLogo";
 import { BangumiIcon, TraktIcon } from "./components/PlatformIcons";
 import { TooltipLayer } from "./components/TooltipLayer";
-import Onboarding, { type OnboardingResult } from "./components/Onboarding";
+import type { OnboardingResult } from "./components/Onboarding";
 import {
     type DisplaySettings,
     loadDisplay,
@@ -33,8 +37,7 @@ import {
     resolveThemeMode,
 } from "./display";
 import Overview, { HOME_CURTAIN_KEY } from "./pages/Overview";
-import Settings, { type SectionTab } from "./pages/Settings";
-import Logs from "./pages/Logs";
+import type { SectionTab } from "./pages/Settings";
 import { formatUptimeWithSeconds } from "./uptime";
 import { mapUpdateError } from "./updateHelpers";
 import {
@@ -57,6 +60,24 @@ import {
     isSyncCoachmarkVisible,
     type CoachmarkPosition,
 } from "./syncCoachmark";
+
+// Non-first-screen heavy pages load on demand; lazy module instances stay
+// cached after first visit so repeat navigation is instant.
+const Settings = lazy(() => import("./pages/Settings"));
+const Logs = lazy(() => import("./pages/Logs"));
+const Onboarding = lazy(() => import("./components/Onboarding"));
+
+/** Transparent placeholder shown while a lazy view chunk loads. */
+function ViewSuspenseFallback() {
+    return (
+        <div
+            className="view-loading"
+            aria-busy="true"
+            aria-hidden="true"
+            style={{ minHeight: "50vh" }}
+        />
+    );
+}
 
 export type { ThemeMode, LangMode, DisplaySettings } from "./display";
 export type { SectionId } from "./navState";
@@ -628,46 +649,22 @@ function isVersionNewer(a: string, b: string): boolean {
 /**
  * Optional topbar service readout (`127.0.0.1:{port} · {uptime}`).
  *
- * Owns its own 1-second ticker so the per-second update re-renders this leaf
- * only — never `AppInner` or the always-mounted `<Logs>` buffer. The ticker
- * runs only while the service is running and the readout is actually visible
- * (window shown + `showTopbarStatus` enabled); otherwise it stays idle and
- * falls back to the authoritative value from the 5s status poll.
+ * Subscribes to the lightweight uptime store and owns a 1-second ticker so
+ * only this leaf re-renders — never `AppInner`. The ticker runs only while the
+ * readout is actually visible (window shown + `showTopbarStatus` enabled).
  */
 const TopbarStatus = memo(function TopbarStatus({
     running,
     port,
-    uptimeSecs,
     visible,
 }: {
     running: boolean;
     port: number;
-    /** Authoritative seconds-since-start from the backend, or null when stopped. */
-    uptimeSecs: number | null;
     /** Whether the readout can be seen at all (window shown + pref enabled). */
     visible: boolean;
 }) {
     const t = useI18n();
-    const [uptime, setUptime] = useState(uptimeSecs ?? 0);
-
-    useEffect(() => {
-        if (!running || uptimeSecs == null) {
-            const reset = setTimeout(() => setUptime(0), 0);
-            return () => clearTimeout(reset);
-        }
-        // Anchor to the backend value and re-anchor on every poll refresh so
-        // wall-clock drift cannot accumulate.
-        const anchoredAt = Date.now();
-        const sync = setTimeout(() => setUptime(uptimeSecs), 0);
-        if (!visible) return () => clearTimeout(sync);
-        const iv = setInterval(() => {
-            setUptime(uptimeSecs + Math.floor((Date.now() - anchoredAt) / 1000));
-        }, 1000);
-        return () => {
-            clearTimeout(sync);
-            clearInterval(iv);
-        };
-    }, [running, uptimeSecs, visible]);
+    const uptime = useServerUptime(visible);
 
     const addr = `127.0.0.1:${port}`;
     return (
@@ -685,40 +682,21 @@ const TopbarStatus = memo(function TopbarStatus({
 /**
  * Bottom sidebar two-column status readout (`LISTEN /:port` on the left,
  * `UPTIME` + live seconds on the right). Keeps its layout height even while
- * offline or collapsed so the sidebar never shifts vertically; owns its own
- * 1-second ticker so AppInner and the kept-mounted Logs buffer never re-render
- * on a second tick.
+ * offline or collapsed so the sidebar never shifts vertically; subscribes to
+ * the lightweight uptime store with its own 1-second ticker so `AppInner`
+ * never re-renders on a second tick.
  */
 const SidebarFoot = memo(function SidebarFoot({
     running,
     port,
-    uptimeSecs,
     visible,
 }: {
     running: boolean;
     port: number;
-    uptimeSecs: number | null;
     /** Whether the footer is visible (expanded + window visible). */
     visible: boolean;
 }) {
-    const [uptime, setUptime] = useState(uptimeSecs ?? 0);
-
-    useEffect(() => {
-        if (!running || uptimeSecs == null) {
-            const reset = setTimeout(() => setUptime(0), 0);
-            return () => clearTimeout(reset);
-        }
-        if (!visible) return;
-        const anchoredAt = Date.now();
-        const sync = setTimeout(() => setUptime(uptimeSecs), 0);
-        const iv = setInterval(() => {
-            setUptime(uptimeSecs + Math.floor((Date.now() - anchoredAt) / 1000));
-        }, 1000);
-        return () => {
-            clearTimeout(sync);
-            clearInterval(iv);
-        };
-    }, [running, uptimeSecs, visible]);
+    const uptime = useServerUptime(visible);
 
     const info = deriveSidebarFootDisplay(running, port, uptime);
     return (
@@ -758,7 +736,11 @@ interface AppInnerProps {
 function AppInner({ display, onDisplayChange }: AppInnerProps) {
     const t = useI18n();
     const platform = usePlatform();
-    const documentVisible = useDocumentVisible();
+    const {
+        focused: windowFocused,
+        minimized: windowMinimized,
+        documentVisible,
+    } = useWindowActivity();
     const initialNav = useMemo(() => loadNavState(), []);
     const [section, setSection] = useState<SectionId>(initialNav.section);
     const [subs, setSubs] = useState<Record<string, string>>(initialNav.subs);
@@ -786,8 +768,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     const [updateInstallErr, setUpdateInstallErr] = useState<string | null>(null);
     const installToastedRef = useRef(false);
     const downloadingUpdateRef = useRef(false);
-    const [windowFocused, setWindowFocused] = useState(true);
-    const [windowMinimized, setWindowMinimized] = useState(false);
+    const [curtainOpen, setCurtainOpen] = useState(false);
     const [reducedMotion, setReducedMotion] = useState(() => prefersReducedMotion());
     const toastIdRef = useRef(0);
     const brandName = t("app_name");
@@ -817,6 +798,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     });
     const [serverBusy, setServerBusy] = useState(false);
     const statusLoadedRef = useRef(false);
+    const statusInFlightRef = useRef(false);
     const prevRunningRef = useRef<boolean | null>(null);
     const [logoAnim, setLogoAnim] = useState<LogoAnim>("none");
     const [logoAnimKey, setLogoAnimKey] = useState(0);
@@ -852,39 +834,56 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     }, []);
 
     const refreshStatus = useCallback(async () => {
+        if (statusInFlightRef.current) return;
+        statusInFlightRef.current = true;
         try {
             const s = await invoke<ServerStatus>("get_server_status");
             if (!statusLoadedRef.current) {
                 prevRunningRef.current = s.running;
                 statusLoadedRef.current = true;
             }
-            // Keep the previous object identity when nothing changed so an
-            // idle service does not trigger a re-render on every poll.
+            // Uptime ticks live in the lightweight store; only running/port
+            // changes update App state (avoiding an AppInner re-render every
+            // 5s poll just because the uptime counter advanced).
+            publishServerUptime(s.running, s.uptime_secs);
             setStatus((prev) =>
-                prev.running === s.running &&
-                prev.port === s.port &&
-                prev.uptime_secs === s.uptime_secs
+                prev.running === s.running && prev.port === s.port
                     ? prev
-                    : s,
+                    : {
+                          running: s.running,
+                          port: s.port,
+                          uptime_secs: s.uptime_secs,
+                      },
             );
         } catch {
             /* ignore: service status is best-effort */
+        } finally {
+            statusInFlightRef.current = false;
         }
     }, []);
 
+    // Graded status polling: focused = 5s, unfocused-but-visible = 20s,
+    // minimized/hidden = paused. Regaining visibility/focus restarts the
+    // effect and triggers an immediate refresh round.
     useEffect(() => {
-        if (!documentVisible) return;
+        if (!documentVisible || windowMinimized) return;
+        const intervalMs = windowFocused ? 5000 : 20000;
         const init = setTimeout(() => void refreshStatus(), 0);
-        const iv = setInterval(() => void refreshStatus(), 5000);
+        const iv = setInterval(() => void refreshStatus(), intervalMs);
         return () => {
             clearTimeout(init);
             clearInterval(iv);
         };
-    }, [refreshStatus, documentVisible]);
+    }, [refreshStatus, documentVisible, windowMinimized, windowFocused]);
 
-    // The live per-second uptime lives inside `<TopbarStatus>` (and in the
-    // Overview empty state), so `AppInner` and the kept-mounted `<Logs>` panel
-    // never re-render on a 1s tick.
+    // The live per-second uptime lives inside the lightweight uptime store,
+    // subscribed to by `<TopbarStatus>`, `<SidebarFoot>` and the Overview
+    // uptime strip, so `AppInner` never re-renders on a 1s tick or 5s poll.
+    const dialPaused =
+        staticMotion ||
+        windowMinimized ||
+        !documentVisible ||
+        ((display.pauseDialOnBlur ?? true) && !windowFocused);
 
     // Cold-start anti-flash guard: the first backend status load establishes
     // the baseline (no animation), only a subsequent user-driven change plays
@@ -1035,9 +1034,11 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         try {
             if (status.running) {
                 await invoke("stop_server");
+                publishServerUptime(false, null);
                 setStatus((s) => ({ ...s, running: false, uptime_secs: null }));
             } else {
                 const port = await invoke<number>("start_server");
+                publishServerUptime(true, 0);
                 setStatus({ running: true, port, uptime_secs: 0 });
             }
         } catch (e) {
@@ -1242,62 +1243,6 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     useEffect(() => {
         document.body.className = platform !== "unknown" ? `platform-${platform}` : "";
     }, [platform]);
-
-    useEffect(() => {
-        const win = getCurrentWindow();
-        let cancelled = false;
-        let unlistenFocus: (() => void) | undefined;
-        let unlistenResize: (() => void) | undefined;
-
-        win.isFocused()
-            .then((focused) => {
-                if (!cancelled) setWindowFocused(focused);
-            })
-            .catch(() => {});
-
-        win.isMinimized()
-            .then((minimized) => {
-                if (!cancelled) setWindowMinimized(minimized);
-            })
-            .catch(() => {});
-
-        win.onFocusChanged(({ payload }) => {
-            setWindowFocused(payload);
-        })
-            .then((fn) => {
-                if (cancelled) fn();
-                else unlistenFocus = fn;
-            })
-            .catch(() => {});
-
-        // Windows WebView2 can leave `document.hidden` unreliable on minimize;
-        // mirror native resize/zero-size + `isMinimized()` so the dial always
-        // stops rotating when minimized regardless of `pauseDialOnBlur`.
-        win.onResized(({ payload }) => {
-            if (payload.width === 0 || payload.height === 0) {
-                setWindowMinimized(true);
-                return;
-            }
-            win.isMinimized()
-                .then((minimized) => {
-                    if (!cancelled) setWindowMinimized(minimized);
-                })
-                .catch(() => {
-                    if (!cancelled) setWindowMinimized(false);
-                });
-        })
-            .then((fn) => {
-                if (cancelled) fn();
-                else unlistenResize = fn;
-            })
-            .catch(() => {});
-
-        return () => {
-            cancelled = true;
-            unlistenFocus?.();
-            unlistenResize?.();
-        };
-    }, []);
 
     useEffect(() => {
         let cancelled = false;
@@ -1750,11 +1695,88 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         </div>
     ) : null;
 
-    const dialPaused =
-        staticMotion ||
-        windowMinimized ||
-        !documentVisible ||
-        ((display.pauseDialOnBlur ?? true) && !windowFocused);
+    const dialSpinning =
+        section === "overview" &&
+        status.running &&
+        !staticMotion &&
+        documentVisible &&
+        !dialPaused &&
+        !curtainOpen;
+    const updateInProgress = downloadingUpdate || updateProgress?.phase === "install";
+    const reportLogActivity = useUiActivityReporter({
+        visible: documentVisible,
+        focused: windowFocused,
+        minimized: windowMinimized,
+        interfaceActive: dialSpinning || updateInProgress,
+    });
+
+    // The curtain open/closed state lives in Overview; mirror it from the
+    // facade stage so the dial-spinning activity signal stays accurate.
+    useEffect(() => {
+        if (section !== "overview") {
+            setCurtainOpen(false);
+            return;
+        }
+        const root = viewportRef.current;
+        if (!root) return;
+        const readCurtain = () => {
+            const stage = root.querySelector(".ov-stage");
+            setCurtainOpen(Boolean(stage?.classList.contains("is-open")));
+        };
+        readCurtain();
+        if (typeof MutationObserver === "undefined") return;
+        const obs = new MutationObserver((records) => {
+            let relevant = false;
+            for (const record of records) {
+                if (
+                    record.type === "attributes" &&
+                    record.target instanceof Element &&
+                    record.target.classList.contains("ov-stage")
+                ) {
+                    relevant = true;
+                    break;
+                }
+                if (record.type === "childList") {
+                    for (const node of record.addedNodes) {
+                        if (
+                            node instanceof Element &&
+                            (node.classList.contains("ov-stage") ||
+                                node.querySelector(".ov-stage") !== null)
+                        ) {
+                            relevant = true;
+                            break;
+                        }
+                    }
+                }
+                if (relevant) break;
+            }
+            if (relevant) readCurtain();
+        });
+        obs.observe(root, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["class"],
+        });
+        return () => obs.disconnect();
+    }, [section]);
+
+    // Appending log lines keeps the host out of idle-low-memory for 2s.
+    useEffect(() => {
+        if (!showLogsViewer) return;
+        const root = viewportRef.current;
+        if (!root || typeof MutationObserver === "undefined") return;
+        const obs = new MutationObserver((records) => {
+            for (const record of records) {
+                if (record.type === "childList" && record.addedNodes.length > 0) {
+                    reportLogActivity();
+                    return;
+                }
+            }
+        });
+        obs.observe(root, { childList: true, subtree: true });
+        return () => obs.disconnect();
+    }, [showLogsViewer, reportLogActivity]);
 
     return (
         <div className={appClass} data-hidden={!documentVisible}>
@@ -1799,7 +1821,6 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                         <TopbarStatus
                             running={status.running}
                             port={status.port}
-                            uptimeSecs={status.uptime_secs}
                             visible={documentVisible && Boolean(display.showTopbarStatus)}
                         />
 
@@ -1918,7 +1939,6 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                     <SidebarFoot
                         running={status.running}
                         port={status.port}
-                        uptimeSecs={status.uptime_secs}
                         visible={documentVisible && !sidebarCollapsed}
                     />
                 </aside>
@@ -1998,37 +2018,46 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                             </div>
 
                             {settingsLeaf ? (
-                                <Settings
-                                    section={settingsLeaf}
-                                    addToast={addToast}
-                                    display={display}
-                                    onDisplayChange={onDisplayChange}
-                                    onAbout={() => setShowAbout(true)}
-                                    onOpenOnboarding={() => setOnboardingMode("reopen")}
-                                    updateInstall={updateInstall}
-                                    pendingMappingJump={mappingJump}
-                                    onConsumeMappingJump={handleConsumeMappingJump}
-                                    pendingSyncNotifyJump={syncNotifyJump}
-                                    onConsumeSyncNotifyJump={handleConsumeSyncNotifyJump}
-                                    staticMotion={staticMotion}
-                                    configRev={configRev}
-                                />
+                                <Suspense fallback={<ViewSuspenseFallback />}>
+                                    <Settings
+                                        section={settingsLeaf}
+                                        addToast={addToast}
+                                        display={display}
+                                        onDisplayChange={onDisplayChange}
+                                        onAbout={() => setShowAbout(true)}
+                                        onOpenOnboarding={() =>
+                                            setOnboardingMode("reopen")
+                                        }
+                                        updateInstall={updateInstall}
+                                        pendingMappingJump={mappingJump}
+                                        onConsumeMappingJump={handleConsumeMappingJump}
+                                        pendingSyncNotifyJump={syncNotifyJump}
+                                        onConsumeSyncNotifyJump={
+                                            handleConsumeSyncNotifyJump
+                                        }
+                                        staticMotion={staticMotion}
+                                        configRev={configRev}
+                                    />
+                                </Suspense>
                             ) : null}
                         </>
                     )}
 
-                    {/* Logs stays mounted so its buffer survives tab switches;
-                        polling pauses while hidden via the `active` prop. */}
-                    <div style={{ display: showLogsViewer ? "contents" : "none" }}>
-                        <Logs
-                            active={showLogsViewer}
-                            source={subs.logs === "mpv" ? "mpv" : "app"}
-                            onSourceChange={(sub) =>
-                                setSubs((prev) => ({ ...prev, logs: sub }))
-                            }
-                            addToast={addToast}
-                        />
-                    </div>
+                    {/* Logs mounts only while the log viewer sub-view is
+                        active; switching away unmounts it and releases its
+                        line buffer and DOM. */}
+                    {showLogsViewer && (
+                        <Suspense fallback={<ViewSuspenseFallback />}>
+                            <Logs
+                                active={showLogsViewer}
+                                source={subs.logs === "mpv" ? "mpv" : "app"}
+                                onSourceChange={(sub) =>
+                                    setSubs((prev) => ({ ...prev, logs: sub }))
+                                }
+                                addToast={addToast}
+                            />
+                        </Suspense>
+                    )}
                 </div>
             </main>
 
@@ -2084,13 +2113,15 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             )}
 
             {showOnboarding && onboardingMode && (
-                <Onboarding
-                    mode={onboardingMode}
-                    addToast={addToast}
-                    onDone={handleOnboardingDone}
-                    onConfigChanged={handleOnboardingConfigChanged}
-                    windowControls={isWindows ? <WindowControls /> : null}
-                />
+                <Suspense fallback={null}>
+                    <Onboarding
+                        mode={onboardingMode}
+                        addToast={addToast}
+                        onDone={handleOnboardingDone}
+                        onConfigChanged={handleOnboardingConfigChanged}
+                        windowControls={isWindows ? <WindowControls /> : null}
+                    />
+                </Suspense>
             )}
 
             <TooltipLayer />

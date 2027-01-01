@@ -142,6 +142,7 @@ describe("Settings SyncRecordsSection jump highlight", () => {
             );
         }
 
+        await import("./settings/SyncRecordsSection");
         const root = createRoot(container);
         await act(async () => {
             root.render(

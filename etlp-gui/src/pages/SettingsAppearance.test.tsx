@@ -80,8 +80,12 @@ describe("Settings appearance motion controls", () => {
     });
 
     it("renders two motion options and disables pause-on-blur without clearing its value", async () => {
+        await import("./settings/AppearanceSection");
         await act(async () => {
             root.render(<Harness />);
+        });
+        await act(async () => {
+            await Promise.resolve();
         });
 
         const motionLabels = Array.from(

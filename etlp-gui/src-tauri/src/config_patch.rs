@@ -93,11 +93,33 @@ pub fn patch_fields(
     path: &Path,
     patches: &[(&str, &str, &serde_json::Value)],
 ) -> Result<(), String> {
-    let content = if path.exists() {
+    if path.exists() {
         // Refuse to edit a file the app itself cannot parse: a hand-edited
         // typo elsewhere must be surfaced, never silently rewritten.
         etlp_config::Config::load_file(path)
             .map_err(|e| format!("parse config: {e}"))?;
+    }
+    patch_fields_unchecked(path, patches)
+}
+
+/// Patch fields after the caller has already validated the config file with
+/// `etlp_config::Config::load_file`.
+///
+/// Skips the redundant full `Config` re-parse that [`patch_fields`] performs,
+/// so a save path that already loaded the config parses it only once per side
+/// of the write.
+pub fn patch_fields_prevalidated(
+    path: &Path,
+    patches: &[(&str, &str, &serde_json::Value)],
+) -> Result<(), String> {
+    patch_fields_unchecked(path, patches)
+}
+
+fn patch_fields_unchecked(
+    path: &Path,
+    patches: &[(&str, &str, &serde_json::Value)],
+) -> Result<(), String> {
+    let content = if path.exists() {
         std::fs::read_to_string(path)
             .map_err(|e| format!("read config: {e}"))?
     } else {
