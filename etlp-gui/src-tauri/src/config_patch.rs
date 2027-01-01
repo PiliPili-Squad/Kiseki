@@ -13,31 +13,71 @@ fn write_config_str(path: &Path, content: &str) -> Result<(), String> {
                 .join(format!("etlp-config-{}.toml", std::process::id()));
             etlp_config::write_config_str(&tmp, content)
                 .map_err(|e| format!("write temp config: {e}"))?;
-            let result = crate::elevated_fs::copy_file(&tmp, path);
-            let _ = std::fs::remove_file(&tmp);
-            result.map_err(|e| format!("write config with elevation: {e}"))
+            copy_elevated_and_cleanup(&tmp, path)
         }
         Err(e) => Err(format!("write config: {e}")),
     }
 }
 
-fn write_file_bytes_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
+/// The destination an elevated copy must write to for `path`.
+///
+/// Elevation happens in a separate process, so it cannot see the in-process
+/// symlink resolution done by the normal writer: the real target has to be
+/// resolved here and handed over explicitly. Falling back to the link itself
+/// would make the elevated `Copy-Item` replace the symlink with a regular
+/// file, so a link that cannot be resolved is reported instead.
+pub(crate) fn elevated_target(path: &Path) -> Result<std::path::PathBuf, String> {
+    if !is_symlink(path) {
+        return Ok(path.to_path_buf());
     }
+    let target = etlp_config::resolve_atomic_write_target(path);
+    if target == path || is_symlink(&target) {
+        return Err(format!(
+            "cannot preserve symlink {} during an elevated write",
+            path.display()
+        ));
+    }
+    Ok(target)
+}
 
-    let mut tmp_name = path
-        .file_name()
-        .map(|n| n.to_os_string())
-        .unwrap_or_default();
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    tmp_name.push(format!(".{}.{seq}.tmp", std::process::id()));
-    let tmp = path.with_file_name(tmp_name);
+pub(crate) fn copy_elevated_and_cleanup(
+    tmp: &Path,
+    path: &Path,
+) -> Result<(), String> {
+    let target = match elevated_target(path) {
+        Ok(target) => target,
+        Err(e) => {
+            let _ = std::fs::remove_file(tmp);
+            return Err(e);
+        }
+    };
+    let result = crate::elevated_fs::copy_file(tmp, &target);
+    let _ = std::fs::remove_file(tmp);
+    result.map_err(|e| format!("write config with elevation: {e}"))
+}
+
+fn is_symlink(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+/// Create the `{file}.{pid}.{seq}.tmp` sidecar next to `path`, exclusively.
+///
+/// A leftover temp file from a crashed run — or a recycled PID that reuses a
+/// sequence number — makes `create_new` fail with `AlreadyExists`. That must
+/// not fail the whole save, so the sequence advances and the attempt repeats.
+/// `next_seq` supplies the sequence numbers so the retry is testable.
+fn create_tmp_file<F>(
+    path: &Path,
+    mut next_seq: F,
+) -> std::io::Result<(std::fs::File, std::path::PathBuf)>
+where
+    F: FnMut() -> u64,
+{
+    /// Collisions skipped before giving up. The realistic case needs one; the
+    /// cap only stops a runaway loop on a hostile directory.
+    const TMP_RETRIES: u32 = 8;
 
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -49,16 +89,51 @@ fn write_file_bytes_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         opts.mode(0o600);
     }
 
-    {
-        let mut file = opts.open(&tmp)?;
-        if let Err(e) = file.write_all(bytes).and_then(|()| file.sync_all()) {
-            drop(file);
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
+    let mut attempt = 0u32;
+    loop {
+        let mut tmp_name = path
+            .file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default();
+        tmp_name.push(format!(".{}.{}.tmp", std::process::id(), next_seq()));
+        let tmp = path.with_file_name(tmp_name);
+        match opts.open(&tmp) {
+            Ok(file) => return Ok((file, tmp)),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AlreadyExists
+                    && attempt < TMP_RETRIES =>
+            {
+                attempt += 1;
+            }
+            Err(e) => return Err(e),
         }
     }
+}
 
-    if let Err(e) = std::fs::rename(&tmp, path) {
+fn write_file_bytes_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    // Replace the file a symlink points at so the link itself survives.
+    let path = &etlp_config::resolve_atomic_write_target(path);
+
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let (mut file, tmp) =
+        create_tmp_file(path, || TMP_SEQ.fetch_add(1, Ordering::Relaxed))?;
+
+    if let Err(e) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    drop(file);
+
+    if let Err(e) = std::fs::rename(&tmp, path.as_path()) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
@@ -73,9 +148,7 @@ fn write_config_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
                 .join(format!("etlp-config-{}.toml", std::process::id()));
             write_file_bytes_atomic(&tmp, bytes)
                 .map_err(|e| format!("write temp config: {e}"))?;
-            let result = crate::elevated_fs::copy_file(&tmp, path);
-            let _ = std::fs::remove_file(&tmp);
-            result.map_err(|e| format!("write config with elevation: {e}"))
+            copy_elevated_and_cleanup(&tmp, path)
         }
         Err(e) => Err(format!("write config: {e}")),
     }
@@ -414,6 +487,57 @@ log_level = \"info\"
             content.contains("player = \"iina\""),
             "patch on new file failed"
         );
+    }
+
+    #[test]
+    fn tmp_file_creation_retries_past_an_existing_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        // Crash residue that happens to carry this process's PID and seq.
+        let stale = dir
+            .path()
+            .join(format!("config.toml.{}.7.tmp", std::process::id()));
+        std::fs::write(&stale, b"residue").expect("seed");
+
+        let mut seqs = [7u64, 8u64].into_iter();
+        let (file, tmp) =
+            create_tmp_file(&path, || seqs.next().unwrap()).expect("retry");
+
+        assert!(
+            tmp.to_string_lossy().ends_with(".8.tmp"),
+            "second candidate must be used: {}",
+            tmp.display()
+        );
+        assert!(tmp.is_file());
+        drop(file);
+        assert_eq!(
+            std::fs::read(&stale).expect("read stale"),
+            b"residue",
+            "the colliding temp file must be left alone"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_raw_bytes_writes_through_a_symlink() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let real = dir.path().join("dotfiles").join("config.toml");
+        std::fs::create_dir_all(real.parent().expect("parent")).expect("dirs");
+        std::fs::write(&real, b"old").expect("seed");
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink(&real, &link).expect("symlink");
+
+        let raw: &[u8] = b"[emby]\nplayer = \"mpv\"\n";
+        restore_raw_bytes(&link, raw).expect("restore through link");
+
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .expect("meta")
+                .file_type()
+                .is_symlink(),
+            "config.toml must stay a symlink"
+        );
+        assert_eq!(std::fs::read(&real).expect("read target"), raw);
     }
 
     #[test]

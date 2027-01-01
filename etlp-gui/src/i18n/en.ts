@@ -48,6 +48,23 @@ export const en: typeof zhCN = {
     ov_recent_sync_backfill_eps: "Backfill {range}",
     ov_recent_sync_plus_eps: "Backfill {count} eps",
     ov_recent_sync_plus_eps_one: "Backfill {count} ep",
+    ov_pb_errors_title: "Recent playback errors",
+    ov_pb_errors_chip: "Playback errors",
+    ov_pb_errors_unread: "{count} unread",
+    ov_pb_errors_clear: "Clear",
+    ov_pb_errors_cleared: "Playback errors cleared",
+    ov_pb_errors_clear_failed: "Failed to clear playback errors",
+    ov_pb_errors_close: "Close",
+    ov_pb_episode: "Episode {episode}",
+    pb_reason_player_missing: "Player executable not found",
+    pb_reason_player_init_failed: "Player initialization failed",
+    pb_reason_player_exited: "Player exited right after launch",
+    pb_reason_spawn_failed: "Player process failed to launch",
+    pb_reason_media_token_required:
+        "Remote media requires a media access token in Settings",
+    pb_reason_endpoint_in_use: "Player control endpoint is already in use",
+    pb_reason_endpoint_owner_mismatch:
+        "Player control endpoint belongs to another process",
 
     // Toasts
     toast_started: "Service started on port {port}",
@@ -139,6 +156,15 @@ export const en: typeof zhCN = {
         "When enabled: mpv HTTP/HTTPS traffic uses the HTTP proxy; Bangumi / Trakt / TMDB API requests use the matching-protocol proxy; private IPs (192.168.x, 10.x, 172.16–31.x, etc.) are always direct — no need to disable for LAN servers. When off, all connections are direct.",
     net_skip_tls: "Skip TLS Verification",
     net_skip_tls_desc: "For self-signed media servers — insecure",
+    net_local_service: "Local Service",
+    net_http_token: "Media Access Token",
+    net_http_token_desc:
+        "Token required by remote playback (server_side_href) and /send_media_file; leave blank to disable remote media delivery. The token is never written to logs or diagnostics.",
+    net_http_token_placeholder: "Leave blank if unused",
+    net_allowed_hosts: "Allowed Hosts",
+    net_allowed_hosts_desc:
+        "Extra hostnames the local service accepts, e.g. a reverse-proxy domain. Ports, brackets and trailing dots are normalized on save.",
+    net_allowed_hosts_placeholder: "nas.local:8096",
     net_redirect: "Redirect Detection",
     net_redirect_hosts: "Hosts to Probe for Redirects",
     net_redirect_hosts_desc:
@@ -639,6 +665,12 @@ export const en: typeof zhCN = {
     trakt_status_expired: "The code expired, please sign in again",
     trakt_status_denied: "Authorization was denied in the browser",
     trakt_status_error: "Something went wrong during authorization",
+    trakt_state_refresh_pending: "Connected · refresh pending",
+    trakt_state_reauth_required: "Reauthorization required",
+    trakt_refresh_pending_desc:
+        "The access token expired; the next sync will refresh it automatically.",
+    trakt_reauth_required_desc:
+        "The saved Trakt authorization is unreadable, belongs to another app, or has no usable refresh token. Please sign in again.",
     onboarding_title: "Get started with Kiseki",
     onboarding_sub:
         "Three short steps cover the essential setup — everything stays adjustable in Prefs",
@@ -738,6 +770,8 @@ export const en: typeof zhCN = {
     onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
     onboarding_bgm_token_invalid:
         "Bangumi access token validation failed — please check and try again",
+    onboarding_bgm_saved_pending:
+        "Bangumi credentials saved — the network is unavailable, validation will retry on the next sync",
     onboarding_bgm_user_mismatch:
         "The access token is valid, but the username / UID does not match the account that owns it",
     vp_filter_checking: "Checking…",

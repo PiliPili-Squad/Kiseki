@@ -441,7 +441,8 @@ export default function Onboarding({
         setBgmSaving(true);
         let wroteConfig = false;
         try {
-            let result: "ok" | "unauthorized" | "username_mismatch" = "unauthorized";
+            let result: "ok" | "unauthorized" | "username_mismatch" | "unreachable" =
+                "unauthorized";
             try {
                 result = await invoke<"ok" | "unauthorized" | "username_mismatch">(
                     "test_bangumi_credentials",
@@ -451,8 +452,22 @@ export default function Onboarding({
                     },
                 );
             } catch (e) {
-                if (aliveRef.current) addToast(String(e), true);
-                return;
+                // A rejected token must still block the save, but bgm.tv being
+                // unreachable (offline, proxy down) must not discard what the
+                // user typed: save it and tell them validation happens later.
+                const msg = String(e);
+                if (
+                    msg.includes("UsernameMismatch") ||
+                    msg.includes("username_mismatch")
+                ) {
+                    addToast(t("onboarding_bgm_user_mismatch"), true);
+                    return;
+                }
+                if (msg.includes("Unauthorized") || msg.includes("unauthorized")) {
+                    addToast(t("onboarding_bgm_token_invalid"), true);
+                    return;
+                }
+                result = "unreachable";
             }
             // Closing/skipping the onboarding overlay while the network
             // validation is in flight aborts the save instead of writing
@@ -462,7 +477,7 @@ export default function Onboarding({
                 addToast(t("onboarding_bgm_user_mismatch"), true);
                 return;
             }
-            if (result !== "ok") {
+            if (result === "unauthorized") {
                 addToast(t("onboarding_bgm_token_invalid"), true);
                 return;
             }
@@ -482,7 +497,11 @@ export default function Onboarding({
                 setBgmSaved(true);
                 setBgmOpen(false);
             }
-            addToast(t("onboarding_bgm_saved"));
+            addToast(
+                result === "unreachable"
+                    ? t("onboarding_bgm_saved_pending")
+                    : t("onboarding_bgm_saved"),
+            );
         } catch (e) {
             if (aliveRef.current) addToast(String(e), true);
         } finally {

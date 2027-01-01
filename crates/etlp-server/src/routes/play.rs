@@ -65,6 +65,12 @@ pub async fn emby_to_local_player(
 
     reload_config(&state);
 
+    // Reject a definitively missing player before answering 200 so the calling
+    // web page can show the reason instead of claiming a hand-off.
+    if let Some(err) = playback_launch_error(&state) {
+        return err;
+    }
+
     let state2 = state.clone();
     tokio::spawn(async move {
         start_emby_play(state2, received).await;
@@ -80,6 +86,10 @@ pub async fn plex_to_local_player(
 ) -> (StatusCode, Json<Value>) {
     info!("POST /plexToLocalPlayer received");
     reload_config(&state);
+
+    if let Some(err) = playback_launch_error(&state) {
+        return err;
+    }
 
     let state2 = state.clone();
     tokio::spawn(async move {
@@ -135,6 +145,11 @@ fn reload_config(state: &SharedState) {
 
 struct LaunchCfg {
     player_exe: String,
+    /// `[emby].player` as configured, used only to infer the player *kind* when
+    /// the resolved executable name carries no known alias (e.g. a renamed
+    /// binary). The executable path itself always comes from
+    /// `[dev].player_path` ([emby].player), preserving B14 path priority.
+    configured_player: String,
     fullscreen: bool,
     disable_audio: bool,
     http_proxy: Option<String>,
@@ -178,6 +193,7 @@ fn read_launch_cfg(state: &SharedState) -> Option<LaunchCfg> {
     let chapters_priority = cfg.dev.chapters_priority;
     Some(LaunchCfg {
         player_exe,
+        configured_player: player,
         fullscreen,
         disable_audio,
         http_proxy,
@@ -189,6 +205,135 @@ fn read_launch_cfg(state: &SharedState) -> Option<LaunchCfg> {
         resume_rewind_sec,
         chapters_priority,
     })
+}
+
+// ── Playback launch preflight ─────────────────────────────────────────────────
+
+/// Stable error code returned when the configured player cannot be launched.
+pub(crate) const ERR_PLAYER_MISSING: &str = "player_missing";
+
+/// Build the fixed `{"error":{"code":…,"message":…}}` JSON body returned by the
+/// play entry points on a preflight rejection. The userscript matches on
+/// `code` and shows its own localized text, so `message` stays English for
+/// logs and direct HTTP callers.
+pub(crate) fn playback_error_response(
+    status: StatusCode,
+    code: &str,
+    message: impl Into<String>,
+) -> (StatusCode, Json<Value>) {
+    (
+        status,
+        Json(json!({"error": {"code": code, "message": message.into()}})),
+    )
+}
+
+/// Infer the player kind from the resolved executable, falling back to the
+/// configured `[emby].player` kind when the file name carries no known alias
+/// (e.g. a renamed player binary). Only the *kind* inference falls back: the
+/// executable that is actually spawned is always the one resolved from
+/// `[dev].player_path` / `[emby].player`, so B14 path priority is unchanged.
+pub(crate) fn detect_player_kind(
+    exe: &str,
+    configured_player: &str,
+) -> PlayerKind {
+    if let Some(kind) = PlayerKind::detect_from_path(exe) {
+        return kind;
+    }
+    if let Some(kind) = PlayerKind::detect_from_path(configured_player) {
+        debug!(
+            exe = %exe,
+            configured = %configured_player,
+            kind = kind.as_str(),
+            "player kind inferred from [emby].player"
+        );
+        return kind;
+    }
+    warn!(
+        exe = %exe,
+        configured = %configured_player,
+        "player kind could not be inferred from the executable or [emby].player; assuming mpv"
+    );
+    PlayerKind::Mpv
+}
+
+/// Best-effort launchability preflight shared by `/kiseki`, `/etlp`,
+/// `/embyToLocalPlayer`, and `/plexToLocalPlayer`.
+///
+/// Returns `Some(4xx)` only when the configured player is definitively
+/// unlaunchable. Uncertain cases (and players launched through a URI/shell,
+/// i.e. DandanPlay) fall through to the spawn stage so a false negative can
+/// never block a playback that would have worked.
+pub(crate) fn playback_launch_error(
+    state: &SharedState,
+) -> Option<(StatusCode, Json<Value>)> {
+    let raw = {
+        let Ok(cfg) = state.config.read() else {
+            // A poisoned config lock is an internal error; do not mask it as a
+            // missing-player rejection.
+            return None;
+        };
+        cfg.dev
+            .player_path
+            .clone()
+            .filter(|p| !p.trim().is_empty())
+            .unwrap_or_else(|| cfg.emby.player.clone())
+    };
+    let exe = resolve_player_executable(raw.trim());
+    let configured = {
+        let Ok(cfg) = state.config.read() else {
+            return None;
+        };
+        cfg.emby.player.clone()
+    };
+    let kind = detect_player_kind(&exe, &configured);
+    // DandanPlay receives a `ddplay:` URI (or is resolved by its own launcher),
+    // so a non-runnable configured exe must not reject the request.
+    if kind == PlayerKind::DandanPlay {
+        return None;
+    }
+    if etlp_player::preview_player_launch(&exe)
+        != etlp_player::LaunchPreview::Missing
+    {
+        return None;
+    }
+    let shown = exe.trim();
+    let shown = if shown.is_empty() { raw.trim() } else { shown };
+    warn!(player = %shown, "playback preflight: player executable not found");
+    Some(playback_error_response(
+        StatusCode::BAD_REQUEST,
+        ERR_PLAYER_MISSING,
+        "player executable not found; choose a player in Kiseki settings",
+    ))
+}
+
+/// Publish an accepted playback's failure to the host (OS notification +
+/// Overview record) and to the log.
+pub(crate) fn emit_playback_failure(
+    state: &SharedState,
+    session_id: usize,
+    item_title: impl Into<String>,
+    episode: Option<i64>,
+    code: &str,
+    reason: impl Into<String>,
+) {
+    state.emit_playback_failure(crate::playback_notify::PlaybackFailure::new(
+        u64::try_from(session_id).unwrap_or(u64::MAX),
+        item_title,
+        episode,
+        code,
+        reason,
+    ));
+}
+
+/// Map a spawn error message to a stable failure code.
+fn launch_failure_code(reason: &str) -> &'static str {
+    if reason.contains("endpoint is already in use") {
+        "player_endpoint_in_use"
+    } else if reason.contains("PID mismatch") {
+        "player_endpoint_owner_mismatch"
+    } else {
+        "player_spawn_failed"
+    }
 }
 
 // ── Core play chain ───────────────────────────────────────────────────────────
@@ -517,8 +662,7 @@ async fn run_player_chain(
         cfg.player_exe = resolved_exe;
     }
 
-    let kind = PlayerKind::detect_from_path(&cfg.player_exe)
-        .unwrap_or(PlayerKind::Mpv);
+    let kind = detect_player_kind(&cfg.player_exe, &cfg.configured_player);
 
     // Non-mpv players keep their synchronous pre-spawn playlist resolution.
     // mpv-family players spawn immediately with the current episode so the
@@ -606,6 +750,8 @@ async fn run_player_chain(
     };
 
     let spawn_span = Span::new("player_spawn").with_session(session_id);
+    let failure_title = data.media_title.clone();
+    let failure_episode = data.index;
     let handle_result: Result<PlayerHandle, String> = match kind {
         PlayerKind::Mpv | PlayerKind::Iina => MpvHandle::spawn(args)
             .await
@@ -637,6 +783,14 @@ async fn run_player_chain(
         Ok(h) => h,
         Err(e) => {
             warn!("player spawn failed ({kind:?}): {e}");
+            emit_playback_failure(
+                &state,
+                session_id,
+                failure_title,
+                failure_episode,
+                launch_failure_code(&e),
+                e.clone(),
+            );
             if let Some(pending) = deferred_playlist.take() {
                 pending.abort();
             }
@@ -857,6 +1011,18 @@ async fn run_player_chain(
     } else {
         vec![data.clone()]
     };
+    if player_exited_early {
+        // mpv exited before the first frame: the request was already answered
+        // 200, so surface it through the host failure channel.
+        emit_playback_failure(
+            &state,
+            session_id,
+            data.media_title.clone(),
+            data.index,
+            "player_exited",
+            "the player exited before playback started",
+        );
+    }
     let play_multiple = !player_exited_early && episode_list.len() > 1;
 
     // For mpv / iina: inject surrounding episodes via temporary M3U8 + IPC
@@ -1239,6 +1405,19 @@ async fn start_emby_play(state: SharedState, received: ReceivedData) {
         Err(e) => {
             warn!("parse_received_data_emby: {e}");
             let _ = parse_span.finish();
+            emit_playback_failure(
+                &state,
+                session_id,
+                received
+                    .extra_data
+                    .main_ep_info
+                    .name
+                    .clone()
+                    .unwrap_or_default(),
+                received.extra_data.main_ep_info.index_number,
+                "playback_parse_failed",
+                format!("{e}"),
+            );
             return;
         }
     };
@@ -1260,9 +1439,7 @@ async fn start_emby_play(state: SharedState, received: ReceivedData) {
     let is_mpv_family = read_launch_cfg(&state)
         .map(|cfg| {
             let exe = resolve_player_executable(&cfg.player_exe);
-            PlayerKind::detect_from_path(&exe)
-                .unwrap_or(PlayerKind::Mpv)
-                .is_mpv_family()
+            detect_player_kind(&exe, &cfg.configured_player).is_mpv_family()
         })
         .unwrap_or(true);
 
@@ -1448,6 +1625,14 @@ async fn start_plex_play(state: SharedState, received: PlexReceivedData) {
         Err(e) => {
             warn!("parse_received_data_plex: {e}");
             let _ = parse_span.finish();
+            emit_playback_failure(
+                &state,
+                session_id,
+                String::new(),
+                None,
+                "playback_parse_failed",
+                format!("{e}"),
+            );
             return;
         }
     };
@@ -1456,6 +1641,14 @@ async fn start_plex_play(state: SharedState, received: PlexReceivedData) {
     let mut items_iter = items.into_iter();
     let Some(data) = items_iter.next() else {
         warn!("plex payload contained no items");
+        emit_playback_failure(
+            &state,
+            session_id,
+            String::new(),
+            None,
+            "playback_parse_failed",
+            "plex payload contained no playable items",
+        );
         return;
     };
     let episode_list: Vec<PlaybackData> =
@@ -6389,11 +6582,59 @@ fn host_enabled(netloc: &str, enable_host: &str) -> bool {
 mod tests {
     use axum::body::Body;
     use axum::http::{Method, Request, StatusCode};
-    use etlp_core::{PlaybackData, Server};
+    use etlp_core::{PlaybackData, PlayerKind, Server};
     use tower::ServiceExt as _;
 
     use crate::router::{ROUTE_EMBY, ROUTE_ETLP, ROUTE_PLEX, build_router};
-    use crate::state::test_helpers::test_state;
+    use crate::state::test_helpers::{
+        set_player_path_on_disk, test_state, use_local_test_player,
+    };
+
+    #[test]
+    fn launch_failure_code_maps_endpoint_and_owner_errors() {
+        // Static IPC endpoint already owned by another player.
+        assert_eq!(
+            super::launch_failure_code(
+                r"IPC: mpv IPC endpoint is already in use: \\.\pipe\x"
+            ),
+            "player_endpoint_in_use"
+        );
+        // Wrapper/shim whose endpoint owner PID differs from the child.
+        assert_eq!(
+            super::launch_failure_code(
+                "IPC: mpv IPC PID mismatch: expected 1, got Some(2)"
+            ),
+            "player_endpoint_owner_mismatch"
+        );
+        // Anything else is a generic spawn failure.
+        assert_eq!(
+            super::launch_failure_code("IO: program not found"),
+            "player_spawn_failed"
+        );
+    }
+
+    #[test]
+    fn player_kind_falls_back_to_configured_player() {
+        // Renamed binary with no known alias -> configured kind wins.
+        assert_eq!(
+            super::detect_player_kind("/opt/bin/kiseki-player", "mpv"),
+            PlayerKind::Mpv
+        );
+        assert_eq!(
+            super::detect_player_kind("/opt/bin/player", "vlc.exe"),
+            PlayerKind::Vlc
+        );
+        // A recognisable exe still wins over the configured value.
+        assert_eq!(
+            super::detect_player_kind("/usr/bin/vlc", "mpv"),
+            PlayerKind::Vlc
+        );
+        // Nothing recognisable on either side -> mpv fallback.
+        assert_eq!(
+            super::detect_player_kind("/usr/bin/xyz", "abc"),
+            PlayerKind::Mpv
+        );
+    }
 
     #[test]
     fn host_enabled_matches_keywords() {
@@ -6432,7 +6673,8 @@ mod tests {
 
     #[tokio::test]
     async fn emby_route_returns_200() {
-        let (state, _dir) = test_state();
+        let (state, dir) = test_state();
+        use_local_test_player(&state, &dir);
         let app = build_router(state);
         let body = serde_json::json!({
             "playbackUrl":
@@ -6462,7 +6704,8 @@ mod tests {
 
     #[tokio::test]
     async fn etlp_route_returns_200() {
-        let (state, _dir) = test_state();
+        let (state, dir) = test_state();
+        use_local_test_player(&state, &dir);
         let app = build_router(state);
         let body = serde_json::json!({
             "playbackUrl":
@@ -6492,7 +6735,8 @@ mod tests {
 
     #[tokio::test]
     async fn plex_route_returns_200() {
-        let (state, _dir) = test_state();
+        let (state, dir) = test_state();
+        use_local_test_player(&state, &dir);
         let app = build_router(state);
         let body = serde_json::json!({
             "playbackUrl":
@@ -6508,6 +6752,102 @@ mod tests {
             .unwrap();
         let res = app.oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    fn emby_probe_body() -> serde_json::Value {
+        serde_json::json!({
+            "playbackUrl":
+                "http://emby:8096/emby/Items/1/PlaybackInfo?X-Emby-Token=tok",
+            "ApiClient": {
+                "_serverAddress": "http://emby:8096",
+                "_serverVersion": "4.9"
+            },
+            "request": {"headers": {}},
+            "playbackData": {"PlaySessionId": "s1", "MediaSources": []},
+            "extraData": {
+                "mainEpInfo": {"Id": "1"},
+                "episodesInfo": [],
+                "playlistInfo": []
+            },
+            "mountDiskEnable": "false"
+        })
+    }
+
+    fn missing_player_path() -> String {
+        if cfg!(windows) {
+            r"Z:\no\such\mpv.exe".to_owned()
+        } else {
+            "/no/such/dir/mpv".to_owned()
+        }
+    }
+
+    #[tokio::test]
+    async fn emby_route_rejects_missing_player_with_json_error() {
+        let (state, dir) = test_state();
+        set_player_path_on_disk(&dir, &missing_player_path());
+        let app = build_router(state);
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(ROUTE_EMBY)
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::to_vec(&emby_probe_body()).unwrap()))
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let val: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            val.pointer("/error/code").and_then(|v| v.as_str()),
+            Some("player_missing")
+        );
+    }
+
+    #[tokio::test]
+    async fn emby_route_allows_dandanplay_launcher_without_exe() {
+        // DandanPlay is started through a `ddplay:` URI or its own launcher,
+        // so a non-runnable configured exe must not fail the preflight.
+        let (state, dir) = test_state();
+        set_player_path_on_disk(&dir, "/no/such/ddplay.exe");
+        let app = build_router(state);
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(ROUTE_EMBY)
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::to_vec(&emby_probe_body()).unwrap()))
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn plex_route_rejects_missing_player_with_json_error() {
+        let (state, dir) = test_state();
+        set_player_path_on_disk(&dir, &missing_player_path());
+        let app = build_router(state);
+        let body = serde_json::json!({
+            "playbackUrl":
+                "http://plex:32400/library/metadata/42?X-Plex-Token=t",
+            "mountDiskEnable": "false",
+            "playbackData": {"MediaContainer": {"Metadata": []}}
+        });
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(ROUTE_PLEX)
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::to_vec(&body).unwrap()))
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let val: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            val.pointer("/error/code").and_then(|v| v.as_str()),
+            Some("player_missing")
+        );
     }
 
     #[tokio::test]

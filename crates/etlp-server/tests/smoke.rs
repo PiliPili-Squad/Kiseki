@@ -38,16 +38,20 @@ use etlp_server::router::{ROUTE_EMBY, ROUTE_ETLP, ROUTE_KISEKI, ROUTE_PLEX};
 use etlp_server::{AppState, SharedState, build_router};
 
 fn make_test_state() -> (SharedState, TempDir) {
-    const TOML: &str = "\
-[emby]\nplayer = \"mpv\"\n\
-[dev]\nskip_certificate_verify = false\n\
-[trakt]\nenable_host = \"\"\n\
-";
     let dir = tempfile::tempdir().expect("tempdir");
+    let test_player = dir.path().join("test-mpv");
+    std::fs::write(&test_player, b"").expect("write test player");
+    let player_path = test_player.display().to_string().replace('\\', "/");
+    let toml = format!(
+        "[emby]\nplayer = \"test-mpv\"\n\
+         [dev]\nplayer_path = \"{player_path}\"\n\
+         skip_certificate_verify = false\n\
+         [trakt]\nenable_host = \"\"\n"
+    );
     let toml_path = dir.path().join("config.toml");
     {
         let mut f = std::fs::File::create(&toml_path).expect("create toml");
-        f.write_all(TOML.as_bytes()).expect("write toml");
+        f.write_all(toml.as_bytes()).expect("write toml");
     }
     let config = Config::load_file(&toml_path).expect("load config");
     let client = reqwest::Client::builder().build().expect("reqwest client");

@@ -12,6 +12,7 @@ import {
     DUP_THROTTLE_MIN,
     mapBackendError,
     type ConfigDto,
+    type TraktStatus,
     type UpdateFn,
 } from "./types";
 
@@ -34,6 +35,8 @@ interface TraktAccountStatus {
     authorized: boolean;
     username: string | null;
     pending_auth?: TraktPendingAuth | null;
+    /** Four-state authorization; older backends omit it (`authorized` only). */
+    status?: TraktStatus;
 }
 
 /** Payload returned by `start_trakt_device_auth`. */
@@ -207,6 +210,7 @@ function TraktSection({
                     authorized: true,
                     username: optimisticUsername,
                     pending_auth: null,
+                    status: "connected",
                 }));
                 addToast(
                     payload.username
@@ -399,20 +403,35 @@ function TraktSection({
         }
     }, [testing, addToast, t]);
 
-    // While the account status probe is in flight, trust the local token file
-    // reported by `get_config` so an already-connected user never sees the
-    // "登录 Trakt" button flash before the username resolves.
-    const authorized =
-        acct === null
+    // A bare token file is not proof of a usable authorization: prefer the
+    // backend's four-state status, then fall back to the legacy `authorized`
+    // flag / file presence only for older backends.
+    const effectiveStatus: TraktStatus =
+        acct?.status ??
+        cfg.trakt_status ??
+        (acct === null
             ? cfg.trakt_token_present === true || cachedUsername !== null
-            : acct.authorized === true;
-    const displayUsername =
-        authorized && acct?.authorized !== false
-            ? (acct?.username ?? cachedUsername)
-            : null;
+                ? "connected"
+                : "not_connected"
+            : acct.authorized
+              ? "connected"
+              : "not_connected");
+    const needsReauth = effectiveStatus === "reauth_required";
+    const connected =
+        effectiveStatus === "connected" || effectiveStatus === "refresh_pending";
+    const displayUsername = connected ? (acct?.username ?? cachedUsername) : null;
     const connectedLabel = displayUsername
         ? t("trakt_connected_user", { username: displayUsername })
         : t("trakt_connected");
+    const statusLabel = !connected
+        ? needsReauth
+            ? t("trakt_state_reauth_required")
+            : t("trakt_not_connected_title")
+        : effectiveStatus === "refresh_pending"
+          ? displayUsername
+              ? `${t("trakt_state_refresh_pending")} · @${displayUsername}`
+              : t("trakt_state_refresh_pending")
+          : connectedLabel;
     // Derive the custom-credential row from local config immediately so it
     // never waits on the account-status command.
     const usingCustomClientId = cfg.trakt_client_id.trim() !== "";
@@ -431,8 +450,10 @@ function TraktSection({
                 <div className="row trakt-login-row">
                     <div className="row-label">
                         <div>{t("sys_trakt_connection")}</div>
-                        <div className="row-desc">
-                            {authorized ? connectedLabel : t("trakt_not_connected_title")}
+                        <div
+                            className={`row-desc${needsReauth ? " trakt-reauth-desc" : ""}`}
+                        >
+                            {statusLabel}
                         </div>
                     </div>
                     <div className="row-control">
@@ -450,7 +471,7 @@ function TraktSection({
                                     {t("trakt_login_cancel")}
                                 </button>
                             </>
-                        ) : authorized ? (
+                        ) : connected ? (
                             <>
                                 <button
                                     type="button"
@@ -472,7 +493,11 @@ function TraktSection({
                         ) : (
                             <span
                                 className="tip-wrap"
-                                data-tip={t("trakt_not_connected_desc")}
+                                data-tip={
+                                    needsReauth
+                                        ? t("trakt_reauth_required_desc")
+                                        : t("trakt_not_connected_desc")
+                                }
                             >
                                 <button
                                     type="button"
@@ -480,12 +505,22 @@ function TraktSection({
                                     disabled={starting}
                                     onClick={() => void startLogin()}
                                 >
-                                    {t("trakt_login")}
+                                    {needsReauth ? t("trakt_reauth") : t("trakt_login")}
                                 </button>
                             </span>
                         )}
                     </div>
                 </div>
+                {needsReauth && (
+                    <div className="settings-note trakt-hint">
+                        {t("trakt_reauth_required_desc")}
+                    </div>
+                )}
+                {effectiveStatus === "refresh_pending" && (
+                    <div className="settings-note trakt-hint">
+                        {t("trakt_refresh_pending_desc")}
+                    </div>
+                )}
 
                 <HostScopeRow
                     label={t("sync_host_scope")}

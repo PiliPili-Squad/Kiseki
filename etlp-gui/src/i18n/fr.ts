@@ -2,6 +2,41 @@ import { zhCN } from "./zh-CN";
 
 export const fr: typeof zhCN = {
     ...zhCN,
+    // Keys without a local translation yet: English fallback (see en.ts)
+    net_local_service: "Local Service",
+    net_http_token: "Media Access Token",
+    net_http_token_desc:
+        "Token required by remote playback (server_side_href) and /send_media_file; leave blank to disable remote media delivery. Never written to logs or diagnostics.",
+    net_http_token_placeholder: "Leave blank if unused",
+    net_allowed_hosts: "Allowed Hosts",
+    net_allowed_hosts_desc:
+        "Extra hostnames the local service accepts, e.g. a reverse-proxy domain. Ports, brackets and trailing dots are normalized on save.",
+    net_allowed_hosts_placeholder: "nas.local:8096",
+    trakt_state_refresh_pending: "Connected · refresh pending",
+    trakt_state_reauth_required: "Reauthorization required",
+    trakt_refresh_pending_desc:
+        "The access token expired; the next sync will refresh it automatically.",
+    trakt_reauth_required_desc:
+        "The saved Trakt authorization is unreadable, belongs to another app, or has no usable refresh token. Please sign in again.",
+    ov_pb_errors_title: "Recent playback errors",
+    ov_pb_errors_chip: "Playback errors",
+    ov_pb_errors_unread: "{count} unread",
+    ov_pb_errors_clear: "Clear",
+    ov_pb_errors_cleared: "Playback errors cleared",
+    ov_pb_errors_clear_failed: "Failed to clear playback errors",
+    ov_pb_errors_close: "Close",
+    ov_pb_episode: "Episode {episode}",
+    pb_reason_player_missing: "Player executable not found",
+    pb_reason_player_init_failed: "Player initialization failed",
+    pb_reason_player_exited: "Player exited right after launch",
+    pb_reason_spawn_failed: "Player process failed to launch",
+    pb_reason_media_token_required:
+        "Remote media requires a media access token in Settings",
+    pb_reason_endpoint_in_use: "Player control endpoint is already in use",
+    pb_reason_endpoint_owner_mismatch:
+        "Player control endpoint belongs to another process",
+    onboarding_bgm_saved_pending:
+        "Bangumi credentials saved — the network is unavailable, validation will retry on the next sync",
     onboarding_bgm_user_required: "Please enter a Bangumi username / UID first",
     onboarding_bgm_token_invalid:
         "Bangumi access token validation failed — please check and try again",

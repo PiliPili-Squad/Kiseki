@@ -44,7 +44,10 @@ pub fn open_media_file(
     file_path: &str,
     player_path: &str,
 ) -> std::io::Result<()> {
-    info!("open_media_file: {file_path:?} player={player_path:?}");
+    info!(
+        "open_media_file: {:?} player={player_path:?}",
+        redact_url_token(file_path)
+    );
     #[cfg(test)]
     {
         let _ = (file_path, player_path);
@@ -58,6 +61,25 @@ pub fn open_media_file(
         Command::new(player_path).arg(file_path).spawn()?;
         Ok(())
     }
+}
+
+/// Replace a `token=` query value in a URL for logging. Local paths are
+/// returned unchanged.
+fn redact_url_token(value: &str) -> String {
+    if !(value.starts_with("http://") || value.starts_with("https://")) {
+        return value.to_owned();
+    }
+    let Some(start) = value.find("token=") else {
+        return value.to_owned();
+    };
+    let value_start = start + "token=".len();
+    let end = value[value_start..]
+        .find(['&', '#'])
+        .map(|offset| value_start + offset)
+        .unwrap_or(value.len());
+    let mut out = value.to_owned();
+    out.replace_range(value_start..end, "_redacted_");
+    out
 }
 
 /// Open `url` in the platform's default web browser.
@@ -160,6 +182,20 @@ mod tests {
     fn windows_to_wsl_leaves_unix_unchanged() {
         assert_eq!(windows_to_wsl("/home/user"), "/home/user");
         assert_eq!(windows_to_wsl("relative/path"), "relative/path");
+    }
+
+    #[test]
+    fn redact_url_token_masks_only_remote_query() {
+        assert_eq!(
+            redact_url_token(
+                "http://nas:58000/send_media_file?file_path=x&token=secret"
+            ),
+            "http://nas:58000/send_media_file?file_path=x&token=_redacted_"
+        );
+        assert_eq!(
+            redact_url_token("D:\\media\\token=keep.mkv"),
+            "D:\\media\\token=keep.mkv"
+        );
     }
 
     #[test]

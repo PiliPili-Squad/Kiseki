@@ -55,7 +55,7 @@ pub async fn send_media_file(
         );
         return StatusCode::FORBIDDEN.into_response();
     }
-    if params.token != server_token {
+    if params.token.trim() != server_token.trim() {
         warn!("send_media_file: rejected request with invalid token");
         return StatusCode::FORBIDDEN.into_response();
     }

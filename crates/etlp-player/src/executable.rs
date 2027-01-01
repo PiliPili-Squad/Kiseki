@@ -88,6 +88,139 @@ pub fn resolve_player_executable(path: &str) -> String {
     guess.to_string_lossy().into_owned()
 }
 
+/// Best-effort answer to "would spawning this player path plausibly work?".
+///
+/// Used by the HTTP play entry points to reject an obviously missing player
+/// before answering `200`, so the media-server page can show the reason
+/// instead of claiming the playback was handed off. It never executes the
+/// player: an existing file, a macOS bundle directory, or a name resolved on
+/// `PATH` counts as launchable, and anything the check cannot settle is
+/// treated as [`LaunchPreview::Uncertain`] so a false negative can never block
+/// a playback that would otherwise have worked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchPreview {
+    /// The executable (or bundle) exists and can be spawned.
+    Launchable,
+    /// The configured executable does not exist and no `PATH` entry provides it.
+    Missing,
+    /// Availability could not be determined (e.g. no usable `PATH`).
+    Uncertain,
+}
+
+/// Probe whether `path` plausibly launches, without running anything.
+#[must_use]
+pub fn preview_player_launch(path: &str) -> LaunchPreview {
+    preview_launch_with_path(path.trim(), std::env::var_os("PATH"))
+}
+
+/// Testable core of [`preview_player_launch`]: `path_env` is the `PATH` value
+/// used for bare-name lookups.
+fn preview_launch_with_path(
+    path: &str,
+    path_env: Option<std::ffi::OsString>,
+) -> LaunchPreview {
+    if path.is_empty() {
+        return LaunchPreview::Missing;
+    }
+
+    let resolved = resolve_player_executable(path);
+    let resolved = resolved.trim();
+    if resolved.is_empty() {
+        return LaunchPreview::Missing;
+    }
+
+    let candidate = Path::new(resolved);
+    if program_exists(candidate) {
+        return LaunchPreview::Launchable;
+    }
+
+    // A macOS `.app` bundle is a directory the OS launches for us; an
+    // unresolved inner executable must not be reported as missing.
+    if cfg!(target_os = "macos")
+        && (candidate.is_dir() || Path::new(path).is_dir())
+    {
+        return LaunchPreview::Launchable;
+    }
+
+    if resolved.contains('/')
+        || resolved.contains('\\')
+        || candidate.is_absolute()
+    {
+        return LaunchPreview::Missing;
+    }
+
+    // Windows CreateProcess searches the caller's executable directory and the
+    // current directory before PATH. A portable build commonly ships
+    // `mpv.exe` beside `Kiseki.exe`, so a bare `mpv` must find it there.
+    #[cfg(windows)]
+    {
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+            && program_exists(&dir.join(resolved))
+        {
+            return LaunchPreview::Launchable;
+        }
+        if let Ok(cwd) = std::env::current_dir()
+            && program_exists(&cwd.join(resolved))
+        {
+            return LaunchPreview::Launchable;
+        }
+    }
+
+    // Bare name: search `PATH`. Without a usable `PATH` value the platform's
+    // own lookup rules may still find the player, so stay permissive.
+    let Some(path_env) = path_env.filter(|v| !v.is_empty()) else {
+        return LaunchPreview::Uncertain;
+    };
+    if in_path(&path_env, resolved) {
+        LaunchPreview::Launchable
+    } else {
+        LaunchPreview::Missing
+    }
+}
+
+/// Whether `path` names an existing program file, also probing Windows
+/// `PATHEXT` extensions when the extension was omitted.
+fn program_exists(path: &Path) -> bool {
+    if path.is_file() {
+        return true;
+    }
+    if cfg!(windows) && path.extension().is_none() {
+        return pathext_candidates(path).iter().any(|p| p.is_file());
+    }
+    false
+}
+
+/// Windows `PATHEXT` variants of an extension-less program path.
+#[cfg(windows)]
+fn pathext_candidates(path: &Path) -> Vec<std::path::PathBuf> {
+    let pathext = std::env::var("PATHEXT")
+        .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_owned());
+    pathext
+        .split(';')
+        .map(str::trim)
+        .filter(|ext| !ext.is_empty())
+        .map(|ext| {
+            let mut candidate = path.as_os_str().to_owned();
+            candidate.push(ext);
+            std::path::PathBuf::from(candidate)
+        })
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn pathext_candidates(path: &Path) -> Vec<std::path::PathBuf> {
+    let _ = path;
+    Vec::new()
+}
+
+/// Whether a bare program name resolves to an existing file in `path_env`.
+fn in_path(path_env: &std::ffi::OsStr, name: &str) -> bool {
+    std::env::split_paths(path_env)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .any(|dir| program_exists(&dir.join(name)))
+}
+
 /// Case-insensitive check for a `.app` suffix.
 fn ends_with_app(path: &str) -> bool {
     path.to_lowercase().ends_with(".app")
@@ -137,6 +270,77 @@ mod tests {
     fn app_suffix_untouched_off_macos() {
         // Off macOS a `.app` path is not a bundle and must pass through as-is.
         assert_eq!(resolve_player_executable("/x/IINA.app"), "/x/IINA.app");
+    }
+
+    #[test]
+    fn preview_missing_absolute_path_is_missing() {
+        let missing = if cfg!(windows) {
+            r"C:\no\such\dir\mpv.exe"
+        } else {
+            "/no/such/dir/mpv"
+        };
+        assert_eq!(
+            preview_launch_with_path(missing, Some("/usr/bin:/bin".into())),
+            LaunchPreview::Missing
+        );
+        assert_eq!(
+            preview_launch_with_path("", Some("/usr/bin:/bin".into())),
+            LaunchPreview::Missing
+        );
+        assert_eq!(
+            preview_launch_with_path("   ", None),
+            LaunchPreview::Missing
+        );
+    }
+
+    #[test]
+    fn preview_existing_file_is_launchable() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("mpv-player");
+        std::fs::write(&exe, b"").expect("write");
+        assert_eq!(
+            preview_launch_with_path(&exe.display().to_string(), None),
+            LaunchPreview::Launchable
+        );
+    }
+
+    #[test]
+    fn preview_bare_name_uses_path_env() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        #[cfg(windows)]
+        let exe = dir.path().join("mpv.exe");
+        #[cfg(not(windows))]
+        let exe = dir.path().join("mpv");
+        std::fs::write(&exe, b"").expect("write");
+
+        assert_eq!(
+            preview_launch_with_path(
+                "mpv",
+                Some(dir.path().as_os_str().to_owned())
+            ),
+            LaunchPreview::Launchable
+        );
+        assert_eq!(
+            preview_launch_with_path(
+                "mpv",
+                Some(std::ffi::OsString::from("/definitely/not/here"))
+            ),
+            LaunchPreview::Missing
+        );
+    }
+
+    #[test]
+    fn preview_without_usable_path_is_uncertain() {
+        // Availability cannot be settled without a PATH value, so the request
+        // must be allowed to reach the spawn stage.
+        assert_eq!(
+            preview_launch_with_path("mpv", None),
+            LaunchPreview::Uncertain
+        );
+        assert_eq!(
+            preview_launch_with_path("mpv", Some(std::ffi::OsString::new())),
+            LaunchPreview::Uncertain
+        );
     }
 
     #[test]

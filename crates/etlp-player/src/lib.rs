@@ -16,7 +16,9 @@ pub mod transport;
 pub mod vlc;
 
 pub use dandan::{DanDanConfig, DanDanError, DanDanHandle};
-pub use executable::resolve_player_executable;
+pub use executable::{
+    LaunchPreview, preview_player_launch, resolve_player_executable,
+};
 pub use mpc::{MpcError, MpcHandle};
 pub use mpv::{
     IpcPath, LaunchArgs, LoadMode, LoadOptions, MpvHandle, MpvPlaylistEntry,

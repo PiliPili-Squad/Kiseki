@@ -18,6 +18,10 @@ export interface ConfigDto {
 
     proxy_enabled: boolean;
     redirect_check_host: string[];
+    /** Token required by remote `/send_media_file` delivery; blank = unset. */
+    http_server_token: string;
+    /** Extra hostnames the local HTTP service accepts beyond loopback/LAN. */
+    allowed_hosts: string[];
     skip_certificate_verify: boolean;
     log_level: string;
     log_max_size_mb: number;
@@ -40,6 +44,8 @@ export interface ConfigDto {
     trakt_user_name: string;
     /** Whether a stored Trakt token exists (no network call required). */
     trakt_token_present?: boolean;
+    /** Locally-derived Trakt authorization state (see `TraktStatus`). */
+    trakt_status?: TraktStatus;
     trakt_enabled: boolean;
     trakt_enable_host: string;
     trakt_allow_duplicate: boolean;
@@ -66,6 +72,23 @@ export interface ConfigDto {
     recent_sync_limit: number;
 }
 
+/** Locally-derived Trakt authorization state; never requires a network call. */
+export type TraktStatus =
+    | "not_connected"
+    | "connected"
+    | "refresh_pending"
+    | "reauth_required";
+
+/** Session-scoped playback failure retained by the backend for Overview. */
+export interface PlaybackErrorDto {
+    id: number;
+    item_title: string;
+    episode: number | null;
+    code: string;
+    reason: string;
+    timestamp_ms: number;
+}
+
 // ── Delta patch ────────────────────────────────────────────────────────────────
 
 export async function patch(section: string, key: string, value: unknown): Promise<void> {
@@ -89,6 +112,35 @@ export function mapBackendError(e: unknown, t: ReturnType<typeof useI18n>): stri
     if (msg.includes("SERVICE_NOT_RUNNING")) return t("sync_start_service_first");
     if (msg.includes("SERVICE_RUNNING")) return t("cache_stop_first");
     return msg;
+}
+
+/**
+ * Normalize an allowed-host entry the same way the backend matches it:
+ * drop the port and IPv6 brackets, lowercase, strip trailing dots.
+ */
+export function normalizeAllowedHost(raw: string): string {
+    let host = raw.trim().toLowerCase();
+    if (!host) return "";
+    if (host.includes("://")) {
+        try {
+            host = new URL(host).hostname.toLowerCase();
+        } catch {
+            return "";
+        }
+    }
+    if (host.startsWith("[")) {
+        const end = host.indexOf("]");
+        host = end > 0 ? host.slice(1, end) : host.replace(/[[\]]/g, "");
+    } else {
+        const first = host.indexOf(":");
+        if (first > 0 && first === host.lastIndexOf(":")) {
+            host = host.slice(0, first);
+        }
+    }
+    // A path/query is never a host; reject instead of storing a value that
+    // can never match the Host header.
+    if (/[/\\?#]/.test(host)) return "";
+    return host.replace(/\.+$/, "");
 }
 
 /** Split a comma-separated host keyword string into trimmed, non-empty tags. */

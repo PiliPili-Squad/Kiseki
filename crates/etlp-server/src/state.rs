@@ -7,6 +7,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use tokio::sync::Mutex;
+use tracing::debug;
 
 use etlp_config::Config;
 use etlp_download::DownloadManager;
@@ -180,6 +181,11 @@ pub struct AppState {
     /// Optional host channel receiving aggregated Bangumi / Trakt sync batch
     /// outcomes. `None` in headless CLI mode.
     pub sync_notify_tx: RwLock<Option<crate::sync_notify::SyncNotifySender>>,
+    /// Optional host channel receiving post-`200` playback failures so the GUI
+    /// can raise an OS notification and record the failure in Overview.
+    /// `None` in headless CLI mode, where failures are only logged.
+    pub playback_notify_tx:
+        RwLock<Option<crate::playback_notify::PlaybackNotifySender>>,
     /// Bounded, TTL-scoped map of pending single-use Trakt PKCE (`S256`)
     /// sessions keyed by CSRF `state`.
     trakt_pkce_pending: std::sync::Mutex<HashMap<String, PendingTraktPkce>>,
@@ -214,6 +220,7 @@ impl AppState {
             bangumi_unmatched: RwLock::new(HashMap::new()),
             bgm_read_cache: RwLock::new(etlp_sync::new_bgm_read_cache()),
             sync_notify_tx: RwLock::new(None),
+            playback_notify_tx: RwLock::new(None),
             trakt_pkce_pending: std::sync::Mutex::new(HashMap::new()),
         }
     }
@@ -304,6 +311,49 @@ impl AppState {
     ) {
         if let Ok(mut slot) = self.sync_notify_tx.write() {
             *slot = tx;
+        }
+    }
+
+    /// Install or clear the optional host channel for playback failure events.
+    pub fn set_playback_notify_sender(
+        &self,
+        tx: Option<crate::playback_notify::PlaybackNotifySender>,
+    ) {
+        if let Ok(mut slot) = self.playback_notify_tx.write() {
+            *slot = tx;
+        }
+    }
+
+    /// Publish a playback failure to the host if subscribed.
+    ///
+    /// Non-blocking and best-effort. Without a host channel (headless CLI) the
+    /// failure is not lost silently: it is logged at debug level so it still
+    /// shows up in the log stream and diagnostics.
+    pub fn emit_playback_failure(
+        &self,
+        failure: crate::playback_notify::PlaybackFailure,
+    ) {
+        let Ok(slot) = self.playback_notify_tx.read() else {
+            debug!(
+                session_id = failure.session_id,
+                code = %failure.code,
+                reason = %failure.reason,
+                "playback failure (notify channel lock poisoned)"
+            );
+            return;
+        };
+        match slot.as_ref() {
+            Some(tx) => {
+                if tx.send(failure).is_err() {
+                    debug!("playback failure channel closed; dropping event");
+                }
+            }
+            None => debug!(
+                session_id = failure.session_id,
+                code = %failure.code,
+                reason = %failure.reason,
+                "playback failure (no host channel; log only)"
+            ),
         }
     }
 
@@ -594,6 +644,35 @@ pub mod test_helpers {
         ));
         (state, dir)
     }
+
+    /// Rewrite the test config on disk so a route handler's `reload_config`
+    /// picks up `player` (play handlers reload from disk on every request).
+    pub fn set_player_path_on_disk(dir: &TempDir, player: &str) {
+        let toml = format!(
+            "[emby]\nplayer = {player:?}\n\
+             [dev]\nplayer_path = {player:?}\n\
+             skip_certificate_verify = false\n\
+             [trakt]\nenable_host = \"\"\n"
+        );
+        std::fs::write(dir.path().join("config.toml"), toml)
+            .expect("write toml");
+    }
+
+    /// Point `[dev].player_path` at an existing file inside `dir` so the
+    /// playback launch preflight passes regardless of which players happen to
+    /// be installed on the host. The file name keeps the `mpv` alias so the
+    /// detected player kind stays the mpv family, matching
+    /// [`MINIMAL_TOML`]'s `[emby].player`.
+    pub fn use_local_test_player(state: &SharedState, dir: &TempDir) {
+        let exe = dir.path().join("test-mpv");
+        std::fs::write(&exe, b"").expect("write test player");
+        let exe = exe.display().to_string();
+        // Play routes reload the on-disk config on every request, so updating
+        // only the in-memory config would be overwritten before the preflight.
+        set_player_path_on_disk(dir, &exe);
+        let mut cfg = state.config.write().expect("config write");
+        cfg.dev.player_path = Some(exe);
+    }
 }
 
 #[cfg(test)]
@@ -771,6 +850,36 @@ mod tests {
                 .is_some(),
             "newest entry should be retained"
         );
+    }
+
+    #[test]
+    fn playback_failure_channel_forwards_and_clears() {
+        let (state, _dir) = test_state();
+        let failure = |code: &str| {
+            crate::playback_notify::PlaybackFailure::new(
+                1,
+                "Ep",
+                Some(2),
+                code,
+                "boom",
+            )
+        };
+
+        // No host channel: the event is only logged.
+        state.emit_playback_failure(failure("player_spawn_failed"));
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        state.set_playback_notify_sender(Some(tx));
+        state.emit_playback_failure(failure("player_spawn_failed"));
+        let got = rx.try_recv().expect("event forwarded");
+        assert_eq!(got.code, "player_spawn_failed");
+        assert_eq!(got.session_id, 1);
+        assert_eq!(got.episode, Some(2));
+
+        // Clearing the sender stops delivery without panicking.
+        state.set_playback_notify_sender(None);
+        state.emit_playback_failure(failure("player_exited"));
+        assert!(rx.try_recv().is_err());
     }
 
     #[tokio::test]

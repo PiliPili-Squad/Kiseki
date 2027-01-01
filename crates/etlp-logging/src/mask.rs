@@ -44,7 +44,8 @@ pub fn mix_host_gen(netloc: &str) -> String {
     {
         let host = rest.get(..end).unwrap_or(rest);
         let tail = rest.get(end + 1..).unwrap_or("");
-        let port = if tail.starts_with(':') {
+        // An empty port (`[::1]:`) must not leave a trailing colon behind.
+        let port = if tail.starts_with(':') && tail.len() > 1 {
             tail.to_owned()
         } else {
             String::new()
@@ -52,6 +53,7 @@ pub fn mix_host_gen(netloc: &str) -> String {
         (host, port)
     } else if trimmed.matches(':').count() == 1
         && let Some((h, p)) = trimmed.split_once(':')
+        && !p.is_empty()
         && p.chars().all(|c| c.is_ascii_digit())
     {
         (h, format!(":{p}"))
@@ -198,8 +200,11 @@ impl StructuredRules {
                 r"(?i)\b((?:netloc|server[_-]?host|enable[_-]?host|host)[\x22']?\s*[:=]\s*[\x22']?)([^\s\x22'&,})<>]+)",
             )
             .ok(),
+            // The media token is masked in its key-value form too: its name
+            // (`http_server_token`) ends in `_token`, so a bare `token`
+            // alternative cannot match it (no word boundary after `_`).
             secret_kv: Regex::new(
-                r"(?i)\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|token|x-emby-token|x-mediabrowser-token|x-plex-token|client[_-]?id|client[_-]?secret|code[_-]?verifier|code[_-]?challenge|trakt-api-key|password|passwd|secret)[\x22']?\s*[:=]\s*[\x22']?)([^\s\x22'&,})<>]+)",
+                r"(?i)\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|http[_-]?server[_-]?token|server[_-]?token|token|x-emby-token|x-mediabrowser-token|x-plex-token|client[_-]?id|client[_-]?secret|code[_-]?verifier|code[_-]?challenge|trakt-api-key|password|passwd|secret)[\x22']?\s*[:=]\s*[\x22']?)([^\s\x22'&,})<>]+)",
             )
             .ok(),
             bearer_auth: Regex::new(
@@ -732,6 +737,46 @@ mod tests {
         assert!(!masked.contains(".50:"), "{masked}");
         assert!(!masked.contains("emby.private.example"), "{masked}");
         assert!(!masked.contains(".private.example"), "{masked}");
+    }
+
+    #[test]
+    fn mix_host_gen_omits_trailing_colon_for_empty_port() {
+        assert_eq!(mix_host_gen("example.com:"), "exampl_mix_host_");
+        assert_eq!(mix_host_gen("[2001:db8::1]:"), "2001:_mix_host_");
+        assert_eq!(mix_host_gen("example.com"), "examp_mix_host_");
+        // A non-numeric suffix is part of the host, not a port: the masked
+        // value must still never end in a dangling colon.
+        assert!(!mix_host_gen("example.com:http").ends_with(':'));
+        assert!(!mix_host_gen("example.com:").ends_with(':'));
+    }
+
+    #[test]
+    fn http_server_token_and_token_query_are_masked() {
+        let m = Masker::new(true);
+
+        let kv = "dev: http_server_token=tok_server_secret";
+        let masked_kv = m.mask(kv);
+        assert!(!masked_kv.contains("tok_server_secret"), "{masked_kv}");
+        assert!(
+            masked_kv.contains("http_server_token=_hide_api_key_"),
+            "{masked_kv}"
+        );
+
+        // TOML spelling.
+        let toml_line = r#"http_server_token = "tok_toml_secret""#;
+        let masked_toml = m.mask(toml_line);
+        assert!(!masked_toml.contains("tok_toml_secret"), "{masked_toml}");
+
+        for line in [
+            "GET /send_media_file?file=a.mkv&token=tok_query_secret",
+            "?token=tok_query_secret",
+            "token: tok_query_secret",
+            "server_token=tok_query_secret",
+        ] {
+            let masked = m.mask(line);
+            assert!(!masked.contains("tok_query_secret"), "{masked}");
+            assert!(masked.contains("_hide_api_key_"), "{masked}");
+        }
     }
 
     #[test]

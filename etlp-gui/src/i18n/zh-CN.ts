@@ -44,6 +44,21 @@ export const zhCN = {
     ov_recent_sync_backfill_eps: "回补 {range}",
     ov_recent_sync_plus_eps: "回补 {count} 集",
     ov_recent_sync_plus_eps_one: "回补 {count} 集",
+    ov_pb_errors_title: "最近播放错误",
+    ov_pb_errors_chip: "播放错误",
+    ov_pb_errors_unread: "{count} 条未读",
+    ov_pb_errors_clear: "清空",
+    ov_pb_errors_cleared: "已清空播放错误记录",
+    ov_pb_errors_clear_failed: "清空播放错误记录失败",
+    ov_pb_errors_close: "关闭",
+    ov_pb_episode: "第 {episode} 集",
+    pb_reason_player_missing: "未找到播放器可执行文件",
+    pb_reason_player_init_failed: "播放器初始化失败",
+    pb_reason_player_exited: "播放器启动后立即退出",
+    pb_reason_spawn_failed: "播放器进程启动失败",
+    pb_reason_media_token_required: "远程媒体需要先配置媒体访问令牌",
+    pb_reason_endpoint_in_use: "播放器控制端点已被占用",
+    pb_reason_endpoint_owner_mismatch: "播放器控制端点属于其他进程",
 
     // Toasts
     toast_started: "服务已在端口 {port} 启动",
@@ -132,6 +147,15 @@ export const zhCN = {
         "启用时：mpv 的 HTTP/HTTPS 流量走 HTTP 代理，Bangumi / Trakt / TMDB 等 API 请求按协议走对应代理；私有 IP（192.168.x、10.x、172.16–31.x 等）始终直连，内网媒体服务器无需关闭此项。关闭后地址仍保留，所有连接直接发出。",
     net_skip_tls: "跳过 TLS 证书验证",
     net_skip_tls_desc: "用于自签名证书的媒体服务器（存在安全风险）",
+    net_local_service: "本地服务",
+    net_http_token: "媒体访问令牌",
+    net_http_token_desc:
+        "远程播放（server_side_href）与 /send_media_file 需要的令牌；留空表示不启用远程媒体交付。该令牌不会写入日志或诊断。",
+    net_http_token_placeholder: "留空表示未配置",
+    net_allowed_hosts: "允许的 Host",
+    net_allowed_hosts_desc:
+        "本地服务额外接受的 Host，例如反向代理域名；保存时会去掉端口、方括号与结尾的点。",
+    net_allowed_hosts_placeholder: "nas.local:8096",
     net_redirect: "重定向检测",
     net_redirect_hosts: "需检测重定向的主机",
     net_redirect_hosts_desc:
@@ -610,6 +634,11 @@ export const zhCN = {
     trakt_status_expired: "授权码已过期，请重新登录",
     trakt_status_denied: "已在浏览器中拒绝授权",
     trakt_status_error: "授权过程中出现错误",
+    trakt_state_refresh_pending: "已连接 · 待刷新",
+    trakt_state_reauth_required: "需重新授权",
+    trakt_refresh_pending_desc: "访问令牌已过期，下次同步会自动刷新。",
+    trakt_reauth_required_desc:
+        "已保存的 Trakt 授权无法读取、属于其他应用，或缺少可用的刷新令牌；请重新登录。",
 
     // First-run onboarding
     onboarding_title: "欢迎使用 Kiseki",
@@ -708,6 +737,8 @@ export const zhCN = {
     onboarding_bgm_token_invalid: "Bangumi 访问令牌校验失败，请检查后重试",
     onboarding_bgm_user_mismatch:
         "访问令牌校验成功，但用户名 / UID 与该令牌所属账号不一致",
+    onboarding_bgm_saved_pending:
+        "Bangumi 凭据已保存；当前网络不可用，稍后同步时会再次校验",
     vp_filter_checking: "正在校验…",
 
     // Navigation shell, timeline polish & appearance options

@@ -137,8 +137,7 @@ async fn validate_host(
                 .dev
                 .allowed_hosts
                 .iter()
-                .map(|h| h.trim().trim_matches(['[', ']']).to_ascii_lowercase())
-                .filter(|h| !h.is_empty())
+                .filter_map(|h| normalize_host_entry(h))
                 .collect();
             if let Some(configured) = cfg
                 .dev
@@ -168,8 +167,31 @@ fn configured_url_host(href: &str) -> Option<String> {
     if !matches!(url.scheme(), "http" | "https") {
         return None;
     }
-    url.host_str()
-        .map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())
+    url.host_str().and_then(normalize_host_entry)
+}
+
+/// Normalize a user-entered host entry: accept `host`, `host:port`,
+/// `[ipv6]`, `[ipv6]:port`, and strip a trailing FQDN dot. Returns the
+/// host-only lowercase form used by `is_allowed_host`.
+fn normalize_host_entry(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[')
+        && let Some(end) = rest.find(']')
+    {
+        let host = rest.get(..end)?.trim();
+        return (!host.is_empty()).then(|| host.to_ascii_lowercase());
+    }
+    if trimmed.matches(':').count() == 1
+        && let Some((host, port)) = trimmed.split_once(':')
+        && !host.is_empty()
+        && port.parse::<u16>().is_ok()
+    {
+        return Some(host.trim_end_matches('.').to_ascii_lowercase());
+    }
+    Some(trimmed.trim_end_matches('.').to_ascii_lowercase())
 }
 
 fn is_allowed_host(
@@ -290,12 +312,15 @@ mod tests {
     async fn host_check_allows_configured_hostnames() {
         let (state, _dir) = test_state();
         if let Ok(mut cfg) = state.config.write() {
-            cfg.dev.allowed_hosts = vec!["nas.local".into()];
+            cfg.dev.allowed_hosts =
+                vec!["nas.local:8096".into(), "NAS.local.".into()];
             cfg.dev.server_side_href =
                 Some("http://media.example:58000".into());
         }
         let app = build_router(state);
-        for host in ["nas.local:58000", "media.example:58000"] {
+        for host in
+            ["nas.local:58000", "NAS.local:58000", "media.example:58000"]
+        {
             let res = app
                 .clone()
                 .oneshot(health_request(Some(host)))

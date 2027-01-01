@@ -550,6 +550,33 @@ fn remove_sync_history_file(path: &Path) -> Result<bool, String> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e)
+            if e.kind() == std::io::ErrorKind::IsADirectory
+                || e.kind() == std::io::ErrorKind::PermissionDenied =>
+        {
+            // A directory or locked file can block deletion forever. Move it
+            // aside instead so the active path is clear; leave the backup for
+            // manual recovery rather than deleting unrelated contents.
+            let backup = path.with_extension(format!(
+                "deleted-{}-{}",
+                std::process::id(),
+                now_epoch_ms()
+            ));
+            match std::fs::rename(path, &backup) {
+                Ok(()) => {
+                    warn!(
+                        path = %path.display(),
+                        backup = %backup.display(),
+                        "sync history moved aside instead of deleted"
+                    );
+                    Ok(true)
+                }
+                Err(rename_err) => Err(format!(
+                    "remove {}: {e}; move aside failed: {rename_err}",
+                    path.display()
+                )),
+            }
+        }
         Err(e) => Err(format!("remove {}: {e}", path.display())),
     }
 }
@@ -735,6 +762,23 @@ const OVERVIEW_NAV_NOT_READY: u8 = 0;
 const OVERVIEW_NAV_PENDING: u8 = 1;
 const OVERVIEW_NAV_READY: u8 = 2;
 
+/// One recent playback failure shown in Overview.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PlaybackErrorDto {
+    pub id: u64,
+    pub item_title: String,
+    pub episode: Option<i64>,
+    pub code: String,
+    pub reason: String,
+    pub timestamp_ms: u64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PlaybackErrorRecord {
+    pub dto: PlaybackErrorDto,
+    pub dedupe_key: String,
+}
+
 pub struct GuiState {
     pub running: AtomicBool,
     pub app_state: Mutex<Option<SharedState>>,
@@ -777,6 +821,12 @@ pub struct GuiState {
     pub(crate) sync_today_cache: Mutex<TodayCountCache>,
     /// Reusable channel sender attached to each newly created `AppState`.
     pub sync_notify_tx: Mutex<Option<etlp_server::SyncNotifySender>>,
+    /// Reusable playback-failure channel sender, attached to each AppState.
+    pub playback_notify_tx:
+        Mutex<Option<etlp_server::PlaybackNotifySender>>,
+    /// Session-scoped recent playback failures (newest first, bounded).
+    pub(crate) playback_errors: Arc<Mutex<VecDeque<PlaybackErrorRecord>>>,
+    pub playback_error_seq: AtomicU64,
     /// Live mirror of `[gui].persist_recent_syncs`.
     pub persist_recent_syncs: AtomicBool,
     /// Live mirror of `[gui].recent_sync_limit` (`0` = unlimited).
@@ -871,6 +921,9 @@ impl GuiState {
             sync_history: Arc::new(Mutex::new(VecDeque::new())),
             sync_today_cache: Mutex::new(TodayCountCache::default()),
             sync_notify_tx: Mutex::new(None),
+            playback_notify_tx: Mutex::new(None),
+            playback_errors: Arc::new(Mutex::new(VecDeque::new())),
+            playback_error_seq: AtomicU64::new(0),
             persist_recent_syncs: AtomicBool::new(initial_persist),
             recent_sync_limit: AtomicUsize::new(initial_limit),
             sync_history_disk_lock: Mutex::new(()),
@@ -1142,6 +1195,59 @@ pub fn clear_recent_syncs(state: State<'_, GuiState>) -> Result<(), String> {
     clear_recent_syncs_at(&state, path.as_deref())
 }
 
+/// Push a playback failure into the bounded session-scoped Overview list.
+/// Returns the DTO that should be emitted to the frontend.
+pub(crate) fn push_playback_error(
+    state: &GuiState,
+    failure: etlp_server::PlaybackFailure,
+) -> PlaybackErrorDto {
+    let id = state.playback_error_seq.fetch_add(1, Ordering::Relaxed) + 1;
+    let dto = PlaybackErrorDto {
+        id,
+        item_title: failure.item_title,
+        episode: failure.episode,
+        code: failure.code,
+        reason: failure.reason,
+        timestamp_ms: failure.timestamp_ms,
+    };
+    let mut errors = state
+        .playback_errors
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(pos) = errors
+        .iter()
+        .position(|record| record.dedupe_key == failure.dedupe_key)
+    {
+        errors.remove(pos);
+    }
+    errors.push_front(PlaybackErrorRecord {
+        dto: dto.clone(),
+        dedupe_key: failure.dedupe_key,
+    });
+    errors.truncate(50);
+    dto
+}
+
+#[tauri::command]
+pub fn get_recent_playback_errors(
+    state: State<'_, GuiState>,
+) -> Vec<PlaybackErrorDto> {
+    state
+        .playback_errors
+        .lock()
+        .map(|errors| {
+            errors.iter().map(|record| record.dto.clone()).collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn clear_recent_playback_errors(state: State<'_, GuiState>) {
+    if let Ok(mut errors) = state.playback_errors.lock() {
+        errors.clear();
+    }
+}
+
 /// Consume whether the tray "About" action was triggered before the frontend
 /// finished mounting.
 #[tauri::command]
@@ -1182,6 +1288,8 @@ pub struct ConfigDto {
     pub proxy_https: String,
     pub proxy_enabled: bool,
     pub redirect_check_host: Vec<String>,
+    pub allowed_hosts: Vec<String>,
+    pub http_server_token: String,
     pub skip_certificate_verify: bool,
     // [dev] – misc
     pub log_level: String,
@@ -1217,6 +1325,9 @@ pub struct ConfigDto {
     /// Whether a Trakt token file is already cached on disk. Pure `is_file()`
     /// check: lets the UI show Trakt readiness without a network refresh.
     pub trakt_token_present: bool,
+    /// Local tri-state (plus not-connected): `not_connected`, `connected`,
+    /// `refresh_pending`, or `reauth_required`.
+    pub trakt_status: String,
     // [bangumi]
     pub bangumi_access_token: String,
     pub bangumi_enabled: bool,
@@ -1255,6 +1366,8 @@ impl From<&Config> for ConfigDto {
             proxy_https: c.dev.proxy_https.clone().unwrap_or_default(),
             proxy_enabled: c.dev.proxy_enabled,
             redirect_check_host: c.dev.redirect_check_host.clone(),
+            allowed_hosts: c.dev.allowed_hosts.clone(),
+            http_server_token: c.dev.http_server_token.clone().unwrap_or_default(),
             skip_certificate_verify: c.dev.skip_certificate_verify,
             log_level: c.dev.log_level.clone(),
             log_max_size_mb: c.dev.log_max_size_mb,
@@ -1303,6 +1416,7 @@ impl From<&Config> for ConfigDto {
             trakt_allow_duplicate: c.trakt.allow_duplicate,
             trakt_duplicate_throttle_secs: c.trakt.duplicate_throttle_secs,
             trakt_token_present: trakt_token_file_present(),
+            trakt_status: trakt_status_for_config(c),
             bangumi_access_token: c.bangumi.access_token.clone(),
             bangumi_enabled: c.bangumi.enabled,
             bangumi_enable_host: c.bangumi.enable_host.clone(),
@@ -1388,6 +1502,7 @@ fn apply_live_log_settings(
         handle.set_mask_users(&[
             &config.bangumi.username,
             &config.trakt.user_name,
+            config.dev.http_server_token.as_deref().unwrap_or(""),
         ]);
     }
     Ok(())
@@ -1425,6 +1540,9 @@ fn build_new_app_state(
     if let Ok(tx_guard) = state.sync_notify_tx.lock() {
         app_state.set_sync_notify_sender(tx_guard.clone());
     }
+    if let Ok(tx_guard) = state.playback_notify_tx.lock() {
+        app_state.set_playback_notify_sender(tx_guard.clone());
+    }
     app_state
 }
 
@@ -1437,6 +1555,11 @@ async fn apply_config_to_app_state(
 ) -> Result<(), String> {
     let new_speed_limit =
         new_config.gui.speed_limit_mb.saturating_mul(1024 * 1024);
+    let new_cache_path = new_config
+        .gui
+        .server_cache_path
+        .clone()
+        .unwrap_or_else(|| app_state.working_dir.join("cache"));
     let (bangumi_or_tmdb_changed, old_bgm_cache) = {
         let mut cfg = app_state
             .config
@@ -1472,6 +1595,7 @@ async fn apply_config_to_app_state(
     let mut dl_mgr = app_state.dl_manager.lock().await;
     dl_mgr.set_client(clients.download);
     dl_mgr.set_speed_limit(new_speed_limit);
+    dl_mgr.set_cache_path(new_cache_path);
     Ok(())
 }
 
@@ -1778,7 +1902,7 @@ fn requested_listen_port(value: &serde_json::Value) -> Result<u16, String> {
 async fn apply_running_port_change_locked(
     state: &GuiState,
     path: &Path,
-    value: &serde_json::Value,
+    _value: &serde_json::Value,
     previous_port: u16,
     next_port: u16,
     old_config: Config,
@@ -1800,16 +1924,42 @@ async fn apply_running_port_change_locked(
         .ok_or_else(|| "server state unavailable".to_owned())?;
 
     stop_server_locked(state).await?;
-    apply_config_to_app_state(&app_state, new_config, clients).await?;
-    install_and_spawn_server(
+    if let Err(e) =
+        apply_config_to_app_state(&app_state, new_config, clients).await
+    {
+        if let Err(rb) = rollback_running_port_change(
+            state,
+            &app_state,
+            old_config.clone(),
+            previous_port,
+        )
+        .await
+        {
+            warn!(error = %rb, "listen port rollback failed");
+        }
+        return Err(e);
+    }
+    if let Err(e) = install_and_spawn_server(
         state,
         Arc::clone(&app_state),
         next_port,
         listener,
-    )?;
+    ) {
+        if let Err(rb) = rollback_running_port_change(
+            state,
+            &app_state,
+            old_config.clone(),
+            previous_port,
+        )
+        .await
+        {
+            warn!(error = %rb, "listen port rollback failed");
+        }
+        return Err(e);
+    }
 
     let patch_path = path.to_path_buf();
-    let patch_value = value.clone();
+    let patch_value = serde_json::json!(next_port);
     let persist_result = match tokio::task::spawn_blocking(move || {
         patch_fields_prevalidated(
             &patch_path,
@@ -1853,9 +2003,10 @@ async fn rollback_running_port_change(
 ) -> Result<(), String> {
     let clients = build_server_clients(&old_config)?;
     let addr = SocketAddr::from(([127, 0, 0, 1], previous_port));
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .map_err(|e| format!("bind {addr}: {e}"))?;
+    // Bind the old port while the current server still serves on the new
+    // port. If the old port was stolen, the current server stays online
+    // instead of leaving the app with no listener.
+    let listener = bind_listener_with_retry(addr).await?;
     stop_server_locked(state).await?;
     apply_config_to_app_state(app_state, old_config, clients).await?;
     install_and_spawn_server(
@@ -1864,6 +2015,31 @@ async fn rollback_running_port_change(
         previous_port,
         listener,
     )
+}
+
+/// Bind a loopback listener after stopping a server. The old axum task may
+/// take a short moment to drop its listener; retry briefly before failing the
+/// rollback.
+async fn bind_listener_with_retry(
+    addr: SocketAddr,
+) -> Result<tokio::net::TcpListener, String> {
+    let mut last = None;
+    for attempt in 0..20 {
+        match tokio::net::TcpListener::bind(addr).await {
+            Ok(listener) => return Ok(listener),
+            Err(e) => {
+                last = Some(e);
+                if attempt < 19 {
+                    tokio::time::sleep(std::time::Duration::from_millis(50))
+                        .await;
+                }
+            }
+        }
+    }
+    Err(match last {
+        Some(e) => format!("bind {addr}: {e}"),
+        None => format!("bind {addr}: unknown error"),
+    })
 }
 
 /// Atomically persist the unified proxy address to both `dev.proxy_http` and
@@ -2157,6 +2333,7 @@ pub async fn update_config_field(
                 handle.set_mask_users(&[
                     &new_config.bangumi.username,
                     &new_config.trakt.user_name,
+                    new_config.dev.http_server_token.as_deref().unwrap_or(""),
                 ]);
                 info!(
                     enabled = new_config.dev.mix_log,
@@ -2321,11 +2498,13 @@ pub async fn update_config_field(
                     }
                 }
             }
-            if cleanup_errors.is_empty() {
-                Ok(())
-            } else {
-                Err(cleanup_errors.join("; "))
+            if !cleanup_errors.is_empty() {
+                warn!(
+                    errors = %cleanup_errors.join("; "),
+                    "config saved with post-save cleanup warnings"
+                );
             }
+            Ok(())
         }
         Err(e) => {
             error!(
@@ -2974,6 +3153,8 @@ pub struct TraktAccountStatus {
     pub using_custom_client_id: bool,
     pub has_effective_client_id: bool,
     pub authorized: bool,
+    /// `not_connected` | `connected` | `refresh_pending` | `reauth_required`
+    pub status: String,
     pub username: Option<String>,
     pub pending_auth: Option<TraktPendingAuth>,
 }
@@ -3211,13 +3392,7 @@ fn write_trakt_baseline_marker(
             etlp_config::write_config_str(&tmp, content).map_err(|e| {
                 format!("write temporary Trakt baseline marker: {e}")
             })?;
-            let result = crate::elevated_fs::copy_file(&tmp, &path);
-            let _ = std::fs::remove_file(&tmp);
-            result.map_err(|e| {
-                format!(
-                    "record unknown Trakt credential baseline with elevation: {e}"
-                )
-            })
+            crate::config_patch::copy_elevated_and_cleanup(&tmp, &path)
         }
         Err(e) => Err(format!(
             "record unknown Trakt credential baseline {}: {e}",
@@ -3570,6 +3745,23 @@ fn trakt_token_file_present() -> bool {
         .unwrap_or(false)
 }
 
+/// Locally knowable Trakt connection state.
+///
+/// This never performs a network request. A revoked refresh token cannot be
+/// detected locally; it surfaces as a sync failure instead.
+fn trakt_status_for_config(config: &Config) -> String {
+    let Some(dir) = platform::data_dir() else {
+        return "not_connected".to_owned();
+    };
+    let Some(effective) = config.trakt.effective_client_id() else {
+        return "not_connected".to_owned();
+    };
+    let path = dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
+    etlp_sync::trakt::token_connection_state_at(&path, effective)
+        .as_str()
+        .to_owned()
+}
+
 /// Delete the cached Trakt token at `path`.
 ///
 /// Uses the sync crate's token lock so an in-flight refresh/authorization
@@ -3885,14 +4077,11 @@ pub async fn get_trakt_account_status(
     let using_custom_client_id = config.trakt.using_custom_client_id();
     let has_effective_client_id = config.trakt.effective_client_id().is_some();
 
-    let authorized = if has_effective_client_id {
-        match build_trakt_api()? {
-            Some(mut api) => api.load_token().unwrap_or_default(),
-            None => false,
-        }
-    } else {
-        false
-    };
+    let status = trakt_status_for_config(&config);
+    let authorized = matches!(
+        status.as_str(),
+        "connected" | "refresh_pending"
+    );
 
     let pending_auth = active_trakt_pending_auth_at(&state, now_epoch_ms());
 
@@ -3901,6 +4090,7 @@ pub async fn get_trakt_account_status(
         using_custom_client_id,
         has_effective_client_id,
         authorized,
+        status,
         username: None,
         pending_auth,
     })
@@ -4282,6 +4472,7 @@ fn diagnostic_masker(config: &Config) -> etlp_logging::Masker {
         tmdb_key,
         config.dev.proxy_http.as_deref().unwrap_or("").trim(),
         config.dev.proxy_https.as_deref().unwrap_or("").trim(),
+        config.dev.http_server_token.as_deref().unwrap_or("").trim(),
     ] {
         masker.add_user(secret);
     }
@@ -8829,11 +9020,7 @@ fn write_default_config_with_template(
             ));
             etlp_config::write_config_str(&tmp, template)
                 .map_err(|e| format!("write temp default config: {e}"))?;
-            let result = crate::elevated_fs::copy_file(&tmp, path);
-            let _ = std::fs::remove_file(&tmp);
-            result.map_err(|e| {
-                format!("write default config with elevation: {e}")
-            })
+            crate::config_patch::copy_elevated_and_cleanup(&tmp, path)
         }
         Err(e) => {
             error!(path = %path.display(), "write default config failed: {e}");
@@ -12003,12 +12190,13 @@ mod tests {
             buf.push_back(simple_record(1));
         }
         let dir = tempfile::tempdir().expect("tempdir");
-        // A directory at the target path makes remove_file fail: memory must
-        // stay intact so the UI and disk remain consistent.
+        // A directory at the target path is moved aside so the active path is
+        // clear; deletion must not fail forever.
         let bad_path = dir.path().join("sync-history.json");
         std::fs::create_dir(&bad_path).expect("create blocking dir");
-        assert!(super::clear_recent_syncs_at(&state, Some(&bad_path)).is_err());
-        assert_eq!(state.sync_history.lock().map(|b| b.len()).unwrap_or(0), 1);
+        assert!(super::clear_recent_syncs_at(&state, Some(&bad_path)).is_ok());
+        assert!(!bad_path.exists());
+        assert_eq!(state.sync_history.lock().map(|b| b.len()).unwrap_or(0), 0);
 
         // Normal file removal clears both disk and memory.
         let good_dir = tempfile::tempdir().expect("tempdir");

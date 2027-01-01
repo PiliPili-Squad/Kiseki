@@ -109,6 +109,9 @@ async fn main() {
     // `users/<name>/…` URL path in a logged curl line.
     masker.add_user(&config.bangumi.username);
     masker.add_user(&config.trakt.user_name);
+    if let Some(token) = config.dev.http_server_token.as_deref() {
+        masker.add_user(token);
+    }
     let _ = init_logging(masker, &log_level, log_file.as_deref(), rotation);
 
     info!(

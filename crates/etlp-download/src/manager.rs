@@ -42,7 +42,11 @@ struct TaskEntry {
 /// All mutable state lives behind `Arc<Mutex<…>>` so the manager can be
 /// cheaply cloned and shared across tokio tasks.
 pub struct DownloadManager {
-    cache_path: PathBuf,
+    /// Directory for **new** downloads. Behind an `RwLock` so a
+    /// `[gui].server_cache_path` change can be applied on a service
+    /// restart/reload without rebuilding the manager (which would drop
+    /// in-flight task state and active player sessions).
+    cache_path: RwLock<PathBuf>,
     tasks: Arc<Mutex<HashMap<String, TaskEntry>>>,
     speed_limit: u64,
     semaphore: Arc<Semaphore>,
@@ -68,7 +72,7 @@ impl DownloadManager {
         client: reqwest::Client,
     ) -> Self {
         Self {
-            cache_path,
+            cache_path: RwLock::new(cache_path),
             tasks: Arc::new(Mutex::new(HashMap::new())),
             speed_limit,
             semaphore: Arc::new(Semaphore::new(max_concurrent)),
@@ -82,6 +86,31 @@ impl DownloadManager {
     /// **new** downloads without restarting the server.
     pub fn set_speed_limit(&mut self, speed_limit: u64) {
         self.speed_limit = speed_limit;
+    }
+
+    /// Point **new** downloads at `cache_path`.
+    ///
+    /// In-flight downloads keep writing where they were started, and neither
+    /// old cache files nor active player sessions are touched, so applying a
+    /// `[gui].server_cache_path` change never aborts work in progress. A
+    /// download already tracked by id keeps its original directory.
+    pub fn set_cache_path(&self, cache_path: PathBuf) {
+        // Recover from a poisoned lock: a plain path swap is still safe even
+        // if a previous holder panicked.
+        let mut guard = self
+            .cache_path
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = cache_path;
+    }
+
+    /// The cache directory currently used for new downloads.
+    #[must_use]
+    pub fn cache_path(&self) -> PathBuf {
+        self.cache_path
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Swap the HTTP client used for **new** downloads.
@@ -148,7 +177,7 @@ impl DownloadManager {
             url.clone(),
             id.clone(),
             self.client(),
-            &self.cache_path,
+            &self.cache_path(),
             None,
         )?;
         dl.download_only = false;
@@ -223,7 +252,7 @@ impl DownloadManager {
             url.clone(),
             id.clone(),
             self.client(),
-            &self.cache_path,
+            &self.cache_path(),
             None,
         )?;
         dl.download_only = true;
@@ -397,6 +426,51 @@ mod tests {
         let mgr = make_manager(&tmp);
         // Should not panic
         mgr.resume_or_pause("no-such-id").await;
+    }
+
+    #[tokio::test]
+    async fn set_cache_path_applies_to_new_downloads_only() {
+        let old = TempDir::new().unwrap();
+        let new = TempDir::new().unwrap();
+        // Pre-existing cache from the old directory must survive the change.
+        std::fs::write(old.path().join("keep.mkv"), b"cached").unwrap();
+
+        let mgr = make_manager(&old);
+        assert_eq!(mgr.cache_path(), old.path());
+        mgr.set_cache_path(new.path().to_path_buf());
+        assert_eq!(mgr.cache_path(), new.path());
+
+        // A new download's state sidecar lands in the new directory.
+        mgr.download_only("http://127.0.0.1:9/v.mkv".into(), "fresh".into())
+            .await
+            .unwrap();
+        assert!(new.path().join("fresh.json").is_file());
+        assert!(!old.path().join("fresh.json").exists());
+        assert!(old.path().join("keep.mkv").is_file());
+    }
+
+    #[tokio::test]
+    async fn tracked_download_keeps_its_original_cache_directory() {
+        let old = TempDir::new().unwrap();
+        let new = TempDir::new().unwrap();
+        let mgr = make_manager(&old);
+
+        mgr.download_only(
+            "http://127.0.0.1:9/v.mkv".into(),
+            "in-flight".into(),
+        )
+        .await
+        .unwrap();
+        mgr.set_cache_path(new.path().to_path_buf());
+        // Re-requesting the same id is a no-op: it stays with its own dir.
+        mgr.download_only(
+            "http://127.0.0.1:9/v.mkv".into(),
+            "in-flight".into(),
+        )
+        .await
+        .unwrap();
+        assert!(old.path().join("in-flight.json").is_file());
+        assert!(!new.path().join("in-flight.json").exists());
     }
 
     #[tokio::test]

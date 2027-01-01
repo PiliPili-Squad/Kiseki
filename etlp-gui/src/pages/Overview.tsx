@@ -10,9 +10,15 @@ import {
     type PointerEvent as ReactPointerEvent,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useI18n, useLocale } from "../i18n";
+import { useI18n, useLocale, type I18nKey } from "../i18n";
 import { localizeSyncReason } from "../syncReason";
+import {
+    mapBackendError,
+    type PlaybackErrorDto,
+    type TraktStatus,
+} from "./settings/types";
 import { useWindowActivity } from "../hooks/useWindowActivity";
 import { useServerUptimeOrNull } from "../hooks/useServerUptime";
 import { prefersReducedMotion } from "../display";
@@ -112,7 +118,37 @@ interface SyncConfigFlags {
     trakt_enabled?: boolean;
     trakt_enable_host?: string;
     trakt_token_present?: boolean;
+    trakt_status?: TraktStatus;
 }
+
+// ── Recent playback errors (session-scoped; backend keeps the bounded list) ──
+
+/** Upper bound mirrored from the backend so the drawer can never grow unbounded. */
+const PLAYBACK_ERROR_LIMIT = 50;
+
+/**
+ * Error ids acknowledged in this app session. Module-scoped so remounting
+ * Overview (e.g. leaving and returning to the tab) does not resurrect a badge
+ * for failures the user already looked at.
+ */
+const SEEN_PLAYBACK_ERRORS = new Set<number>();
+
+/** Localized playback failure reasons keyed by backend error code. */
+const PLAYBACK_ERROR_REASONS: Record<string, I18nKey> = {
+    player_missing: "pb_reason_player_missing",
+    player_spawn_failed: "pb_reason_spawn_failed",
+    player_exited_early: "pb_reason_player_exited",
+    player_endpoint_in_use: "pb_reason_endpoint_in_use",
+    player_endpoint_owner_mismatch: "pb_reason_endpoint_owner_mismatch",
+    media_token_required: "pb_reason_media_token_required",
+    // Compatibility aliases for older/other emitters.
+    player_init_failed: "pb_reason_player_init_failed",
+    player_exited: "pb_reason_player_exited",
+    playback_parse_failed: "pb_reason_player_init_failed",
+    spawn_failed: "pb_reason_spawn_failed",
+    endpoint_in_use: "pb_reason_endpoint_in_use",
+    endpoint_owner_mismatch: "pb_reason_endpoint_owner_mismatch",
+};
 
 const PAGE_STEP = 30;
 export const HOME_CURTAIN_KEY = "kiseki-home-curtain";
@@ -640,6 +676,11 @@ export default function Overview({
     const [copyingId, setCopyingId] = useState<number | null>(null);
     const [flashId, setFlashId] = useState<number | null>(null);
     const [confirmClearSyncs, setConfirmClearSyncs] = useState(false);
+    const [playbackErrors, setPlaybackErrors] = useState<PlaybackErrorDto[]>([]);
+    const [playbackErrorsOpen, setPlaybackErrorsOpen] = useState(false);
+    const [playbackErrorsUnread, setPlaybackErrorsUnread] = useState(0);
+    const playbackErrorsRef = useRef<PlaybackErrorDto[]>([]);
+    const playbackErrorsOpenRef = useRef(false);
     const syncsEpochRef = useRef(0);
     const syncsInFlightRef = useRef<Promise<"ok" | "empty" | "error" | "stale"> | null>(
         null,
@@ -681,6 +722,91 @@ export default function Overview({
     useEffect(() => {
         consumeJumpRef.current = onConsumeTimelineJump;
     }, [onConsumeTimelineJump]);
+
+    useEffect(() => {
+        playbackErrorsRef.current = playbackErrors;
+    }, [playbackErrors]);
+
+    useEffect(() => {
+        playbackErrorsOpenRef.current = playbackErrorsOpen;
+    }, [playbackErrorsOpen]);
+
+    useEffect(() => {
+        let cancelled = false;
+        let unlisten: (() => void) | undefined;
+        const apply = (incoming: PlaybackErrorDto[]) => {
+            setPlaybackErrors((prev) => {
+                // Same session/item failures replace the previous row instead
+                // of flooding the bounded list.
+                const kept = prev.filter(
+                    (e) =>
+                        !incoming.some(
+                            (rec) =>
+                                e.id === rec.id ||
+                                (e.item_title === rec.item_title &&
+                                    e.episode === rec.episode),
+                        ),
+                );
+                const merged = [...incoming, ...kept].sort(
+                    (a, b) => b.timestamp_ms - a.timestamp_ms,
+                );
+                return merged.slice(0, PLAYBACK_ERROR_LIMIT);
+            });
+            const fresh = incoming.filter((rec) => !SEEN_PLAYBACK_ERRORS.has(rec.id));
+            if (fresh.length === 0) return;
+            if (playbackErrorsOpenRef.current) {
+                for (const rec of fresh) SEEN_PLAYBACK_ERRORS.add(rec.id);
+            } else {
+                setPlaybackErrorsUnread((count) => count + fresh.length);
+            }
+        };
+        const fetchStored = () => {
+            void invoke<PlaybackErrorDto[]>("get_recent_playback_errors")
+                .then((list) => {
+                    if (cancelled || !Array.isArray(list) || list.length === 0) {
+                        return;
+                    }
+                    apply(list);
+                })
+                .catch(() => {
+                    /* older backend without the command */
+                });
+        };
+        // Register the live listener before reading the snapshot so a failure
+        // arriving between the two is not lost.
+        listen<PlaybackErrorDto>("playback-failed", (event) => {
+            if (cancelled || !event.payload) return;
+            apply([event.payload]);
+        })
+            .then((fn) => {
+                if (cancelled) {
+                    fn();
+                    return;
+                }
+                unlisten = fn;
+                fetchStored();
+            })
+            .catch(() => {
+                if (!cancelled) fetchStored();
+            });
+        return () => {
+            cancelled = true;
+            unlisten?.();
+        };
+    }, []);
+
+    const handleClearPlaybackErrors = useCallback(async () => {
+        try {
+            await invoke("clear_recent_playback_errors");
+            for (const rec of playbackErrorsRef.current) SEEN_PLAYBACK_ERRORS.add(rec.id);
+            setPlaybackErrors([]);
+            setPlaybackErrorsUnread(0);
+            setPlaybackErrorsOpen(false);
+            addToast(t("ov_pb_errors_cleared"));
+        } catch (e) {
+            addToast(`${t("ov_pb_errors_clear_failed")}: ${String(e)}`, true);
+        }
+    }, [addToast, t]);
 
     const recordsExist = recentSyncs.length > 0;
     const isOpen = initialLoaded && recordsExist && curtainPref !== "closed";
@@ -1350,20 +1476,27 @@ export default function Overview({
             lastConfigErrorRef.current = null;
             const bangumiReady =
                 Boolean(cfg.bangumi_enabled) && Boolean(cfg.bangumi_access_token?.trim());
+            // A stored token file alone is not a usable authorization: prefer
+            // the four-state status and fall back to file presence for older
+            // backends.
+            const traktAuthorized = cfg.trakt_status
+                ? cfg.trakt_status === "connected" ||
+                  cfg.trakt_status === "refresh_pending"
+                : Boolean(cfg.trakt_token_present);
             const traktReady =
                 Boolean(cfg.trakt_enabled) &&
-                Boolean(cfg.trakt_token_present) &&
+                traktAuthorized &&
                 Boolean(cfg.trakt_enable_host?.trim());
             const next = bangumiReady || traktReady;
             setSyncConfigured((prev) => (prev === next ? prev : next));
         } catch (e) {
-            const msg = String(e);
+            const msg = mapBackendError(e, t);
             if (lastConfigErrorRef.current !== msg) {
                 lastConfigErrorRef.current = msg;
                 addToast(msg, true);
             }
         }
-    }, [addToast]);
+    }, [addToast, t]);
 
     const refreshSyncs = useCallback((): Promise<"ok" | "empty" | "error" | "stale"> => {
         // Coalesce concurrent triggers (5 s poll + focus resume) into the
@@ -3198,6 +3331,107 @@ export default function Overview({
                 <div className="mist-top" aria-hidden="true" />
                 {dialFacade}
             </section>
+
+            {playbackErrors.length > 0 && (
+                <div className={`ov-pb-errors${playbackErrorsOpen ? " is-open" : ""}`}>
+                    {playbackErrorsOpen && (
+                        <div
+                            className="ov-pb-panel"
+                            role="region"
+                            aria-label={t("ov_pb_errors_title")}
+                        >
+                            <div className="ov-pb-head">
+                                <span className="ov-pb-title">
+                                    {t("ov_pb_errors_title")}
+                                </span>
+                                <div className="ov-pb-actions">
+                                    <button
+                                        type="button"
+                                        className="btn-text"
+                                        onClick={() => void handleClearPlaybackErrors()}
+                                    >
+                                        {t("ov_pb_errors_clear")}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="btn-text ov-pb-close"
+                                        aria-label={t("ov_pb_errors_close")}
+                                        onClick={() => setPlaybackErrorsOpen(false)}
+                                    >
+                                        ✕
+                                    </button>
+                                </div>
+                            </div>
+                            <ul className="ov-pb-list">
+                                {playbackErrors.map((rec) => {
+                                    const reasonKey = PLAYBACK_ERROR_REASONS[rec.code];
+                                    const episodeLabel =
+                                        rec.episode === null
+                                            ? t("ov_recent_sync_movie")
+                                            : t("ov_pb_episode", {
+                                                  episode: rec.episode,
+                                              });
+                                    return (
+                                        <li key={rec.id} className="ov-pb-item">
+                                            <div className="ov-pb-item-head">
+                                                <span className="ov-pb-item-title">
+                                                    {rec.item_title || "—"}
+                                                </span>
+                                                <span className="ov-pb-item-time">
+                                                    {formatClock(rec.timestamp_ms)}
+                                                </span>
+                                            </div>
+                                            <div className="ov-pb-item-meta">
+                                                {episodeLabel}
+                                            </div>
+                                            <div className="ov-pb-item-reason">
+                                                {reasonKey
+                                                    ? t(reasonKey)
+                                                    : rec.reason || rec.code}
+                                            </div>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        </div>
+                    )}
+                    <button
+                        type="button"
+                        className={`ov-pb-chip${
+                            playbackErrorsUnread > 0 ? " has-unread" : ""
+                        }`}
+                        aria-expanded={playbackErrorsOpen}
+                        aria-label={
+                            playbackErrorsUnread > 0
+                                ? `${t("ov_pb_errors_chip")} · ${t(
+                                      "ov_pb_errors_unread",
+                                      { count: playbackErrorsUnread },
+                                  )}`
+                                : t("ov_pb_errors_chip")
+                        }
+                        onClick={() => {
+                            const next = !playbackErrorsOpen;
+                            // Opening the drawer acknowledges the failures: the
+                            // unread badge only counts records the user has not
+                            // seen yet, and staying open keeps it at zero.
+                            if (next) {
+                                for (const rec of playbackErrorsRef.current) {
+                                    SEEN_PLAYBACK_ERRORS.add(rec.id);
+                                }
+                                setPlaybackErrorsUnread(0);
+                            }
+                            setPlaybackErrorsOpen(next);
+                        }}
+                    >
+                        <span className="ov-pb-chip-label">{t("ov_pb_errors_chip")}</span>
+                        {playbackErrorsUnread > 0 && (
+                            <span className="ov-pb-badge" aria-hidden="true">
+                                {playbackErrorsUnread}
+                            </span>
+                        )}
+                    </button>
+                </div>
+            )}
         </div>
     );
 }

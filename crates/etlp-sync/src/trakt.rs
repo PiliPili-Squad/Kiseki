@@ -36,7 +36,79 @@ pub struct TraktToken {
     pub client_id: String,
 }
 
+/// Locally determinable Trakt connection state.
+///
+/// Only information that can be checked without the network is used: whether a
+/// token file exists and parses, whether the stored `client_id` binding is
+/// compatible, whether the access token is still valid, and whether a refresh
+/// token is present. A revoked refresh token cannot be detected locally, so an
+/// expired-but-refreshable token is reported as [`Self::RefreshPending`] rather
+/// than [`Self::ReauthRequired`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TraktConnectionState {
+    /// No token file, or never authorized.
+    NotConnected,
+    /// Token parses, is bound to the effective Client ID, access token valid.
+    Connected,
+    /// Access token expired but a non-empty refresh token exists.
+    RefreshPending,
+    /// Token unreadable/corrupt, bound to another Client ID, or unrefreshable.
+    ReauthRequired,
+}
+
+impl TraktConnectionState {
+    /// Stable machine-readable label for DTOs and tests.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotConnected => "not_connected",
+            Self::Connected => "connected",
+            Self::RefreshPending => "refresh_pending",
+            Self::ReauthRequired => "reauth_required",
+        }
+    }
+
+    /// Whether the provider is usable (possibly after a refresh).
+    #[must_use]
+    pub fn is_connected(self) -> bool {
+        matches!(self, Self::Connected | Self::RefreshPending)
+    }
+}
+
 impl TraktToken {
+    /// Whether this token may be used with `effective_client_id`: an empty
+    /// stored binding is a legacy token and stays compatible.
+    #[must_use]
+    pub fn binding_matches(&self, effective_client_id: &str) -> bool {
+        let bound = self.client_id.trim();
+        bound.is_empty() || bound == effective_client_id.trim()
+    }
+
+    /// Whether a non-empty refresh token is available.
+    #[must_use]
+    pub fn has_refresh_token(&self) -> bool {
+        !self.refresh_token.trim().is_empty()
+    }
+
+    /// Classify this parsed token for `effective_client_id`, without network.
+    #[must_use]
+    pub fn connection_state(
+        &self,
+        effective_client_id: &str,
+    ) -> TraktConnectionState {
+        if self.access_token.trim().is_empty()
+            || !self.binding_matches(effective_client_id)
+            || !self.has_refresh_token()
+        {
+            return TraktConnectionState::ReauthRequired;
+        }
+        if self.is_valid() {
+            TraktConnectionState::Connected
+        } else {
+            TraktConnectionState::RefreshPending
+        }
+    }
+
     /// Refresh this many seconds before the real expiry, so a sync started just
     /// before the deadline still completes on the current token.
     ///
@@ -390,7 +462,15 @@ struct TokenLockGuard {
 
 async fn acquire_token_lock(token_path: &Path) -> TokenLockGuard {
     let process = process_token_lock().lock_owned().await;
-    let file = TokenFileLock::try_acquire(token_path);
+    // "It's ok to block on a dedicated blocking thread pool": the cross-process
+    // `flock` may wait on another process, which must never stall an async
+    // worker thread (and with it the whole sync task).
+    let path = token_path.to_path_buf();
+    let file =
+        tokio::task::spawn_blocking(move || TokenFileLock::try_acquire(&path))
+            .await
+            .ok()
+            .flatten();
     TokenLockGuard {
         _process: process,
         _file: file,
@@ -413,22 +493,82 @@ pub fn token_client_id_at(path: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Resolve `path` to the real file an atomic replace must target, following a
+/// chain of symbolic links, so a symlinked token file keeps being a link.
+///
+/// Relative link targets resolve against the link's own directory; a dangling
+/// link resolves to the (missing) path it points at; a plain file or an
+/// unreadable link resolves to `path` itself.
+fn resolve_token_write_target(path: &Path) -> PathBuf {
+    const MAX_HOPS: usize = 32;
+    let mut current = path.to_path_buf();
+    for _ in 0..MAX_HOPS {
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let Ok(link) = std::fs::read_link(&current) else {
+                    break;
+                };
+                current = if link.is_absolute() {
+                    link
+                } else {
+                    current
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or_else(|| Path::new("."))
+                        .join(link)
+                };
+            }
+            _ => break,
+        }
+    }
+    current
+}
+
 /// Atomically write a token payload to `path` using a temp file in the same
-/// directory followed by a flushed rename.
+/// directory followed by a flushed rename. A symlinked `path` receives the new
+/// bytes at its link target; the link itself stays a link.
 fn write_token_file_atomic(path: &Path, token: &TraktToken) -> Result<()> {
     use std::io::Write as _;
     let json = serde_json::to_string_pretty(token)?;
-    let dir = path
+    let target = resolve_token_write_target(path);
+    let dir = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
     std::fs::create_dir_all(&dir)?;
+    // `NamedTempFile` creates the temp file owner-only (0600 on Unix), so a
+    // token is never world-readable even for a moment.
     let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
     tmp.write_all(json.as_bytes())?;
     tmp.as_file().sync_all()?;
-    tmp.persist(path).map_err(|e| SyncError::Io(e.error))?;
+    tmp.persist(&target).map_err(|e| SyncError::Io(e.error))?;
     Ok(())
+}
+
+/// Classify the persisted token at `path` against `effective_client_id`
+/// using only local data (no network request).
+///
+/// Returns [`TraktConnectionState::NotConnected`] when no token file exists,
+/// [`TraktConnectionState::ReauthRequired`] when it exists but cannot be read
+/// or parsed, and otherwise the [`TraktToken::connection_state`] of the parsed
+/// token.
+#[must_use]
+pub fn token_connection_state_at(
+    path: &Path,
+    effective_client_id: &str,
+) -> TraktConnectionState {
+    let data = match std::fs::read_to_string(path) {
+        Ok(data) => data,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return TraktConnectionState::NotConnected;
+        }
+        Err(_) => return TraktConnectionState::ReauthRequired,
+    };
+    match serde_json::from_str::<TraktToken>(&data) {
+        Ok(token) => token.connection_state(effective_client_id),
+        Err(_) => TraktConnectionState::ReauthRequired,
+    }
 }
 
 /// Bind a legacy persisted token (written before `client_id` binding existed)
@@ -1703,6 +1843,157 @@ mod tests {
             crate::SyncProxy::default(),
         )
         .unwrap()
+    }
+
+    // ── token connection state ───────────────────────────────────────────────
+
+    #[test]
+    fn connection_state_four_states() {
+        let fresh = test_token();
+        assert_eq!(
+            fresh.connection_state("cid"),
+            TraktConnectionState::Connected
+        );
+
+        let expired = TraktToken {
+            created_at: 0,
+            expires_in: 0,
+            ..test_token()
+        };
+        assert_eq!(
+            expired.connection_state("cid"),
+            TraktConnectionState::RefreshPending
+        );
+
+        let no_refresh = TraktToken {
+            refresh_token: String::new(),
+            ..test_token()
+        };
+        assert_eq!(
+            no_refresh.connection_state("cid"),
+            TraktConnectionState::ReauthRequired
+        );
+
+        let other_binding = TraktToken {
+            client_id: "other".into(),
+            ..test_token()
+        };
+        assert_eq!(
+            other_binding.connection_state("cid"),
+            TraktConnectionState::ReauthRequired
+        );
+        // A legacy (unbound) token stays compatible with any effective ID.
+        assert!(fresh.binding_matches("anything"));
+        assert!(fresh.connection_state("anything").is_connected());
+    }
+
+    #[test]
+    fn token_connection_state_at_reads_the_persisted_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trakt_token.json");
+
+        assert_eq!(
+            token_connection_state_at(&path, "cid"),
+            TraktConnectionState::NotConnected
+        );
+
+        write_token_file_atomic(&path, &test_token()).unwrap();
+        assert_eq!(
+            token_connection_state_at(&path, "cid"),
+            TraktConnectionState::Connected
+        );
+
+        // Bound to another Client ID -> needs reauthorization.
+        let mut bound = test_token();
+        bound.client_id = "other".into();
+        write_token_file_atomic(&path, &bound).unwrap();
+        assert_eq!(
+            token_connection_state_at(&path, "cid"),
+            TraktConnectionState::ReauthRequired
+        );
+
+        std::fs::write(&path, b"not json").unwrap();
+        assert_eq!(
+            token_connection_state_at(&path, "cid"),
+            TraktConnectionState::ReauthRequired
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn token_write_preserves_symlink_and_stays_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real_token.json");
+        std::fs::write(&real, b"{}").unwrap();
+        let link = dir.path().join("trakt_token.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        write_token_file_atomic(&link, &test_token()).unwrap();
+
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "token file must stay a symlink"
+        );
+        let stored: TraktToken =
+            serde_json::from_str(&std::fs::read_to_string(&real).unwrap())
+                .unwrap();
+        assert_eq!(stored.access_token, "acc123");
+        let mode =
+            std::fs::metadata(&real).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "token file must stay owner-only");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn token_lock_does_not_block_the_async_worker() {
+        // The cross-process lock is taken on the blocking pool; acquiring it
+        // from a single-threaded runtime must still complete (a blocking
+        // `flock` on the worker thread would deadlock the test).
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trakt_token.json");
+        for _ in 0..3 {
+            let guard = acquire_token_lock(&path).await;
+            drop(guard);
+        }
+        assert!(dir.path().join("trakt_token.json.lock").exists());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn waiting_for_the_token_lock_does_not_stall_the_runtime() {
+        // Another holder (as if a second process) keeps the `.lock` file
+        // exclusively locked for ~400 ms. Acquiring it from a single-threaded
+        // runtime must park on the blocking pool, so the timer task below still
+        // fires while the acquisition is pending. A blocking `flock` on the
+        // worker thread would starve the timer until the lock was released.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trakt_token.json");
+        let (held_tx, held_rx) = std::sync::mpsc::channel();
+        let holder_path = path.clone();
+        let holder = std::thread::spawn(move || {
+            let guard = TokenFileLock::try_acquire(&holder_path);
+            held_tx.send(guard.is_some()).unwrap();
+            std::thread::sleep(Duration::from_millis(400));
+            drop(guard);
+        });
+        assert!(held_rx.recv().unwrap(), "holder must take the lock");
+
+        let ticker = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            std::time::Instant::now()
+        });
+        let guard = acquire_token_lock(&path).await;
+        let acquired_at = std::time::Instant::now();
+        let ticked_at = ticker.await.unwrap();
+        assert!(
+            ticked_at < acquired_at,
+            "the runtime stalled while waiting for the token lock"
+        );
+        drop(guard);
+        holder.join().unwrap();
     }
 
     // ── TraktToken::is_valid ──────────────────────────────────────────────────

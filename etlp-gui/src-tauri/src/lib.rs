@@ -9,7 +9,8 @@ pub mod webview_memory;
 use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{
-    LogicalSize, Manager, PhysicalPosition, PhysicalSize, WindowEvent,
+    Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize,
+    WindowEvent,
 };
 use tauri_plugin_autostart::MacosLauncher;
 
@@ -1275,6 +1276,68 @@ fn notify(app: &tauri::AppHandle, title: &str, body: &str) {
     notify_with_mode(app, title, body, mode);
 }
 
+/// Localized title/body for a playback failure OS notification.
+fn playback_notification_text(
+    error: &commands::PlaybackErrorDto,
+) -> (String, String) {
+    let chinese = sys_is_chinese();
+    let title = if chinese {
+        "Kiseki · 播放失败".to_owned()
+    } else {
+        "Kiseki · Playback failed".to_owned()
+    };
+    let reason = match (chinese, error.code.as_str()) {
+        (true, "player_missing") => "未找到播放器，请在设置中选择播放器",
+        (false, "player_missing") => {
+            "Player not found; choose a player in Settings"
+        }
+        (true, "player_spawn_failed") => "播放器启动失败",
+        (false, "player_spawn_failed") => "Failed to start the player",
+        (true, "player_endpoint_in_use")
+        | (true, "player_endpoint_owner_mismatch") => {
+            "播放器 IPC 端点已被占用或无法验证"
+        }
+        (false, "player_endpoint_in_use")
+        | (false, "player_endpoint_owner_mismatch") => {
+            "The player IPC endpoint is in use or could not be verified"
+        }
+        (true, "player_exited_early") | (true, "player_exited") => {
+            "播放器启动后立即退出"
+        }
+        (false, "player_exited_early") | (false, "player_exited") => {
+            "The player exited immediately"
+        }
+        (true, "playback_parse_failed") => "播放信息解析失败",
+        (false, "playback_parse_failed") => {
+            "Failed to parse playback information"
+        }
+        (true, "media_token_required") => "远程播放需要配置媒体令牌",
+        (false, "media_token_required") => {
+            "Remote playback requires a media token"
+        }
+        _ => error.reason.as_str(),
+    };
+    let item_name = if error.item_title.trim().is_empty() {
+        if chinese {
+            "未知条目".to_owned()
+        } else {
+            "Unknown item".to_owned()
+        }
+    } else {
+        error.item_title.clone()
+    };
+    let item = match error.episode {
+        Some(episode) => format!("{item_name} · E{episode}"),
+        None => item_name,
+    };
+    let body = if chinese {
+        format!("{item}：{reason}")
+    } else {
+        format!("{item}: {reason}")
+    };
+    (title, body)
+}
+
 /// Argument passed when the OS launches Kiseki at login.
 #[cfg(target_os = "windows")]
 const AUTOSTART_LAUNCH_ARG: &str = "--autostart";
@@ -1303,10 +1366,20 @@ pub(crate) fn enable_autostart(app: &tauri::AppHandle) -> Result<(), String> {
     app.autolaunch()
         .enable()
         .map_err(|e| format!("enable autostart: {e}"))?;
-    let exe = std::env::current_exe()
-        .map_err(|e| format!("resolve current exe: {e}"))?;
-    let app_name = app.package_info().name.clone();
-    write_windows_autostart_run_value(&app_name, &exe, &[AUTOSTART_LAUNCH_ARG])
+    let result = (|| {
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("resolve current exe: {e}"))?;
+        let app_name = app.package_info().name.clone();
+        write_windows_autostart_run_value(
+            &app_name,
+            &exe,
+            &[AUTOSTART_LAUNCH_ARG],
+        )
+    })();
+    if result.is_err() {
+        let _ = app.autolaunch().disable();
+    }
+    result
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -2400,7 +2473,11 @@ pub fn run() {
         .unwrap_or(true);
     let masker = etlp_logging::Masker::new(initial_mix_log);
     if let Some(cfg) = initial_config.as_ref() {
-        masker.set_users(&[&cfg.bangumi.username, &cfg.trakt.user_name]);
+        masker.set_users(&[
+            &cfg.bangumi.username,
+            &cfg.trakt.user_name,
+            cfg.dev.http_server_token.as_deref().unwrap_or(""),
+        ]);
     }
     let log_handle = etlp_logging::init(
         masker,
@@ -2508,6 +2585,38 @@ pub fn run() {
                             );
                         }));
                     }
+                }
+            });
+
+            // ── Playback failure notification & Overview history consumer ─────
+            let (playback_tx, mut playback_rx) = tokio::sync::mpsc::unbounded_channel::<
+                etlp_server::PlaybackFailure,
+            >();
+            {
+                let state = app.state::<GuiState>();
+                if let Ok(mut slot) = state.playback_notify_tx.lock() {
+                    *slot = Some(playback_tx);
+                }
+            }
+            let playback_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                while let Some(failure) = playback_rx.recv().await {
+                    let gui_state = playback_app.state::<GuiState>();
+                    let dto =
+                        commands::push_playback_error(gui_state.inner(), failure);
+                    if let Err(e) = playback_app.emit("playback-failed", &dto) {
+                        tracing::debug!(error = %e, "emit playback-failed");
+                    }
+                    let (title, body) = playback_notification_text(&dto);
+                    let app_handle = playback_app.clone();
+                    drop(tauri::async_runtime::spawn_blocking(move || {
+                        notify_with_mode(
+                            &app_handle,
+                            &title,
+                            &body,
+                            etlp_config::SyncNotifyMode::FailureOnly,
+                        );
+                    }));
                 }
             });
 
@@ -2670,6 +2779,8 @@ pub fn run() {
             commands::take_pending_overview,
             commands::get_recent_syncs_page,
             commands::clear_recent_syncs,
+            commands::get_recent_playback_errors,
+            commands::clear_recent_playback_errors,
             commands::start_trakt_device_auth,
             commands::cancel_trakt_device_auth,
             commands::get_trakt_account_status,

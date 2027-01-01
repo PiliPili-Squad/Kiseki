@@ -9,6 +9,10 @@ use serde_json::{Value, json};
 use tracing::info;
 
 use crate::platform::{open_folder, open_media_file, warn_if_not_exists};
+use crate::routes::play::{
+    ERR_PLAYER_MISSING, detect_player_kind, emit_playback_failure,
+    playback_error_response,
+};
 use crate::state::SharedState;
 
 // ── /miss_runtime_start_sec ────────────────────────────────────────────────────
@@ -424,6 +428,15 @@ fn build_remote_media_url(
     Some(url.into())
 }
 
+/// File name of `file_path`, used as the item label of a playback failure.
+fn media_file_title(file_path: &str) -> String {
+    std::path::Path::new(file_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(file_path)
+        .to_owned()
+}
+
 /// Extract the raw server-side media path from either `file_path` or a
 /// qBittorrent `info[0].save_path` + largest `file[].name` payload.
 fn resolve_play_media_raw_path(body: &PlayMediaFileBody) -> Option<String> {
@@ -452,12 +465,16 @@ fn resolve_play_media_raw_path(body: &PlayMediaFileBody) -> Option<String> {
 pub async fn play_media_file(
     State(state): State<SharedState>,
     Json(body): Json<PlayMediaFileBody>,
-) -> StatusCode {
+) -> (StatusCode, Json<Value>) {
     let Some(raw_file) = resolve_play_media_raw_path(&body) else {
         tracing::warn!(
             "play_media_file: rejected missing or invalid file_path"
         );
-        return StatusCode::BAD_REQUEST;
+        return playback_error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_file_path",
+            "missing or invalid file_path",
+        );
     };
     let trimmed_file = raw_file.trim();
     if trimmed_file.is_empty() || trimmed_file.starts_with('-') {
@@ -465,7 +482,11 @@ pub async fn play_media_file(
             file_path = ?trimmed_file,
             "play_media_file: rejected invalid file_path"
         );
-        return StatusCode::BAD_REQUEST;
+        return playback_error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_file_path",
+            "file_path must not be empty or start with '-'",
+        );
     }
 
     if !body.player_path.trim().is_empty() {
@@ -492,7 +513,11 @@ pub async fn play_media_file(
             }
             Err(e) => {
                 tracing::warn!("play_media_file: config lock poisoned: {e}");
-                return StatusCode::INTERNAL_SERVER_ERROR;
+                return playback_error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "config_unavailable",
+                    "configuration is unavailable",
+                );
             }
         };
 
@@ -508,36 +533,100 @@ pub async fn play_media_file(
             translated = ?translated,
             "play_media_file: rejected invalid or non-video translated file_path"
         );
-        return StatusCode::BAD_REQUEST;
+        return playback_error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_file_path",
+            "translated path is empty or not a playable video file",
+        );
     }
 
     let resolved_player =
         etlp_player::resolve_player_executable(configured_player.trim());
-    if resolved_player.is_empty() {
+    let player_kind = detect_player_kind(&resolved_player, &configured_player);
+    // DandanPlay is launched through a `ddplay:` URI / its own launcher, so a
+    // non-runnable configured exe must not reject playback. Every other kind
+    // needs an executable we can actually spawn.
+    if resolved_player.trim().is_empty() {
         tracing::warn!("play_media_file: no configured player executable");
-        return StatusCode::BAD_REQUEST;
+        return playback_error_response(
+            StatusCode::BAD_REQUEST,
+            ERR_PLAYER_MISSING,
+            "no player executable is configured",
+        );
+    }
+    if player_kind != etlp_core::PlayerKind::DandanPlay
+        && etlp_player::preview_player_launch(&resolved_player)
+            == etlp_player::LaunchPreview::Missing
+    {
+        tracing::warn!(
+            player = %resolved_player,
+            "play_media_file: player executable not found"
+        );
+        return playback_error_response(
+            StatusCode::BAD_REQUEST,
+            ERR_PLAYER_MISSING,
+            "player executable not found; choose a player in Kiseki settings",
+        );
     }
 
     let target = if !std::path::Path::new(translated).exists() {
-        server_side_href
+        let remote_href = server_side_href
             .as_deref()
-            .filter(|h| !h.trim().is_empty())
-            .filter(|_| crate::routes::media::has_video_extension(trimmed_file))
-            .and_then(|href| {
-                build_remote_media_url(href, trimmed_file, &http_server_token)
-            })
-            .unwrap_or_else(|| {
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .filter(|_| {
+                crate::routes::media::has_video_extension(trimmed_file)
+            });
+        match remote_href {
+            Some(href) => {
+                // A tokenless remote URL would only produce a 403 from
+                // `/send_media_file`; fail with a code the caller can explain.
+                if http_server_token.trim().is_empty() {
+                    tracing::warn!(
+                        "play_media_file: remote fallback needs dev.http_server_token"
+                    );
+                    return playback_error_response(
+                        StatusCode::BAD_REQUEST,
+                        "media_token_required",
+                        "remote media fallback requires a configured media token",
+                    );
+                }
+                build_remote_media_url(
+                    href,
+                    trimmed_file,
+                    http_server_token.trim(),
+                )
+                .unwrap_or_else(|| {
+                    warn_if_not_exists(translated);
+                    translated.to_owned()
+                })
+            }
+            None => {
                 warn_if_not_exists(translated);
                 translated.to_owned()
-            })
+            }
+        }
     } else {
         translated.to_owned()
     };
 
     if let Err(e) = open_media_file(&target, &resolved_player) {
         tracing::warn!("play_media_file: {e}");
+        emit_playback_failure(
+            &state,
+            0,
+            media_file_title(trimmed_file),
+            None,
+            "player_spawn_failed",
+            format!("failed to launch the player: {e}"),
+        );
+        return playback_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "player_spawn_failed",
+            format!("failed to launch the player: {e}"),
+        );
     }
-    StatusCode::OK
+    (StatusCode::OK, Json(json!({"msg": "ok"})))
 }
 
 #[cfg(test)]
@@ -548,7 +637,7 @@ mod tests {
 
     use super::{build_remote_media_url, join_remote_path};
     use crate::router::build_router;
-    use crate::state::test_helpers::test_state;
+    use crate::state::test_helpers::{test_state, use_local_test_player};
 
     #[tokio::test]
     async fn miss_runtime_store_and_retrieve() {
@@ -873,7 +962,8 @@ mod tests {
 
     #[tokio::test]
     async fn play_media_file_returns_200() {
-        let (state, _dir) = test_state();
+        let (state, dir) = test_state();
+        use_local_test_player(&state, &dir);
         let app = build_router(state);
         let body = serde_json::json!({
             "file_path": "/tmp/test.mkv",
@@ -948,7 +1038,8 @@ mod tests {
 
     #[tokio::test]
     async fn play_media_file_accepts_qb_payload_picks_largest_file() {
-        let (state, _dir) = test_state();
+        let (state, dir) = test_state();
+        use_local_test_player(&state, &dir);
         let app = build_router(state);
         let body = serde_json::json!({
             "href": "http://192.168.1.2:8080/",
@@ -971,7 +1062,8 @@ mod tests {
 
     #[tokio::test]
     async fn play_media_file_rejects_qb_parent_dir_traversal() {
-        let (state, _dir) = test_state();
+        let (state, dir) = test_state();
+        use_local_test_player(&state, &dir);
         let app = build_router(state);
         let body = serde_json::json!({
             "info": [{ "save_path": "/downloads/anime" }],
@@ -985,6 +1077,89 @@ mod tests {
             .unwrap();
         let res = app.oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// POST `/playMediaFile` with `body`, returning status and parsed JSON.
+    async fn play_media_file_call(
+        state: crate::state::SharedState,
+        body: serde_json::Value,
+    ) -> (StatusCode, serde_json::Value) {
+        let app = build_router(state);
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/playMediaFile")
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::to_vec(&body).unwrap()))
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let val =
+            serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+        (status, val)
+    }
+
+    #[tokio::test]
+    async fn play_media_file_reports_missing_player_json() {
+        let (state, _dir) = test_state();
+        let missing = if cfg!(windows) {
+            r"Z:\no\such\mpv.exe".to_owned()
+        } else {
+            "/no/such/dir/mpv".to_owned()
+        };
+        state.config.write().unwrap().dev.player_path = Some(missing);
+        let (status, body) = play_media_file_call(
+            state,
+            serde_json::json!({"file_path": "/tmp/test.mkv"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body.pointer("/error/code").and_then(|v| v.as_str()),
+            Some("player_missing")
+        );
+    }
+
+    #[tokio::test]
+    async fn play_media_file_requires_token_for_remote_fallback() {
+        let (state, dir) = test_state();
+        use_local_test_player(&state, &dir);
+        {
+            let mut cfg = state.config.write().unwrap();
+            cfg.dev.server_side_href =
+                Some("http://192.168.1.2:58000".to_owned());
+            cfg.dev.http_server_token = None;
+        }
+        let (status, body) = play_media_file_call(
+            state,
+            serde_json::json!({"file_path": "/srv/media/episode.mkv"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body.pointer("/error/code").and_then(|v| v.as_str()),
+            Some("media_token_required")
+        );
+    }
+
+    #[tokio::test]
+    async fn play_media_file_remote_fallback_with_token_is_accepted() {
+        let (state, dir) = test_state();
+        use_local_test_player(&state, &dir);
+        {
+            let mut cfg = state.config.write().unwrap();
+            cfg.dev.server_side_href =
+                Some("http://192.168.1.2:58000".to_owned());
+            cfg.dev.http_server_token = Some("s3cret".to_owned());
+        }
+        let (status, _body) = play_media_file_call(
+            state,
+            serde_json::json!({"file_path": "/srv/media/episode.mkv"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
     }
 
     #[test]

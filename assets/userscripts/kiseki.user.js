@@ -138,6 +138,19 @@
             serviceHelp: "请先打开 Kiseki 服务，再重新尝试播放。",
             errorTitle: "Kiseki · 离线",
             errorBody: "请启动配套程序后再试。",
+            playbackErrorTitle: "Kiseki · 无法播放",
+            playerMissing:
+                "未找到播放器。请在 Kiseki 设置中选择播放器后重试。",
+            mediaTokenRequired:
+                "远程播放需要访问令牌。" +
+                "请在 Kiseki 设置中填写 http_server_token 后重试。",
+            playerEndpointInUse:
+                "播放器控制接口已被占用。" +
+                "请关闭已打开的播放器，或不要配置静态 mpv IPC 端点。",
+            playerSpawnFailed:
+                "播放器启动失败。请检查 Kiseki 播放器设置后重试。",
+            playbackFailed:
+                "Kiseki 无法开始播放，请在 Kiseki 概览中查看最近错误。",
             portTitle: "端口设置",
             portBody: "脚本端口必须和配套程序设置端口一致。",
             invalidPort: "端口无效，请输入 1 到 65535 之间的整数。",
@@ -171,6 +184,19 @@
             serviceHelp: "請先開啟 Kiseki 服務，再重新嘗試播放。",
             errorTitle: "Kiseki · 離線",
             errorBody: "請啟動配套程式後再試。",
+            playbackErrorTitle: "Kiseki · 無法播放",
+            playerMissing:
+                "找不到播放器。請在 Kiseki 設定中選擇播放器後重試。",
+            mediaTokenRequired:
+                "遠端播放需要存取權杖。" +
+                "請在 Kiseki 設定中填寫 http_server_token 後重試。",
+            playerEndpointInUse:
+                "播放器控制介面已被占用。" +
+                "請關閉已開啟的播放器，或不要設定靜態 mpv IPC 端點。",
+            playerSpawnFailed:
+                "播放器啟動失敗。請檢查 Kiseki 播放器設定後重試。",
+            playbackFailed:
+                "Kiseki 無法開始播放，請在 Kiseki 概覽中查看最近錯誤。",
             portTitle: "連接埠設定",
             portBody: "腳本連接埠必須和配套程式設定連接埠一致。",
             invalidPort: "連接埠無效，請輸入 1 到 65535 之間的整數。",
@@ -208,6 +234,19 @@
             serviceHelp: "Open the Kiseki service first, then try again.",
             errorTitle: "Kiseki · Offline",
             errorBody: "Start the companion app and try again.",
+            playbackErrorTitle: "Kiseki · Playback failed",
+            playerMissing:
+                "No player found. Choose a player in Kiseki settings and try again.",
+            mediaTokenRequired:
+                "Remote playback needs an access token. " +
+                "Set http_server_token in Kiseki settings and try again.",
+            playerEndpointInUse:
+                "The player control endpoint is already in use. " +
+                "Close the running player or clear the static mpv IPC endpoint.",
+            playerSpawnFailed:
+                "The player failed to start. Check the Kiseki player settings and try again.",
+            playbackFailed:
+                "Kiseki could not start playback. See recent errors in Kiseki Overview.",
             portTitle: "Port setting",
             portBody:
                 "The userscript port must match the companion app port setting.",
@@ -606,7 +645,10 @@
         const remaining = routes.slice(1);
         const withTrailingSlash = route !== ROUTES.embyPrimary;
         return postLocalRoute(data, route, withTrailingSlash).catch((error) => {
-            if (remaining.length === 0) {
+            // A structured 4xx is a deterministic verdict from Kiseki itself
+            // (missing player, missing token, endpoint in use). Retrying the
+            // same payload on another route cannot change it.
+            if (remaining.length === 0 || isDeterministicLocalError(error)) {
                 throw error;
             }
             log("info", "route", "Route failed, trying fallback route.", {
@@ -616,6 +658,53 @@
             });
             return postLocalWithFallback(data, remaining);
         });
+    }
+
+    // Stable codes the backend returns in `{"error":{"code":...}}` bodies.
+    const LOCAL_ERROR_TEXT = Object.freeze({
+        player_missing: "playerMissing",
+        media_token_required: "mediaTokenRequired",
+        player_endpoint_in_use: "playerEndpointInUse",
+        player_endpoint_owner_mismatch: "playerEndpointInUse",
+        player_spawn_failed: "playerSpawnFailed",
+    });
+
+    function isDeterministicLocalError(error) {
+        if (!error || typeof error.code !== "string" || error.code === "") {
+            return false;
+        }
+        const status = Number(error.status);
+        return status >= 400 && status < 500;
+    }
+
+    // Extract the fixed `{"error":{"code":...,"message":...}}` body without
+    // logging parse noise for the plain-status endpoints.
+    function parseLocalErrorBody(response) {
+        const text =
+            response && typeof response.responseText === "string"
+                ? response.responseText
+                : "";
+        if (!text) {
+            return null;
+        }
+        let parsed = null;
+        try {
+            parsed = JSON.parse(text);
+        } catch (error) {
+            return null;
+        }
+        const detail = parsed && parsed.error;
+        if (!detail || typeof detail !== "object") {
+            return null;
+        }
+        const code = typeof detail.code === "string" ? detail.code : "";
+        if (!code) {
+            return null;
+        }
+        return {
+            code,
+            message: typeof detail.message === "string" ? detail.message : "",
+        };
     }
 
     function localPostKey(data, route) {
@@ -654,6 +743,11 @@
 
                     const error = new Error(`Unexpected local status: ${status}`);
                     error.status = status;
+                    const detail = parseLocalErrorBody(response);
+                    if (detail) {
+                        error.code = detail.code;
+                        error.serverMessage = detail.message;
+                    }
                     reject(error);
                 },
                 onerror: (error) => reject(error || new Error("Local request failed.")),
@@ -671,6 +765,20 @@
 
     function showLocalError(route, error) {
         const url = buildLocalUrl(route, route !== ROUTES.embyPrimary);
+        if (isDeterministicLocalError(error)) {
+            // Kiseki answered, but refused: show why on this page instead of
+            // claiming the playback was handed off.
+            log("error", "local-http", "Kiseki rejected the request.", {
+                url,
+                status: error.status,
+                code: error.code,
+                message: error.serverMessage,
+            });
+            const key = LOCAL_ERROR_TEXT[error.code] || "playbackFailed";
+            showNotice("playbackError", t(key));
+            return;
+        }
+
         log("error", "local-http", "Local service is unavailable.", { url, error });
         if (isServiceDownError(error)) {
             showNotice("service", null, { url });
@@ -1372,6 +1480,13 @@
                 title: t("portTitle"),
                 body: detail || t("portBody", params),
                 isError: false,
+            };
+        }
+        if (kind === "playbackError") {
+            return {
+                title: t("playbackErrorTitle"),
+                body: detail || t("playbackFailed"),
+                isError: true,
             };
         }
         return {

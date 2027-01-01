@@ -772,6 +772,43 @@ pub fn existing_config_path(dir: &Path) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+/// Resolve `path` to the real file an atomic replace must target, following a
+/// chain of symbolic links.
+///
+/// An atomic write renames a sibling temp file over the destination, which
+/// would otherwise replace the link itself with a regular file. Resolving
+/// first keeps the link intact and updates what it points at (e.g. a
+/// `config.toml` symlinked into a dotfiles repository). A relative link target
+/// is resolved against the link's own directory. A dangling link resolves to
+/// the (missing) path it points at; a plain file, or a link that cannot be
+/// read, resolves to `path` itself.
+#[must_use]
+pub fn resolve_atomic_write_target(path: &Path) -> PathBuf {
+    /// Guards against symlink loops (`a -> b -> a`) without recursion.
+    const MAX_HOPS: usize = 32;
+    let mut current = path.to_path_buf();
+    for _ in 0..MAX_HOPS {
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let Ok(link) = std::fs::read_link(&current) else {
+                    break;
+                };
+                current = if link.is_absolute() {
+                    link
+                } else {
+                    current
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or_else(|| Path::new("."))
+                        .join(link)
+                };
+            }
+            _ => break,
+        }
+    }
+    current
+}
+
 /// Write TOML config text to `path` with platform-appropriate encoding,
 /// creating any missing parent directories.
 ///
@@ -782,7 +819,9 @@ pub fn existing_config_path(dir: &Path) -> Option<PathBuf> {
 /// [`Config::load_file`] tolerates a BOM, the round-trip is lossless on every
 /// OS — a config saved on Windows still parses on macOS/Linux and vice versa.
 pub fn write_config_str(path: &Path, content: &str) -> std::io::Result<()> {
-    let dir = path
+    // Replace the real file, not a symlink pointing at it.
+    let target = resolve_atomic_write_target(path);
+    let dir = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
@@ -799,7 +838,7 @@ pub fn write_config_str(path: &Path, content: &str) -> std::io::Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     tmp.write_all(&bytes)?;
     tmp.as_file().sync_all()?;
-    tmp.persist(path).map_err(|e| e.error)?;
+    tmp.persist(&target).map_err(|e| e.error)?;
     Ok(())
 }
 
@@ -1313,6 +1352,56 @@ speed_dummy = 1.5
         let raw = std::fs::read(&path).expect("read raw");
         // The body must never contain a double BOM.
         assert!(!raw.starts_with(&[0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_config_str_preserves_symlink() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempdir().expect("tempdir");
+        let real = dir.path().join("dotfiles").join("config.toml");
+        std::fs::create_dir_all(real.parent().expect("parent")).expect("dirs");
+        std::fs::write(&real, "[emby]\nplayer = \"mpv\"\n").expect("seed");
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink(&real, &link).expect("symlink");
+
+        write_config_str(&link, "[emby]\nplayer = \"vlc\"\n")
+            .expect("write through symlink");
+
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .expect("meta")
+                .file_type()
+                .is_symlink(),
+            "config.toml must stay a symlink"
+        );
+        let cfg = Config::load_file(&real).expect("load");
+        assert_eq!(cfg.emby.player, "vlc");
+        let mode = std::fs::metadata(&real).expect("meta").permissions().mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "config must stay owner-only");
+    }
+
+    #[test]
+    fn resolve_atomic_write_target_handles_relative_links_and_plain_files() {
+        let dir = tempdir().expect("tempdir");
+        let plain = dir.path().join("plain.toml");
+        std::fs::write(&plain, "").expect("seed");
+        assert_eq!(resolve_atomic_write_target(&plain), plain);
+
+        let missing = dir.path().join("absent.toml");
+        assert_eq!(resolve_atomic_write_target(&missing), missing);
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("../shared.toml", &missing)
+                .expect("symlink");
+            assert_eq!(
+                resolve_atomic_write_target(&missing),
+                dir.path().join("../shared.toml")
+            );
+        }
     }
 
     #[test]

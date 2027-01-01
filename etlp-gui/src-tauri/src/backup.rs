@@ -256,9 +256,7 @@ pub fn restore_backup(path: &str) -> Result<(), String> {
             ));
             etlp_config::write_config_str(&tmp, body)
                 .map_err(|e| format!("write temp config: {e}"))?;
-            let result = crate::elevated_fs::copy_file(&tmp, &cfg);
-            let _ = std::fs::remove_file(&tmp);
-            result.map_err(|e| format!("write config with elevation: {e}"))
+            crate::config_patch::copy_elevated_and_cleanup(&tmp, &cfg)
         }
         Err(e) => Err(format!("write config: {e}")),
     }

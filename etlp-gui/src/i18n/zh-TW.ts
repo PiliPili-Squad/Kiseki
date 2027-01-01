@@ -15,6 +15,21 @@ export const zhTW: typeof zhCN = {
     ov_recent_sync_movie: "電影",
     ov_recent_sync_backfill_eps: "回補 {range}",
     ov_recent_sync_plus_eps: "回補 {count} 集",
+    ov_pb_errors_title: "最近播放錯誤",
+    ov_pb_errors_chip: "播放錯誤",
+    ov_pb_errors_unread: "{count} 則未讀",
+    ov_pb_errors_clear: "清除",
+    ov_pb_errors_cleared: "已清除播放錯誤記錄",
+    ov_pb_errors_clear_failed: "清除播放錯誤記錄失敗",
+    ov_pb_errors_close: "關閉",
+    ov_pb_episode: "第 {episode} 集",
+    pb_reason_player_missing: "找不到播放器執行檔",
+    pb_reason_player_init_failed: "播放器初始化失敗",
+    pb_reason_player_exited: "播放器啟動後立即結束",
+    pb_reason_spawn_failed: "播放器處理程序啟動失敗",
+    pb_reason_media_token_required: "遠端媒體需要先設定媒體存取權杖",
+    pb_reason_endpoint_in_use: "播放器控制端點已被佔用",
+    pb_reason_endpoint_owner_mismatch: "播放器控制端點屬於其他處理程序",
     sys_notifications: "通知",
     sys_sync_notify_mode: "同步結果通知",
     sys_sync_notify_mode_desc:
@@ -141,6 +156,15 @@ export const zhTW: typeof zhCN = {
         "啟用時：mpv 的 HTTP/HTTPS 流量走 HTTP 代理，Bangumi / Trakt / TMDB 等 API 請求按協議走對應代理；私有 IP（192.168.x、10.x、172.16–31.x 等）始終直連，內網媒體伺服器無需關閉此項。關閉後位址仍保留，所有連線直接發出。",
     net_skip_tls: "略過 TLS 憑證驗證",
     net_skip_tls_desc: "用於自簽憑證的媒體伺服器（存在安全風險）",
+    net_local_service: "本機服務",
+    net_http_token: "媒體存取權杖",
+    net_http_token_desc:
+        "遠端播放（server_side_href）與 /send_media_file 所需的權杖；留空表示不啟用遠端媒體傳送。該權杖不會寫入日誌或診斷。",
+    net_http_token_placeholder: "留空表示未設定",
+    net_allowed_hosts: "允許的 Host",
+    net_allowed_hosts_desc:
+        "本機服務額外接受的 Host，例如反向代理網域；儲存時會移除連接埠、方括號與結尾的點。",
+    net_allowed_hosts_placeholder: "nas.local:8096",
     net_redirect: "重新導向偵測",
     net_redirect_hosts: "需偵測重新導向的主機",
     net_redirect_hosts_desc:
@@ -582,6 +606,11 @@ export const zhTW: typeof zhCN = {
     trakt_status_expired: "授權碼已過期，請重新登入",
     trakt_status_denied: "已在瀏覽器中拒絕授權",
     trakt_status_error: "授權過程中發生錯誤",
+    trakt_state_refresh_pending: "已連結 · 待重新整理",
+    trakt_state_reauth_required: "需重新授權",
+    trakt_refresh_pending_desc: "存取權杖已過期，下次同步會自動重新整理。",
+    trakt_reauth_required_desc:
+        "已儲存的 Trakt 授權無法讀取、屬於其他應用程式，或缺少可用的重新整理權杖；請重新登入。",
     onboarding_title: "開始使用 Kiseki",
     onboarding_sub: "三步完成最關鍵的設定，之後都能在「偏好」裡隨時調整",
     onboarding_step_player: "本機播放器",
@@ -675,6 +704,8 @@ export const zhTW: typeof zhCN = {
     onboarding_bgm_token_invalid: "Bangumi 存取權杖驗證失敗，請檢查後重試",
     onboarding_bgm_user_mismatch:
         "存取權杖驗證成功，但使用者名稱 / UID 與該權杖所屬帳號不一致",
+    onboarding_bgm_saved_pending:
+        "Bangumi 憑證已儲存；目前網路不可用，稍後同步時會再次驗證",
     vp_filter_checking: "正在驗證…",
 
     // Navigation shell, timeline polish & appearance options
