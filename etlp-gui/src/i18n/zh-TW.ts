@@ -216,11 +216,11 @@ export const zhTW: typeof zhCN = {
     sys_trakt_id: "應用程式 ID",
     sys_trakt_id_desc:
         "可選：留空預設使用 Kiseki 內建登入；僅在使用自建 Trakt 應用程式時填寫",
-    sys_trakt_id_placeholder: "可選：自建 Trakt 應用程式的 Client ID",
+    sys_trakt_id_placeholder: "Client ID（可選）",
     sys_trakt_secret: "應用程式密鑰",
     sys_trakt_secret_desc:
         "可選：使用自訂 Trakt 機密應用程式時填寫；留空走無金鑰裝置碼登入",
-    sys_trakt_secret_placeholder: "可選：自建應用程式的 Client Secret",
+    sys_trakt_secret_placeholder: "Client Secret（可選）",
     sys_trakt_host: "啟用網域",
     sys_trakt_host_desc:
         "逗號分隔的網域關鍵字，符合任一項即啟用同步；留空則不匹配任何伺服器。",

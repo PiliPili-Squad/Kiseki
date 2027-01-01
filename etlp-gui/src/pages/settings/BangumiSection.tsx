@@ -1236,7 +1236,7 @@ function BangumiSection({
                         </>
                     }
                     value={cfg.tmdb_api_key}
-                    placeholder={`例如：${TMDB_EXAMPLE_KEY}`}
+                    placeholder="TMDB API Key"
                     mono
                     onCommit={(v) => update("tmdb", "api_key", v)}
                 />
@@ -1259,6 +1259,5 @@ function BangumiSection({
 // ── TMDB ───────────────────────────────────────────────────────────────────────
 
 const TMDB_API_URL = "https://www.themoviedb.org/settings/api";
-const TMDB_EXAMPLE_KEY = "C2ZNPRRG8GPQXMKB9MUOHO2NWIPPLJSJ";
 
 export default BangumiSection;

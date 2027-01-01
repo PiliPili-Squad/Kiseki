@@ -3725,7 +3725,8 @@ body.platform-macos .app.nav-console .sidebar {
     height: 32px;
     padding: 0 11px;
     min-width: 0;
-    width: 190px;
+    width: 230px;
+    max-width: 100%;
     border-radius: 6px;
     background: transparent;
 }
@@ -3764,6 +3765,13 @@ body.platform-macos .app.nav-console .sidebar {
 .input.code {
     font-family: var(--font-mono);
     font-size: 11.5px;
+}
+
+/* Keep placeholder hints in the UI sans face so mono inputs fit short hints
+   comfortably without awkward truncation. */
+.input.code::placeholder {
+    font-family: var(--font-sans);
+    font-size: 12px;
 }
 
 .input.error {

@@ -1053,14 +1053,11 @@ fn dispatch_notification_with<FReg, FSend>(
 
 fn close_tray_notice_copy(is_chinese: bool) -> (&'static str, &'static str) {
     if is_chinese {
-        (
-            "Kiseki 已最小化到托盘",
-            "服务仍在后台运行，点击托盘图标可重新打开主窗口。",
-        )
+        ("Kiseki 已收起至托盘", "后台运行中，点击托盘图标恢复")
     } else {
         (
-            "Kiseki is running in the tray",
-            "Background sync stays active. Click the tray icon to reopen.",
+            "Kiseki is in the tray",
+            "Still running. Click tray icon to reopen.",
         )
     }
 }

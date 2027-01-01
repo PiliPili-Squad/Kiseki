@@ -225,11 +225,11 @@ export const en: typeof zhCN = {
     sys_trakt_id: "Client ID",
     sys_trakt_id_desc:
         "Optional: leave empty to use the built-in Kiseki login; fill in only for your own Trakt API app",
-    sys_trakt_id_placeholder: "Optional: Client ID of your own Trakt app",
+    sys_trakt_id_placeholder: "Client ID (optional)",
     sys_trakt_secret: "Client Secret",
     sys_trakt_secret_desc:
         "Optional: only for your own confidential Trakt app; leave empty for keyless device-code login",
-    sys_trakt_secret_placeholder: "Optional: Client Secret of your own Trakt app",
+    sys_trakt_secret_placeholder: "Client Secret (optional)",
     sys_trakt_host: "Enable Host",
     sys_trakt_host_desc:
         "Comma-separated host keywords; sync is enabled when any keyword matches. Leave empty to match no server.",

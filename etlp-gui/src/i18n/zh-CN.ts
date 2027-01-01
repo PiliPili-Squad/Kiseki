@@ -214,11 +214,11 @@ export const zhCN = {
     sys_trakt_id: "应用 ID",
     sys_trakt_id_desc:
         "可选：留空默认使用 Kiseki 内置登录；仅在使用自建 Trakt 应用时填写",
-    sys_trakt_id_placeholder: "可选：自建 Trakt 应用的 Client ID",
+    sys_trakt_id_placeholder: "Client ID（可选）",
     sys_trakt_secret: "应用密钥",
     sys_trakt_secret_desc:
         "可选：使用自定义 Trakt 机密应用时填写；留空走无密钥设备码登录",
-    sys_trakt_secret_placeholder: "可选：自建应用的 Client Secret",
+    sys_trakt_secret_placeholder: "Client Secret（可选）",
     sys_trakt_host: "启用域名",
     sys_trakt_host_desc:
         "逗号分隔的域名关键词，匹配任意一项则启用同步；留空则不匹配任何服务器。",
