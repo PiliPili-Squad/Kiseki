@@ -69,9 +69,17 @@ export function normalizeProxyInput(raw: string): ProxyValidationResult {
     }
 
     // Reject an explicit empty port (e.g. `127.0.0.1:` or `http://127.0.0.1:/`)
-    // that WHATWG URL otherwise tolerates silently.
+    // that WHATWG URL otherwise tolerates silently, as well as bare `?`, `#`,
+    // backslashes, or non-root / dot path segments that URL parsing folds away.
     const afterScheme = candidate.slice(scheme.length + 3);
-    const authority = afterScheme.split(/[/?#]/, 1)[0] ?? "";
+    if (/[?#\\]/.test(afterScheme)) {
+        return { ok: false, reason: "invalid_format" };
+    }
+    const slashIdx = afterScheme.indexOf("/");
+    if (slashIdx !== -1 && afterScheme.slice(slashIdx) !== "/") {
+        return { ok: false, reason: "invalid_format" };
+    }
+    const authority = slashIdx === -1 ? afterScheme : afterScheme.slice(0, slashIdx);
     const hostPort = authority.includes("@")
         ? authority.slice(authority.lastIndexOf("@") + 1)
         : authority;
@@ -127,17 +135,32 @@ export function normalizeProxyInput(raw: string): ProxyValidationResult {
 
 /**
  * Normalize a persisted legacy proxy field for equality comparison only:
- * trims whitespace, lowercases an existing scheme, or prepends `http://`
- * when no scheme is present.
+ * trims whitespace, lowercases scheme and hostname, prepends `http://` when no
+ * scheme is present, and folds default ports (`:80` / `:443`).
  */
 export function normalizeProxyForComparison(raw: string | null | undefined): string {
     const trimmed = (raw ?? "").trim();
     if (!trimmed) return "";
     const match = SCHEME_RE.exec(trimmed);
-    const normalized = match
+    const candidate = match
         ? `${match[1].toLowerCase()}://${match[2]}`
         : `http://${trimmed}`;
-    return normalized.endsWith("/") ? normalized.slice(0, -1) : normalized;
+    const withoutTrailing = candidate.endsWith("/") ? candidate.slice(0, -1) : candidate;
+    try {
+        const parsed = new URL(withoutTrailing);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+            const auth = parsed.username
+                ? `${parsed.username}${parsed.password ? `:${parsed.password}` : ""}@`
+                : "";
+            const port = parsed.port ? `:${parsed.port}` : "";
+            const path =
+                parsed.pathname && parsed.pathname !== "/" ? parsed.pathname : "";
+            return `${parsed.protocol}//${auth}${parsed.hostname}${port}${path}${parsed.search}${parsed.hash}`;
+        }
+    } catch {
+        /* fall back to lowercased-scheme string for malformed legacy values */
+    }
+    return withoutTrailing;
 }
 
 export interface UnifiedProxyState {

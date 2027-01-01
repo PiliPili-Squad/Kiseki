@@ -795,7 +795,7 @@ impl GuiState {
 
     /// State for tests: never reads the host's config dir or data dir.
     #[cfg(test)]
-    fn new_for_test() -> Self {
+    pub(crate) fn new_for_test() -> Self {
         Self::from_initial_config(None, PathBuf::from("."))
     }
     /// Return the count of currently active player sessions, or 0 when idle/stopped.
@@ -1860,7 +1860,15 @@ where
     ) {
         TraktPostSaveAction::ExplicitChange => {}
         TraktPostSaveAction::Reconcile => {
-            if let Err(e) = reconcile_trakt_client_id(state, &new_config).await
+            let token_path =
+                data_dir.join(etlp_sync::TraktApi::TOKEN_FILE_NAME);
+            if let Err(e) = reconcile_trakt_token_at_with_baseline(
+                state,
+                &new_config,
+                &token_path,
+                Some(cfg_dir),
+            )
+            .await
             {
                 warn!("trakt credential reconciliation failed: {e}");
                 cleanup_errors.push(e);

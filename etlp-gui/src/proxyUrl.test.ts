@@ -78,6 +78,13 @@ describe("normalizeProxyInput", () => {
             "127.0.0.1 7890",
             "http://127.0.0.1:7890/path",
             "http://127.0.0.1:7890?a=1",
+            "http://127.0.0.1:7890?",
+            "http://127.0.0.1:7890#",
+            "http://127.0.0.1:7890#frag",
+            "http://127.0.0.1:7890\\",
+            "http://127.0.0.1:7890/.",
+            "http://127.0.0.1:7890/..",
+            "http://127.0.0.1:7890//",
             "://127.0.0.1:7890",
         ]) {
             expect(normalizeProxyInput(bad), `expected invalid: ${bad}`).toEqual({
@@ -109,6 +116,30 @@ describe("resolveUnifiedProxyState", () => {
             isLegacySplit: false,
             usesHttpsScheme: false,
         });
+        expect(
+            resolveUnifiedProxyState("http://LOCALHOST:7890", "http://localhost:7890"),
+        ).toEqual({
+            displayValue: "http://LOCALHOST:7890",
+            isLegacySplit: false,
+            usesHttpsScheme: false,
+        });
+        expect(
+            resolveUnifiedProxyState("http://localhost:80", "http://localhost"),
+        ).toEqual({
+            displayValue: "http://localhost:80",
+            isLegacySplit: false,
+            usesHttpsScheme: false,
+        });
+        expect(
+            resolveUnifiedProxyState(
+                "https://PROXY.EXAMPLE.COM:443/",
+                "https://proxy.example.com",
+            ),
+        ).toEqual({
+            displayValue: "https://PROXY.EXAMPLE.COM:443/",
+            isLegacySplit: false,
+            usesHttpsScheme: true,
+        });
     });
 
     it("detects legacy split config when values differ or only one side is set", () => {
@@ -139,6 +170,12 @@ describe("resolveUnifiedProxyState", () => {
         );
         expect(normalizeProxyForComparison("HTTPS://proxy.local:8443/")).toBe(
             "https://proxy.local:8443",
+        );
+        expect(normalizeProxyForComparison("http://LOCALHOST:80/")).toBe(
+            "http://localhost",
+        );
+        expect(normalizeProxyForComparison("https://EXAMPLE.COM:443")).toBe(
+            "https://example.com",
         );
         expect(normalizeProxyForComparison("   ")).toBe("");
     });

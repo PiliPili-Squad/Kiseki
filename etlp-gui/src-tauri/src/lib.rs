@@ -3068,12 +3068,12 @@ mod autostart_migration_tests {
     fn close_tray_notice_gates_once_respects_exiting_and_marker()
     -> Result<(), Box<dyn std::error::Error>> {
         // Atomic in-memory gate allows only the first claim per process.
-        let state = super::GuiState::default();
+        let state = super::GuiState::new_for_test();
         assert!(state.try_claim_close_tray_notice());
         assert!(!state.try_claim_close_tray_notice());
 
         // Exiting state blocks claiming entirely.
-        let exiting_state = super::GuiState::default();
+        let exiting_state = super::GuiState::new_for_test();
         exiting_state.mark_app_exiting();
         assert!(!exiting_state.try_claim_close_tray_notice());
 

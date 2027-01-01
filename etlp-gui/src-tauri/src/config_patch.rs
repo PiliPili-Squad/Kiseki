@@ -21,17 +21,43 @@ fn write_config_str(path: &Path, content: &str) -> Result<(), String> {
     }
 }
 
-fn write_config_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+fn write_file_bytes_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("create config dir: {e}"))?;
+        std::fs::create_dir_all(parent)?;
     }
-    match std::fs::write(path, bytes) {
+
+    let mut tmp_name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
+    tmp_name.push(format!(".{}.tmp", std::process::id()));
+    let tmp = path.with_file_name(tmp_name);
+
+    {
+        let mut file = std::fs::File::create(&tmp)?;
+        if let Err(e) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+            drop(file);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+    }
+
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn write_config_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    match write_file_bytes_atomic(path, bytes) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
             let tmp = std::env::temp_dir()
                 .join(format!("etlp-config-{}.toml", std::process::id()));
-            std::fs::write(&tmp, bytes)
+            write_file_bytes_atomic(&tmp, bytes)
                 .map_err(|e| format!("write temp config: {e}"))?;
             let result = crate::elevated_fs::copy_file(&tmp, path);
             let _ = std::fs::remove_file(&tmp);
@@ -352,5 +378,20 @@ log_level = \"info\"
             content.contains("player = \"iina\""),
             "patch on new file failed"
         );
+    }
+
+    #[test]
+    fn restore_raw_bytes_replaces_atomically_and_preserves_bytes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, b"new content").expect("seed");
+
+        let raw: &[u8] = b"# comment\r\nkey = \"val\"\r\n\xff";
+        restore_raw_bytes(&path, raw).expect("restore");
+
+        assert_eq!(std::fs::read(&path).expect("read"), raw);
+        let tmp = path
+            .with_file_name(format!("config.toml.{}.tmp", std::process::id()));
+        assert!(!tmp.exists(), "temp file must be cleaned up");
     }
 }

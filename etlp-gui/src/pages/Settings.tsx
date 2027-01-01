@@ -788,10 +788,8 @@ function UnifiedProxyRow({
         }
     };
 
-    const showHttpsNotice =
-        !errorText &&
-        (draft.trim().toLowerCase().startsWith("https://") ||
-            (resolved.usesHttpsScheme && draft.trim() === resolved.displayValue.trim()));
+    const draftNormalized = normalizeProxyInput(draft);
+    const showHttpsNotice = !errorText && draftNormalized.ok && draftNormalized.isHttps;
 
     return (
         <div className="row row-proxy-unified">
