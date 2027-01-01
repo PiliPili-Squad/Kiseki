@@ -14,7 +14,7 @@ import { useDocumentVisible } from "./hooks/useDocumentVisible";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { currentMonitor, getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useI18n } from "./i18n";
 import type { I18nKey } from "./i18n";
@@ -2100,8 +2100,12 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
 
 // ── Root ─────────────────────────────────────────────────────────────────────────
 
+const BASE_MIN_WINDOW_WIDTH = 680;
+const BASE_MIN_WINDOW_HEIGHT = 500;
+
 export default function App() {
     const [display, setDisplay] = useState<DisplaySettings>(loadDisplay);
+    const zoomFactor = displayZoomFactor(display);
 
     useEffect(() => {
         applyDisplay(display);
@@ -2109,9 +2113,6 @@ export default function App() {
         const mode = resolveThemeMode(display.theme);
 
         try {
-            void getCurrentWebview()
-                .setZoom(displayZoomFactor(display))
-                .catch(() => {});
             void invoke("set_window_visual_style", {
                 style: display.uiStyle,
                 mode,
@@ -2120,6 +2121,42 @@ export default function App() {
             // Standalone browser previews do not provide Tauri's webview API.
         }
     }, [display]);
+
+    // Scale minimum window logical dimensions up with UI zoom (clamped to the
+    // current monitor work area) so zoomed CSS viewports keep >= 680x500 room.
+    useEffect(() => {
+        let cancelled = false;
+        try {
+            void getCurrentWebview()
+                .setZoom(zoomFactor)
+                .catch(() => {});
+            void (async () => {
+                const scale = Math.max(1, zoomFactor);
+                let minW = Math.ceil(BASE_MIN_WINDOW_WIDTH * scale);
+                let minH = Math.ceil(BASE_MIN_WINDOW_HEIGHT * scale);
+                if (scale > 1) {
+                    const monitor = await currentMonitor().catch(() => null);
+                    if (monitor && monitor.scaleFactor > 0) {
+                        const workW = Math.floor(
+                            monitor.workArea.size.width / monitor.scaleFactor,
+                        );
+                        const workH = Math.floor(
+                            monitor.workArea.size.height / monitor.scaleFactor,
+                        );
+                        minW = Math.max(BASE_MIN_WINDOW_WIDTH, Math.min(minW, workW));
+                        minH = Math.max(BASE_MIN_WINDOW_HEIGHT, Math.min(minH, workH));
+                    }
+                }
+                if (cancelled) return;
+                await getCurrentWindow().setMinSize(new LogicalSize(minW, minH));
+            })().catch(() => {});
+        } catch {
+            // Standalone browser previews do not provide Tauri's webview API.
+        }
+        return () => {
+            cancelled = true;
+        };
+    }, [zoomFactor]);
 
     // Follow live OS theme / reduced-motion changes while `system` is selected.
     useEffect(() => {
