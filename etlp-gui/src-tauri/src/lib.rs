@@ -4,6 +4,7 @@ pub mod backup;
 pub mod commands;
 pub mod config_patch;
 pub mod elevated_fs;
+pub mod webview_memory;
 
 use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -14,7 +15,7 @@ use tauri_plugin_autostart::MacosLauncher;
 
 use commands::GuiState;
 
-const MAIN_WINDOW_LABEL: &str = "main";
+pub(crate) const MAIN_WINDOW_LABEL: &str = "main";
 const WINDOW_TITLE: &str = "Kiseki";
 const DEFAULT_WINDOW_WIDTH: f64 = 1120.0;
 const DEFAULT_WINDOW_HEIGHT: f64 = 700.0;
@@ -1818,6 +1819,11 @@ fn create_main_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
     .visible(false)
     .transparent(false);
 
+    #[cfg(target_os = "windows")]
+    let builder = builder.additional_browser_args(
+        webview_memory::WINDOWS_ADDITIONAL_BROWSER_ARGS,
+    );
+
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
@@ -1831,6 +1837,7 @@ fn create_main_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
         }
     };
 
+    webview_memory::on_window_created(&window);
     restore_window_state(app, &window);
     // Windows owns the frame in React; macOS keeps native traffic lights and
     // Linux keeps the native frame.
@@ -2557,6 +2564,11 @@ pub fn run() {
                 })
                 .build(app)?;
 
+            // Periodic WebView2 memory-target reevaluation (1 s, Windows
+            // only) so the focused-idle threshold triggers without a frontend
+            // timer.
+            webview_memory::spawn_monitor(app.handle().clone());
+
             // On silent start, keep the app in the tray without creating any
             // WebView window so WebView2/WebKit processes are never spawned
             // until the user explicitly opens the UI.
@@ -2670,6 +2682,7 @@ pub fn run() {
             commands::complete_onboarding,
             commands::detect_players,
             set_window_visual_style,
+            webview_memory::report_ui_activity,
         ])
         .on_window_event(|window, event| {
             match event {
@@ -2714,6 +2727,7 @@ pub fn run() {
                 }
 
                 WindowEvent::Destroyed => {
+                    webview_memory::on_window_destroyed();
                     let state = window.app_handle().state::<GuiState>();
                     state.mark_main_window_not_ready();
                     // The WebView is gone, but the Trakt device-auth poll (if

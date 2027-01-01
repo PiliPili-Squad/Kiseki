@@ -1122,6 +1122,7 @@ dependencies = [
  "tower-http 0.7.0",
  "tracing",
  "ttf-parser",
+ "webview2-com",
  "window-vibrancy",
  "windows 0.61.3",
  "zip",
