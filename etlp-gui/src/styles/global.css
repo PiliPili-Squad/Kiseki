@@ -483,20 +483,21 @@ body.platform-macos .app {
     top: -120px;
     left: 50%;
     transform: translateX(-50%);
-    width: 660px;
-    height: 190px;
-    background: linear-gradient(
-        90deg,
-        rgba(103, 191, 164, 0.2),
-        rgba(252, 231, 233, 0.14),
-        rgba(152, 128, 214, 0.22)
+    width: 860px;
+    height: 300px;
+    background: radial-gradient(
+        ellipse 48% 52% at 50% 42%,
+        rgba(103, 191, 164, 0.16) 0%,
+        rgba(252, 231, 233, 0.11) 36%,
+        rgba(152, 128, 214, 0.13) 62%,
+        transparent 100%
     );
-    filter: blur(78px);
-    opacity: 0.36;
+    opacity: 0.48;
+    pointer-events: none;
 }
 
 [data-mode="light"] .mist-top {
-    opacity: 0.22;
+    opacity: 0.3;
 }
 
 [data-bg="mist"] .mist-top {
@@ -746,11 +747,34 @@ body.platform-macos .topbar {
     flex-shrink: 0;
 }
 
-.k-logo-box svg {
+.k-logo-content {
+    position: relative;
+    width: 24px;
+    height: 24px;
+    transform-origin: center center;
+}
+
+.k-logo-img {
     width: 24px;
     height: 24px;
     display: block;
-    border-radius: 6px;
+    transition:
+        opacity 0.32s ease,
+        filter 0.32s ease;
+}
+
+.k-logo-overlay {
+    position: absolute;
+    inset: 0;
+    width: 24px;
+    height: 24px;
+    display: block;
+    pointer-events: none;
+}
+
+.k-logo-static {
+    display: block;
+    flex-shrink: 0;
 }
 
 @keyframes orbitFlowA {
@@ -810,6 +834,7 @@ body.platform-macos .topbar {
     }
 }
 
+/* Percentage offsets match the original 1024-unit SVG viewBox tremor on a 24px box. */
 @keyframes offlineShake {
     0% {
         transform: translate3d(0, 0, 0);
@@ -818,16 +843,16 @@ body.platform-macos .topbar {
         transform: translate3d(0, 0, 0);
     }
     32% {
-        transform: translate3d(-18px, 0, 0);
+        transform: translate3d(-1.76%, 0, 0);
     }
     44% {
-        transform: translate3d(14px, 0, 0);
+        transform: translate3d(1.37%, 0, 0);
     }
     56% {
-        transform: translate3d(-8px, 0, 0);
+        transform: translate3d(-0.78%, 0, 0);
     }
     68% {
-        transform: translate3d(4px, 0, 0);
+        transform: translate3d(0.39%, 0, 0);
     }
     80% {
         transform: translate3d(0, 0, 0);
@@ -908,25 +933,6 @@ body.platform-macos .topbar {
     }
 }
 
-/* R1b staggered continuous full-orbit gradient rotation (5.4s CW vs 7.1s CCW) */
-@keyframes orbitGradSpinA {
-    from {
-        transform: rotate(0deg);
-    }
-    to {
-        transform: rotate(360deg);
-    }
-}
-
-@keyframes orbitGradSpinB {
-    from {
-        transform: rotate(95deg);
-    }
-    to {
-        transform: rotate(-265deg);
-    }
-}
-
 .k-orbits-wrap {
     transform-origin: 512px 512px;
 }
@@ -953,70 +959,20 @@ body.platform-macos .topbar {
     transition: opacity 0.3s ease;
 }
 
-.k-base-g {
-    transition:
-        opacity 0.32s ease,
-        filter 0.32s ease;
-}
-
-.k-base-static,
-.k-base-flow {
-    transition: opacity 0.32s ease;
-}
-
-.k-base-flow {
-    opacity: 0;
-}
-
-.k-flow-rot-a,
-.k-flow-rot-b {
-    transform-origin: 0px 0px;
-}
-
 .k-logo-box.just-started .k-shimmer-a {
-    filter: drop-shadow(0 0 6px rgba(140, 226, 198, 0.65));
     animation: orbitFlowA 1150ms cubic-bezier(0.32, 0.08, 0.2, 1) forwards;
 }
 
 .k-logo-box.just-started .k-shimmer-b {
-    filter: drop-shadow(0 0 6px rgba(184, 163, 235, 0.65));
     animation: orbitFlowB 1150ms 70ms cubic-bezier(0.32, 0.08, 0.2, 1) forwards;
 }
 
 .k-logo-box.just-started .k-star-g {
-    filter: drop-shadow(0 0 8px rgba(252, 231, 233, 0.6));
     animation: starIgnite 920ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* R1b natural staggered full-orbit gradient rotation (standard motion only) */
-[data-orbit="flow10"] .k-logo-box.is-running:not(.just-started) .k-base-static {
-    opacity: 0;
-}
-
-[data-orbit="flow10"] .k-logo-box.is-running:not(.just-started) .k-base-flow {
-    opacity: 1;
-}
-
-[data-orbit="flow10"] .k-logo-box.is-running:not(.just-started) .k-flow-rot-a {
-    animation: orbitGradSpinA 5.4s linear infinite;
-}
-
-[data-orbit="flow10"] .k-logo-box.is-running:not(.just-started) .k-flow-rot-b {
-    animation: orbitGradSpinB 7.1s linear infinite;
-}
-
-/* Static motion keeps the canonical static base and hides rotating/beam layers. */
-[data-orbit="static"] .k-base-static {
-    opacity: 1 !important;
-}
-
-[data-orbit="static"] .k-base-flow,
-[data-orbit="static"] .k-shimmer-a,
-[data-orbit="static"] .k-shimmer-b {
-    opacity: 0 !important;
-}
-
-.k-logo-box.is-stopped .k-base-g {
+/* Dim only the icon bitmap itself so the outer micro-red status halo stays crisp. */
+.k-logo-box.is-stopped .k-logo-img {
     opacity: 0.36;
     filter: saturate(0.28);
 }
@@ -1035,7 +991,8 @@ body.platform-macos .topbar {
     pointer-events: none;
 }
 
-.k-logo-box.just-stopped .k-orbits-wrap {
+/* Shake the wrapper holding both the static PNG and overlay so they never tear. */
+.k-logo-box.just-stopped .k-logo-content {
     animation: offlineShake 950ms cubic-bezier(0.36, 0.07, 0.19, 0.97) forwards;
 }
 
@@ -1053,6 +1010,10 @@ body.platform-macos .topbar {
 
 .k-logo-box.just-stopped .k-star-g {
     animation: starFizzle 1250ms ease-out forwards;
+}
+
+[data-orbit="static"] .k-logo-overlay {
+    display: none !important;
 }
 
 /* ── Centered primary nav with GPU sliding pill ─────────────────────────── */
@@ -2153,7 +2114,7 @@ body.platform-unknown .right-area {
     margin-bottom: 4px;
 }
 
-.dial-ring-svg {
+.dial-layer {
     position: absolute;
     inset: 0;
     width: 248px;
@@ -2180,18 +2141,31 @@ body.platform-unknown .right-area {
 }
 
 .dial-spin-cw {
-    transform-origin: 124px 124px;
+    transform-origin: center center;
     animation: kisekiDialCW 34s linear infinite;
 }
 
 .dial-spin-ccw {
-    transform-origin: 124px 124px;
+    transform-origin: center center;
     animation: kisekiDialCCW 54s linear infinite;
+}
+
+/* Promote each spinning ring to its own compositor layer only while actively spinning. */
+.ov-stage.is-closed .dial-hero.is-spinning .dial-spin-cw,
+.ov-stage.is-closed .dial-hero.is-spinning .dial-spin-ccw {
+    will-change: transform;
+}
+
+.dial-hero.is-paused .dial-spin-cw,
+.dial-hero.is-paused .dial-spin-ccw {
+    animation-play-state: paused;
+    will-change: auto;
 }
 
 .dial-hero.is-stopped .dial-spin-cw,
 .dial-hero.is-stopped .dial-spin-ccw {
     animation-play-state: paused;
+    will-change: auto;
     opacity: 0.42;
 }
 
@@ -2543,6 +2517,7 @@ body.platform-unknown .right-area {
     overscroll-behavior: contain;
     scrollbar-width: thin;
     scrollbar-color: var(--line-strong) transparent;
+    scrollbar-gutter: stable;
     outline: none;
 }
 
@@ -2867,10 +2842,11 @@ body.platform-unknown .right-area {
     display: none;
 }
 
-/* Pause the covered dial animations while the timeline layer is showing. */
+/* Pause the covered dial animations and release compositor hints while open. */
 .ov-stage.is-open .dial-spin-cw,
 .ov-stage.is-open .dial-spin-ccw {
     animation-play-state: paused;
+    will-change: auto;
 }
 
 /* ── Console sidebar (optional 204 ↔ 64 icon-rail shell) ───────────────── */
@@ -5759,12 +5735,9 @@ body.platform-macos .app.nav-console .sidebar {
 /* ── Static motion: nothing moves at all ────────────────────────────────── */
 
 [data-orbit="static"] .k-star-g,
-[data-orbit="static"] .k-base-g,
-[data-orbit="static"] .k-base-static,
-[data-orbit="static"] .k-base-flow,
+[data-orbit="static"] .k-logo-content,
+[data-orbit="static"] .k-logo-img,
 [data-orbit="static"] .k-orbits-wrap,
-[data-orbit="static"] .k-flow-rot-a,
-[data-orbit="static"] .k-flow-rot-b,
 [data-orbit="static"] .k-logo-box.just-started,
 [data-orbit="static"] .k-logo-box.just-stopped,
 [data-orbit="static"] .k-shimmer-a,
@@ -5821,26 +5794,24 @@ body.platform-macos .app.nav-console .sidebar {
     filter: none !important;
 }
 
+[data-orbit="static"] .dial-spin-cw,
+[data-orbit="static"] .dial-spin-ccw {
+    will-change: auto !important;
+}
+
 /* ── Reduced motion ─────────────────────────────────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
-    .k-base-static {
-        opacity: 1 !important;
-    }
-
-    .k-base-flow,
-    .k-shimmer-a,
-    .k-shimmer-b {
-        opacity: 0 !important;
+    .k-logo-overlay {
+        display: none !important;
     }
 
     .k-shimmer-a,
     .k-shimmer-b,
     .k-orbits-wrap,
-    .k-flow-rot-a,
-    .k-flow-rot-b,
     .k-star-g,
-    .k-base-g,
+    .k-logo-content,
+    .k-logo-img,
     .k-logo-box,
     .dial-spin-cw,
     .dial-spin-ccw,
@@ -5862,11 +5833,15 @@ body.platform-macos .app.nav-console .sidebar {
         filter: none !important;
     }
 
+    .dial-spin-cw,
+    .dial-spin-ccw {
+        will-change: auto !important;
+    }
+
     .k-logo-box,
+    .k-logo-content,
+    .k-logo-img,
     .k-star-g,
-    .k-base-g,
-    .k-base-static,
-    .k-base-flow,
     .tl-node-btn::before,
     .t-node,
     .k-tip,

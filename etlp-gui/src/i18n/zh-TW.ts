@@ -510,10 +510,12 @@ export const zhTW: typeof zhCN = {
     sys_bg_atmos_corners: "雙角極淡霧面",
     sys_bg_atmos_mist: "頂部模糊微霧",
     sys_motion_level: "動態效果",
-    sys_motion_level_desc: "控制 Logo 柔和軌道與轉場動效，自動遵循系統減弱動態設定",
-    sys_motion_level_flow10: "標準（含整軌旋流）",
-    sys_motion_level_instant: "僅啟停瞬間",
+    sys_motion_level_desc: "控制 Logo 啟停流光、儀盤與轉場動效，自動遵循系統減弱動態設定",
+    sys_motion_level_flow10: "標準",
     sys_motion_level_static: "減弱動效（靜態）",
+    sys_pause_dial_on_blur: "視窗失焦時暫停儀盤",
+    sys_pause_dial_on_blur_desc:
+        "切換至其他應用程式時暫停首頁雙環旋轉以降低負擔；關閉後可見失焦視窗會繼續旋轉（最小化始終暫停）",
     sys_topbar_status: "頂欄顯示埠與執行時間",
     sys_topbar_status_desc:
         "開啟後在 Kiseki 圖示旁顯示本機位址與執行時間；關閉時仍可在懸停提示中查看",

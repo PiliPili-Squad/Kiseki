@@ -503,12 +503,14 @@ export const ja: typeof zhCN = {
     sys_bg_atmos_none: "すっきり（標準）",
     sys_bg_atmos_corners: "四隅の淡いかすみ",
     sys_bg_atmos_mist: "上部のぼかしミスト",
-    sys_motion_level: "モーション",
+    sys_motion_level: "アニメーション",
     sys_motion_level_desc:
-        "ロゴの軌道と画面切り替えの動きを制御します。OS の「視差効果を減らす」設定に常に従います",
-    sys_motion_level_flow10: "標準（オービット旋流）",
-    sys_motion_level_instant: "起動・停止の瞬間のみ",
-    sys_motion_level_static: "控えめ（静止）",
+        "ロゴの起動・停止アニメーション、ダイヤル、画面遷移を制御します（システムの視差効果を減らす設定に連動）",
+    sys_motion_level_flow10: "標準",
+    sys_motion_level_static: "視差効果を減らす（静止）",
+    sys_pause_dial_on_blur: "非アクティブ時にダイヤルを一時停止",
+    sys_pause_dial_on_blur_desc:
+        "他のアプリに切り替えている間はホームのリング回転を停止して負荷を下げます（最小化時は常に停止）",
     sys_topbar_status: "トップバーにポートと稼働時間を表示",
     sys_topbar_status_desc:
         "Kiseki アイコンの横にアドレスと稼働時間を表示します。オフでもマウスを載せれば確認できます",

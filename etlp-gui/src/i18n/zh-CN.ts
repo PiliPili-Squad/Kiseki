@@ -528,10 +528,12 @@ export const zhCN = {
     sys_bg_atmos_corners: "双角极淡雾面",
     sys_bg_atmos_mist: "顶部模糊微雾",
     sys_motion_level: "动态效果",
-    sys_motion_level_desc: "控制 Logo 柔和轨道与转场动效，自动遵循系统减弱动态设置",
-    sys_motion_level_flow10: "标准（含整轨旋流）",
-    sys_motion_level_instant: "仅启停瞬间",
+    sys_motion_level_desc: "控制 Logo 启停流光、仪盘与转场动效，自动遵循系统减弱动态设置",
+    sys_motion_level_flow10: "标准",
     sys_motion_level_static: "减弱动效（静态）",
+    sys_pause_dial_on_blur: "窗口失焦时暂停仪盘",
+    sys_pause_dial_on_blur_desc:
+        "切到其他应用时暂停首页双环旋转以降低开销；关闭后可见失焦窗口继续旋转（最小化始终暂停）",
     sys_topbar_status: "顶栏显示端口与运行时长",
     sys_topbar_status_desc:
         "开启后在 Kiseki 图标旁显示本地地址与运行时长；关闭时仍可在悬停提示中查看",

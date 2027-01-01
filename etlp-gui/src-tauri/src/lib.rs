@@ -25,6 +25,9 @@ const UPDATE_DEFER_POLL_SECS: u64 = 15;
 pub const CUSTOM_APP_ICON_FILE: &str = "custom-app-icon.png";
 pub const TRAY_ICON_ID: &str = "main";
 const WINDOW_STATE_FILE: &str = "window-state.json";
+const WINDOW_STATE_DEBOUNCE_MS: u64 = 400;
+const MIN_PERSIST_WIDTH: u32 = 900;
+const MIN_PERSIST_HEIGHT: u32 = 650;
 pub const SERVER_STATE_FILE: &str = "server-state.json";
 const CLOSE_TRAY_NOTICE_MARKER: &str = ".close_tray_notice_shown";
 
@@ -33,12 +36,146 @@ struct ServerState {
     running: bool,
 }
 
-#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize,
+)]
 struct WindowState {
     width: u32,
     height: u32,
     x: Option<i32>,
     y: Option<i32>,
+}
+
+#[derive(Default)]
+struct WindowStateBuffer {
+    path: Option<std::path::PathBuf>,
+    pending: Option<WindowState>,
+    last_written: Option<WindowState>,
+    dirty_epoch: u64,
+}
+
+/// Coalesces, deduplicates, and atomically persists normal window geometry.
+///
+/// Lock order is strictly `disk_lock` -> `inner`. `record` never acquires
+/// `disk_lock`, so UI thread move/resize events stay completely non-blocking.
+#[derive(Default)]
+struct WindowStateSaver {
+    inner: std::sync::Mutex<WindowStateBuffer>,
+    disk_lock: std::sync::Mutex<()>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FlushOutcome {
+    Clean,
+    Superseded,
+    Written,
+}
+
+fn filter_valid_window_state(
+    minimized: bool,
+    maximized: bool,
+    width: u32,
+    height: u32,
+    pos: Option<(i32, i32)>,
+) -> Option<WindowState> {
+    if minimized
+        || maximized
+        || width < MIN_PERSIST_WIDTH
+        || height < MIN_PERSIST_HEIGHT
+    {
+        return None;
+    }
+    // Win32 reports (-32000, -32000) for iconic windows during transitions.
+    if matches!(pos, Some((-32000, -32000))) {
+        return None;
+    }
+    Some(WindowState {
+        width,
+        height,
+        x: pos.map(|(x, _)| x),
+        y: pos.map(|(_, y)| y),
+    })
+}
+
+impl WindowStateSaver {
+    fn set_path(&self, path: std::path::PathBuf) {
+        let mut buf = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        buf.path = Some(path);
+    }
+
+    fn seed(&self, path: std::path::PathBuf, state: WindowState) {
+        let mut buf = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        buf.path = Some(path);
+        buf.last_written = Some(state);
+        buf.pending = None;
+    }
+
+    /// Record a new valid geometry. Returns `Some(epoch)` when a fresh
+    /// debounced write should be scheduled, or `None` when deduplicated.
+    fn record(
+        &self,
+        path: Option<std::path::PathBuf>,
+        state: WindowState,
+    ) -> Option<u64> {
+        let mut buf = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = path {
+            buf.path = Some(p);
+        }
+        let current = buf.pending.or(buf.last_written);
+        if current == Some(state) {
+            return None;
+        }
+        buf.pending = Some(state);
+        buf.dirty_epoch = buf.dirty_epoch.saturating_add(1);
+        Some(buf.dirty_epoch)
+    }
+
+    fn flush_if_epoch(&self, expected_epoch: u64) -> FlushOutcome {
+        self.flush_inner(Some(expected_epoch))
+    }
+
+    fn flush_now(&self) -> FlushOutcome {
+        self.flush_inner(None)
+    }
+
+    fn flush_inner(&self, expected_epoch: Option<u64>) -> FlushOutcome {
+        let _disk_guard =
+            self.disk_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let (path, state, epoch) = {
+            let mut buf = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(expected) = expected_epoch
+                && buf.dirty_epoch != expected
+            {
+                return FlushOutcome::Superseded;
+            }
+            let Some(state) = buf.pending else {
+                return FlushOutcome::Clean;
+            };
+            let Some(path) = buf.path.clone() else {
+                return FlushOutcome::Clean;
+            };
+            if buf.last_written == Some(state) {
+                buf.pending = None;
+                return FlushOutcome::Clean;
+            }
+            (path, state, buf.dirty_epoch)
+        };
+
+        let Ok(body) = serde_json::to_string_pretty(&state) else {
+            return FlushOutcome::Clean;
+        };
+        if let Err(e) = commands::write_file_atomic(&path, &body) {
+            eprintln!("[etlp] write window state: {e}");
+            return FlushOutcome::Clean;
+        }
+
+        let mut buf = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        buf.last_written = Some(state);
+        if buf.dirty_epoch == epoch {
+            buf.pending = None;
+        }
+        FlushOutcome::Written
+    }
 }
 
 // ── Language helpers ──────────────────────────────────────────────────────────
@@ -1018,9 +1155,13 @@ fn maybe_send_close_to_tray_notice(app: &tauri::AppHandle) {
 }
 
 /// Centralized programmatic application exit (tray quit, updater install).
-/// Marks `app_exiting` before calling `app.exit(0)` so `CloseRequested` never
-/// hides to tray or emits the close-to-tray notice.
+/// Flushes any pending valid window geometry and marks `app_exiting` before
+/// calling `app.exit(0)` so `CloseRequested` never hides to tray or emits the
+/// close-to-tray notice.
 pub(crate) fn request_app_exit(app: &tauri::AppHandle) {
+    if let Some(saver) = app.try_state::<WindowStateSaver>() {
+        saver.flush_now();
+    }
     app.state::<GuiState>().mark_app_exiting();
     app.exit(0);
 }
@@ -1861,24 +2002,6 @@ fn read_window_state(app: &tauri::AppHandle) -> Option<WindowState> {
         .ok()
 }
 
-fn write_window_state(app: &tauri::AppHandle, state: &WindowState) {
-    let Some(path) = window_state_path(app) else {
-        return;
-    };
-    if let Some(parent) = path.parent()
-        && let Err(e) = std::fs::create_dir_all(parent)
-    {
-        eprintln!("[etlp] create window state dir: {e}");
-        return;
-    }
-    let Ok(body) = serde_json::to_string_pretty(state) else {
-        return;
-    };
-    if let Err(e) = std::fs::write(path, body) {
-        eprintln!("[etlp] write window state: {e}");
-    }
-}
-
 fn server_state_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     match app.path().app_config_dir() {
         Ok(dir) => Some(dir.join(SERVER_STATE_FILE)),
@@ -1920,7 +2043,13 @@ pub(crate) fn write_server_state(app: &tauri::AppHandle, running: bool) {
 }
 
 fn restore_window_state(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
+    let path = window_state_path(app);
     let Some(state) = read_window_state(app) else {
+        if let (Some(p), Some(saver)) =
+            (path, app.try_state::<WindowStateSaver>())
+        {
+            saver.set_path(p);
+        }
         let _ = window.set_size(LogicalSize::new(
             DEFAULT_WINDOW_WIDTH,
             DEFAULT_WINDOW_HEIGHT,
@@ -1928,8 +2057,13 @@ fn restore_window_state(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
         return;
     };
 
-    let width = state.width.max(900);
-    let height = state.height.max(650);
+    if let (Some(p), Some(saver)) = (path, app.try_state::<WindowStateSaver>())
+    {
+        saver.seed(p, state);
+    }
+
+    let width = state.width.max(MIN_PERSIST_WIDTH);
+    let height = state.height.max(MIN_PERSIST_HEIGHT);
     let _ = window.set_size(PhysicalSize::new(width, height));
 
     if let (Some(x), Some(y)) = (state.x, state.y)
@@ -1958,21 +2092,55 @@ fn saved_position_is_visible(
         .unwrap_or(true)
 }
 
-fn persist_window_state(window: &tauri::Window) {
-    let Ok(size) = window.inner_size() else {
+fn capture_valid_window_state(window: &tauri::Window) -> Option<WindowState> {
+    let minimized = window.is_minimized().unwrap_or(false);
+    let maximized = window.is_maximized().unwrap_or(false);
+    let size = window.inner_size().ok()?;
+    let pos = window.outer_position().ok().map(|p| (p.x, p.y));
+    filter_valid_window_state(
+        minimized,
+        maximized,
+        size.width,
+        size.height,
+        pos,
+    )
+}
+
+fn schedule_window_state_save(window: &tauri::Window) {
+    let app = window.app_handle();
+    let Some(state) = capture_valid_window_state(window) else {
         return;
     };
-    if size.width < 900 || size.height < 650 {
+    let Some(saver) = app.try_state::<WindowStateSaver>() else {
         return;
+    };
+    let path = window_state_path(app);
+    let Some(epoch) = saver.record(path, state) else {
+        return;
+    };
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(
+            WINDOW_STATE_DEBOUNCE_MS,
+        ))
+        .await;
+        drop(tauri::async_runtime::spawn_blocking(move || {
+            if let Some(saver) = app_handle.try_state::<WindowStateSaver>() {
+                saver.flush_if_epoch(epoch);
+            }
+        }));
+    });
+}
+
+fn flush_window_state_now(window: &tauri::Window) {
+    let app = window.app_handle();
+    let Some(saver) = app.try_state::<WindowStateSaver>() else {
+        return;
+    };
+    if let Some(state) = capture_valid_window_state(window) {
+        let _ = saver.record(window_state_path(app), state);
     }
-    let position = window.outer_position().ok();
-    let state = WindowState {
-        width: size.width,
-        height: size.height,
-        x: position.map(|p| p.x),
-        y: position.map(|p| p.y),
-    };
-    write_window_state(window.app_handle(), &state);
+    saver.flush_now();
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -2282,6 +2450,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(gui_state)
+        .manage(WindowStateSaver::default())
         .setup(move |app| {
             // Migrate the legacy AppleScript launch-at-login backend to
             // LaunchAgent (best-effort, runs once). LaunchAgent reports its own
@@ -2507,22 +2676,23 @@ pub fn run() {
                 WindowEvent::Resized(_)
                 | WindowEvent::Moved(_)
                 | WindowEvent::ScaleFactorChanged { .. } => {
-                    persist_window_state(window);
+                    schedule_window_state_save(window);
                 }
 
                 WindowEvent::CloseRequested { api, .. } => {
                     let app_handle = window.app_handle();
                     let state = app_handle.state::<GuiState>();
                     if state.is_app_exiting() {
-                        // Programmatic quit or update installer exit: let the
-                        // window close without hiding to tray or dispatching
-                        // the close-to-tray notice.
+                        // Programmatic quit or update installer exit: flush any
+                        // cached valid geometry and let the window close
+                        // without hiding to tray or dispatching the notice.
+                        flush_window_state_now(window);
                         return;
                     }
                     // Closing the window hides it immediately for instant
                     // reopen during the grace period, then destroys the WebView
                     // after 60s of inactivity so the tray process stays tiny.
-                    persist_window_state(window);
+                    flush_window_state_now(window);
                     let _ = window.hide();
                     set_dock_visible(app_handle, false);
                     // Hiding the window must not abort an in-flight Trakt
@@ -2982,5 +3152,174 @@ mod autostart_migration_tests {
         );
         assert_eq!(aumid_fail, 1);
         assert_eq!(send_fail, 1);
+    }
+
+    #[test]
+    fn window_state_saver_deduplicates_and_debounces()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("window-state.json");
+        let saver = super::WindowStateSaver::default();
+        let s1 = super::WindowState {
+            width: 1120,
+            height: 700,
+            x: Some(100),
+            y: Some(80),
+        };
+        let s2 = super::WindowState {
+            width: 1280,
+            height: 820,
+            x: Some(140),
+            y: Some(120),
+        };
+
+        let ep1 = saver.record(Some(path.clone()), s1);
+        assert!(ep1.is_some());
+        // Identical geometry is deduplicated.
+        assert_eq!(saver.record(None, s1), None);
+
+        let ep2 = saver.record(None, s2);
+        assert!(ep2.is_some());
+        let (Some(ep1), Some(ep2)) = (ep1, ep2) else {
+            return Err("expected epochs".into());
+        };
+        assert_ne!(ep1, ep2);
+
+        // Stale debounce tick is superseded and writes nothing.
+        assert_eq!(saver.flush_if_epoch(ep1), super::FlushOutcome::Superseded);
+        assert!(!path.exists());
+
+        // Latest debounce tick writes atomically.
+        assert_eq!(saver.flush_if_epoch(ep2), super::FlushOutcome::Written);
+        let written: super::WindowState =
+            serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+        assert_eq!(written, s2);
+        assert_eq!(saver.flush_if_epoch(ep2), super::FlushOutcome::Clean);
+        Ok(())
+    }
+
+    #[test]
+    fn window_state_saver_filters_invalid_and_flushes_last_valid_on_exit()
+    -> Result<(), Box<dyn std::error::Error>> {
+        assert!(
+            super::filter_valid_window_state(
+                true,
+                false,
+                1200,
+                800,
+                Some((10, 10))
+            )
+            .is_none()
+        );
+        assert!(
+            super::filter_valid_window_state(
+                false,
+                true,
+                1920,
+                1080,
+                Some((0, 0))
+            )
+            .is_none()
+        );
+        assert!(
+            super::filter_valid_window_state(
+                false,
+                false,
+                800,
+                600,
+                Some((10, 10))
+            )
+            .is_none()
+        );
+        assert!(
+            super::filter_valid_window_state(
+                false,
+                false,
+                1200,
+                800,
+                Some((-32000, -32000))
+            )
+            .is_none()
+        );
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("window-state.json");
+        let saver = super::WindowStateSaver::default();
+        let valid = super::WindowState {
+            width: 1180,
+            height: 760,
+            x: Some(40),
+            y: Some(60),
+        };
+        assert!(saver.record(Some(path.clone()), valid).is_some());
+        // Simulate minimize / maximize event after move: must not overwrite cache.
+        if let Some(bad) = super::filter_valid_window_state(
+            true,
+            false,
+            160,
+            28,
+            Some((-32000, -32000)),
+        ) {
+            let _ = saver.record(None, bad);
+        }
+        if let Some(bad) = super::filter_valid_window_state(
+            false,
+            true,
+            1920,
+            1080,
+            Some((0, 0)),
+        ) {
+            let _ = saver.record(None, bad);
+        }
+
+        // Exit flush still lands the last valid normal geometry.
+        assert_eq!(saver.flush_now(), super::FlushOutcome::Written);
+        let written: super::WindowState =
+            serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+        assert_eq!(written, valid);
+        Ok(())
+    }
+
+    #[test]
+    fn window_state_saver_concurrent_flushes_stay_atomic_and_valid()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("window-state.json");
+        let saver = std::sync::Arc::new(super::WindowStateSaver::default());
+        saver.set_path(path.clone());
+
+        let mut handles = Vec::new();
+        for t in 0..6u32 {
+            let saver_c = std::sync::Arc::clone(&saver);
+            handles.push(std::thread::spawn(move || {
+                for i in 0..12u32 {
+                    let s = super::WindowState {
+                        width: 1000 + t * 10 + i,
+                        height: 700 + i,
+                        x: Some((t * 20) as i32),
+                        y: Some((i * 5) as i32),
+                    };
+                    let _ = saver_c.record(None, s);
+                    let _ = saver_c.flush_now();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().map_err(|_| "worker thread panicked")?;
+        }
+        let final_state = super::WindowState {
+            width: 1333,
+            height: 777,
+            x: Some(55),
+            y: Some(66),
+        };
+        let _ = saver.record(None, final_state);
+        assert_eq!(saver.flush_now(), super::FlushOutcome::Written);
+
+        let body = std::fs::read_to_string(&path)?;
+        let parsed: super::WindowState = serde_json::from_str(&body)?;
+        assert_eq!(parsed, final_state);
+        assert!(!path.with_file_name("window-state.json.tmp").exists());
+        Ok(())
     }
 }

@@ -386,6 +386,8 @@ interface Props {
     addToast: (msg: string, err?: boolean) => void;
     status: ServerStatus;
     staticMotion?: boolean;
+    /** True when the dial should pause due to focus loss, minimize, or hidden state. */
+    dialPaused?: boolean;
     onOpenBangumiMapping: (prefill?: string) => void;
     onOpenSync: () => void;
     onToggleService?: () => void;
@@ -499,42 +501,81 @@ function DayRail({
         const container = rail?.parentElement;
         if (!rail || !container || !active) return;
 
-        let raf = 0;
+        let trackRaf = 0;
+        let resizeRaf = 0;
+        let lastTop = -1;
+        let lastHeight = -1;
+        let lastOpacity = "";
+        let lastNodeCount = -1;
 
         const measure = () => {
             const nodes = container.querySelectorAll<HTMLElement>(
                 ".tl-axis .tl-node-btn, .tl-axis .tl-node-wrap",
             );
-            if (nodes.length === 0) {
-                rail.style.opacity = "0";
+            const nodeCount = nodes.length;
+            if (nodeCount === 0) {
+                if (lastOpacity !== "0") {
+                    rail.style.opacity = "0";
+                    lastOpacity = "0";
+                    lastNodeCount = 0;
+                }
                 return;
             }
             const containerRect = container.getBoundingClientRect();
             const first = nodes[0].getBoundingClientRect();
-            const last = nodes[nodes.length - 1].getBoundingClientRect();
+            const last = nodes[nodeCount - 1].getBoundingClientRect();
             const top = first.top + first.height / 2 - containerRect.top;
             const bottom = last.top + last.height / 2 - containerRect.top;
             const height = Math.max(0, bottom - top);
+            const opacity = height > 0.5 ? "1" : "0";
+            if (
+                nodeCount === lastNodeCount &&
+                opacity === lastOpacity &&
+                Math.abs(top - lastTop) < 0.05 &&
+                Math.abs(height - lastHeight) < 0.05
+            ) {
+                return;
+            }
+            lastTop = top;
+            lastHeight = height;
+            lastOpacity = opacity;
+            lastNodeCount = nodeCount;
             rail.style.top = `${top}px`;
             rail.style.height = `${height}px`;
-            rail.style.opacity = height > 0.5 ? "1" : "0";
+            rail.style.opacity = opacity;
+        };
+
+        // Coalesce ResizeObserver / window resize notifications into their own
+        // frame handle so they never collide with or cancel the drawer track loop.
+        const scheduleResizeMeasure = () => {
+            if (resizeRaf !== 0) return;
+            if (typeof window.requestAnimationFrame === "function") {
+                resizeRaf = window.requestAnimationFrame(() => {
+                    resizeRaf = 0;
+                    measure();
+                });
+            } else {
+                measure();
+            }
         };
 
         measure();
 
         let ro: ResizeObserver | null = null;
         if (typeof ResizeObserver !== "undefined") {
-            ro = new ResizeObserver(measure);
+            ro = new ResizeObserver(scheduleResizeMeasure);
             ro.observe(container);
         }
-        window.addEventListener("resize", measure);
+        window.addEventListener("resize", scheduleResizeMeasure);
 
         // Track the drawer's grid-template-rows transition frame by frame.
         const start = performance.now();
         const tick = () => {
             measure();
             if (performance.now() - start < 320) {
-                raf = window.requestAnimationFrame(tick);
+                trackRaf = window.requestAnimationFrame(tick);
+            } else {
+                trackRaf = 0;
             }
         };
         if (
@@ -542,15 +583,16 @@ function DayRail({
             !staticMotion &&
             !prefersReducedMotion()
         ) {
-            raf = window.requestAnimationFrame(tick);
+            trackRaf = window.requestAnimationFrame(tick);
         }
 
         return () => {
             if (typeof window.cancelAnimationFrame === "function") {
-                window.cancelAnimationFrame(raf);
+                if (trackRaf !== 0) window.cancelAnimationFrame(trackRaf);
+                if (resizeRaf !== 0) window.cancelAnimationFrame(resizeRaf);
             }
             ro?.disconnect();
-            window.removeEventListener("resize", measure);
+            window.removeEventListener("resize", scheduleResizeMeasure);
         };
     }, [expanded, staticMotion, active]);
 
@@ -561,6 +603,7 @@ export default function Overview({
     addToast,
     status,
     staticMotion = false,
+    dialPaused = false,
     onOpenBangumiMapping,
     onOpenSync,
     onToggleService,
@@ -1504,10 +1547,41 @@ export default function Overview({
         curtainDragging ? " is-dragging" : ""
     }${curtainAnimating ? " is-animating" : ""}${showPull ? " show-pull" : ""}`;
 
+    const dialSpinning =
+        status.running && !isOpen && documentVisible && !staticMotion && !dialPaused;
+    const dialHeroClass = [
+        "dial-hero",
+        status.running ? "" : "is-stopped",
+        status.running && !dialSpinning ? "is-paused" : "",
+        dialSpinning ? "is-spinning" : "",
+    ]
+        .filter(Boolean)
+        .join(" ");
+
     const dialFacade = (
         <div className="empty-state view-enter">
-            <div className={`dial-hero${status.running ? "" : " is-stopped"}`}>
-                <svg className="dial-ring-svg" viewBox="0 0 248 248" aria-hidden="true">
+            <div className={dialHeroClass}>
+                {/* Split into independent layers so each spinning ring composites on its own. */}
+                <svg
+                    className="dial-layer dial-ring-outer dial-spin-ccw"
+                    viewBox="0 0 248 248"
+                    aria-hidden="true"
+                >
+                    <circle
+                        cx="124"
+                        cy="124"
+                        r="115"
+                        fill="none"
+                        stroke="var(--dial-wire)"
+                        strokeWidth="1"
+                        strokeDasharray="1.8 5.2"
+                    />
+                </svg>
+                <svg
+                    className="dial-layer dial-ring-mid dial-spin-cw"
+                    viewBox="0 0 248 248"
+                    aria-hidden="true"
+                >
                     <defs>
                         <linearGradient id="kiseki-dial-grad" x1="0" y1="0" x2="1" y2="1">
                             <stop offset="0%" stopColor="#67BFA4" stopOpacity="0.82" />
@@ -1519,41 +1593,23 @@ export default function Overview({
                     <circle
                         cx="124"
                         cy="124"
-                        r="115"
+                        r="90"
                         fill="none"
-                        stroke="var(--dial-wire)"
-                        strokeWidth="1"
-                        strokeDasharray="1.8 5.2"
-                        className="dial-spin-ccw"
+                        stroke="url(#kiseki-dial-grad)"
+                        strokeWidth="1.35"
                     />
-                    <g className="dial-spin-cw">
-                        <circle
-                            cx="124"
-                            cy="124"
-                            r="90"
-                            fill="none"
-                            stroke="url(#kiseki-dial-grad)"
-                            strokeWidth="1.35"
-                        />
-                        <circle cx="124" cy="34" r="5.5" fill="#67BFA4" opacity="0.24" />
-                        <circle cx="124" cy="34" r="2.6" fill="#B3F0DD" />
-                        <circle
-                            cx="201.94"
-                            cy="169"
-                            r="5.5"
-                            fill="#9880D6"
-                            opacity="0.24"
-                        />
-                        <circle cx="201.94" cy="169" r="2.6" fill="#D5C8F7" />
-                        <circle
-                            cx="46.06"
-                            cy="169"
-                            r="5.5"
-                            fill="#E8B2BC"
-                            opacity="0.24"
-                        />
-                        <circle cx="46.06" cy="169" r="2.6" fill="#FCE7E9" />
-                    </g>
+                    <circle cx="124" cy="34" r="5.5" fill="#67BFA4" opacity="0.24" />
+                    <circle cx="124" cy="34" r="2.6" fill="#B3F0DD" />
+                    <circle cx="201.94" cy="169" r="5.5" fill="#9880D6" opacity="0.24" />
+                    <circle cx="201.94" cy="169" r="2.6" fill="#D5C8F7" />
+                    <circle cx="46.06" cy="169" r="5.5" fill="#E8B2BC" opacity="0.24" />
+                    <circle cx="46.06" cy="169" r="2.6" fill="#FCE7E9" />
+                </svg>
+                <svg
+                    className="dial-layer dial-core-bg"
+                    viewBox="0 0 248 248"
+                    aria-hidden="true"
+                >
                     <circle
                         cx="124"
                         cy="124"

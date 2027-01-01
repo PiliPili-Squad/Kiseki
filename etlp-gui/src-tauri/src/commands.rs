@@ -65,30 +65,87 @@ fn err_icon_too_small(width: u32, height: u32) -> String {
     format!("ICON_TOO_SMALL:{width}x{height}")
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn is_key_down_bits(state: i16) -> bool {
+    (state as u16 & 0x8000) != 0
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn resolve_primary_mouse_vk(swapped: bool, left_vk: i32, right_vk: i32) -> i32 {
+    if swapped { right_vk } else { left_vk }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn pack_cursor_lparam(x: i32, y: i32) -> isize {
+    let lo = (x as u16) as u32;
+    let hi = (y as u16) as u32;
+    (lo | (hi << 16)) as isize
+}
+
 /// Start a native window move from a JS drag gesture.
 ///
-/// Tauri's `startDragging()` dispatches asynchronously; a quick click can
-/// release the left button before the move loop begins, leaving tao's Windows
-/// `dragging` state latched or sticking the window to the cursor (tao
-/// #1470/#1472). This command runs in the IPC handler and re-checks the live
-/// button state immediately before delegating to Tauri's native drag path, so
-/// a press that already released is ignored while a held drag starts normally.
+/// On Windows, Tauri/tao's `startDragging()` bounces across async message queues
+/// before entering Win32's move loop, so a quick release can leave the window
+/// latched to the cursor (tao #1470/#1472). We schedule directly onto the UI
+/// thread without blocking the IPC handler, re-check the live physical primary
+/// mouse button (respecting left/right button swap) immediately before and
+/// after `ReleaseCapture()`, and synchronously enter `WM_NCLBUTTONDOWN`.
 #[tauri::command]
 pub fn start_window_drag(window: tauri::WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{
-            GetAsyncKeyState, VK_LBUTTON,
-        };
+        let hwnd_raw = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        window
+            .run_on_main_thread(move || {
+                use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+                use windows::Win32::UI::Input::KeyboardAndMouse::{
+                    GetAsyncKeyState, ReleaseCapture, VK_LBUTTON, VK_RBUTTON,
+                };
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    GetCursorPos, GetSystemMetrics, HTCAPTION, IsWindow,
+                    SM_SWAPBUTTON, SendMessageW, WM_NCLBUTTONDOWN,
+                };
 
-        let pressed = unsafe {
-            (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
-        };
-        if !pressed {
-            return Ok(());
-        }
+                // SAFETY: pure Win32 metric/key-state/cursor queries on the
+                // window's owning UI thread.
+                let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+                let vk = resolve_primary_mouse_vk(
+                    swapped,
+                    i32::from(VK_LBUTTON.0),
+                    i32::from(VK_RBUTTON.0),
+                );
+                if !is_key_down_bits(unsafe { GetAsyncKeyState(vk) }) {
+                    return;
+                }
+
+                let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+                if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+                    return;
+                }
+
+                let mut pt = POINT::default();
+                let _ = unsafe { GetCursorPos(&mut pt) };
+                let lparam = LPARAM(pack_cursor_lparam(pt.x, pt.y));
+
+                let _ = unsafe { ReleaseCapture() };
+                if !is_key_down_bits(unsafe { GetAsyncKeyState(vk) }) {
+                    return;
+                }
+                let _ = unsafe {
+                    SendMessageW(
+                        hwnd,
+                        WM_NCLBUTTONDOWN,
+                        Some(WPARAM(HTCAPTION as usize)),
+                        Some(lparam),
+                    )
+                };
+            })
+            .map_err(|e| e.to_string())
     }
-    window.start_dragging().map_err(|e| e.to_string())
+    #[cfg(not(target_os = "windows"))]
+    {
+        window.start_dragging().map_err(|e| e.to_string())
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -301,7 +358,7 @@ pub(crate) fn append_recent_syncs(
 
 /// Write `body` to `path` through a sibling `.tmp` file + `sync_all` + rename so
 /// a crash can never leave a half-written file behind.
-fn write_file_atomic(path: &Path, body: &str) -> Result<(), String> {
+pub(crate) fn write_file_atomic(path: &Path, body: &str) -> Result<(), String> {
     use std::io::Write as _;
 
     if let Some(parent) = path.parent() {
@@ -5226,6 +5283,60 @@ pub async fn read_log_before(
     }))
 }
 
+/// Read newly appended lines starting at `since_bytes` using a single
+/// metadata call on the idle / missing-file fast paths (zero `File::open`
+/// handles when the file does not exist or has not grown).
+fn read_log_lines_since(
+    log_path: &Path,
+    since_bytes: u64,
+) -> Result<(Vec<String>, u64), String> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+
+    let len = match std::fs::metadata(log_path) {
+        Ok(meta) => meta.len(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((Vec::new(), 0));
+        }
+        Err(e) => return Err(format!("stat log file: {e}")),
+    };
+
+    // Truncation/rotation guard: if the file shrank below our cursor, restart.
+    let from = if since_bytes > len { 0 } else { since_bytes };
+    if from >= len {
+        return Ok((Vec::new(), len));
+    }
+
+    let mut file = match std::fs::File::open(log_path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((Vec::new(), 0));
+        }
+        Err(e) => return Err(format!("open log file: {e}")),
+    };
+    let actual_len = file
+        .metadata()
+        .map_err(|e| format!("stat log file: {e}"))?
+        .len();
+    let from = if since_bytes > actual_len {
+        0
+    } else {
+        since_bytes
+    };
+    if from >= actual_len {
+        return Ok((Vec::new(), actual_len));
+    }
+
+    file.seek(SeekFrom::Start(from))
+        .map_err(|e| format!("seek log file: {e}"))?;
+    let mut buf = Vec::with_capacity((actual_len - from) as usize);
+    file.read_to_end(&mut buf)
+        .map_err(|e| format!("read log file: {e}"))?;
+
+    let text = String::from_utf8_lossy(&buf);
+    let lines = text.lines().map(str::to_owned).collect();
+    Ok((lines, actual_len))
+}
+
 /// Live-tail: return only the bytes appended since `since_bytes`.
 ///
 /// Seeks straight to `since_bytes` so only the new tail is read, not the whole
@@ -5236,38 +5347,12 @@ pub async fn get_log_lines(
     since_bytes: u64,
     path: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    use std::io::{Read as _, Seek as _, SeekFrom};
-
     let log_path = resolve_log_path(&state, path)?;
-    if !log_path.exists() {
-        return Ok(serde_json::json!({ "lines": [], "next_bytes": 0u64 }));
-    }
-
-    let mut file = std::fs::File::open(&log_path)
-        .map_err(|e| format!("open log file: {e}"))?;
-    let len = file
-        .metadata()
-        .map_err(|e| format!("stat log file: {e}"))?
-        .len();
-
-    // Truncation/rotation guard: if the file shrank below our cursor, restart.
-    let from = if since_bytes > len { 0 } else { since_bytes };
-    if from >= len {
-        return Ok(serde_json::json!({ "lines": [], "next_bytes": len }));
-    }
-
-    file.seek(SeekFrom::Start(from))
-        .map_err(|e| format!("seek log file: {e}"))?;
-    let mut buf = Vec::with_capacity((len - from) as usize);
-    file.read_to_end(&mut buf)
-        .map_err(|e| format!("read log file: {e}"))?;
-
-    let text = String::from_utf8_lossy(&buf);
-    let lines: Vec<&str> = text.lines().collect();
+    let (lines, next_bytes) = read_log_lines_since(&log_path, since_bytes)?;
 
     Ok(serde_json::json!({
         "lines": lines,
-        "next_bytes": len,
+        "next_bytes": next_bytes,
     }))
 }
 
@@ -8840,6 +8925,57 @@ mod tests {
         let len = f.path().metadata().unwrap().len();
         let (_, lines) = read_lines_before(f.path(), len, 5).unwrap();
         assert_eq!(lines, vec!["x".to_owned(), "y".to_owned()]);
+    }
+
+    #[test]
+    fn read_log_lines_since_handles_missing_idle_append_and_truncate() {
+        use crate::commands::read_log_lines_since;
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.log");
+        assert_eq!(read_log_lines_since(&missing, 42).unwrap(), (vec![], 0));
+
+        let path = dir.path().join("app.log");
+        std::fs::write(&path, "line1\nline2\n").unwrap();
+        let len1 = std::fs::metadata(&path).unwrap().len();
+        // Idle: same offset returns empty and preserves offset.
+        assert_eq!(read_log_lines_since(&path, len1).unwrap(), (vec![], len1));
+
+        // Append: reads only the newly appended bytes.
+        std::fs::write(&path, "line1\nline2\nline3\n").unwrap();
+        let len2 = std::fs::metadata(&path).unwrap().len();
+        assert_eq!(
+            read_log_lines_since(&path, len1).unwrap(),
+            (vec!["line3".to_owned()], len2)
+        );
+
+        // Truncated to zero: wraps cursor back to 0.
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(read_log_lines_since(&path, len2).unwrap(), (vec![], 0));
+
+        // Rotated / shrunk to smaller non-empty file: reads from head.
+        std::fs::write(&path, "new\n").unwrap();
+        let len3 = std::fs::metadata(&path).unwrap().len();
+        assert_eq!(
+            read_log_lines_since(&path, len2).unwrap(),
+            (vec!["new".to_owned()], len3)
+        );
+    }
+
+    #[test]
+    fn windows_drag_helpers_respect_swap_and_bitmask() {
+        use crate::commands::{
+            is_key_down_bits, pack_cursor_lparam, resolve_primary_mouse_vk,
+        };
+        assert_eq!(resolve_primary_mouse_vk(false, 0x01, 0x02), 0x01);
+        assert_eq!(resolve_primary_mouse_vk(true, 0x01, 0x02), 0x02);
+        assert!(is_key_down_bits(i16::MIN));
+        assert!(is_key_down_bits(-32767));
+        assert!(!is_key_down_bits(0));
+        assert!(!is_key_down_bits(1));
+        assert_eq!(pack_cursor_lparam(10, 20), (10 | (20 << 16)) as isize);
+        let neg = pack_cursor_lparam(-5, -10);
+        assert_eq!((neg as u32 & 0xFFFF) as u16 as i16, -5);
+        assert_eq!(((neg as u32 >> 16) & 0xFFFF) as u16 as i16, -10);
     }
 
     #[test]

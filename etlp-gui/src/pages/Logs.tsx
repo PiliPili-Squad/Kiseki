@@ -46,7 +46,14 @@ export type LogSource = "app" | "mpv";
 // choice is remembered and preferred over the config default on next launch.
 const MPV_CUSTOM_KEY = "logs_mpv_custom_path";
 
-const POLL_MS = 800;
+// Adaptive live-tail backoff: stays responsive while logs arrive and relaxes
+// during idle periods to avoid unnecessary metadata IPC.
+const LOG_POLL_BACKOFF_STEPS_MS = [800, 1500, 3000, 5000] as const;
+
+function nextLogPollDelayMs(idleStreak: number): number {
+    const idx = Math.min(Math.max(0, idleStreak), LOG_POLL_BACKOFF_STEPS_MS.length - 1);
+    return LOG_POLL_BACKOFF_STEPS_MS[idx];
+}
 // One page = newest 200 lines; older pages are fetched on scroll-up.
 const PAGE_SIZE = 200;
 // Hard cap on rendered lines so the DOM stays bounded even after live tailing
@@ -197,6 +204,7 @@ export default function Logs({
     const loadEpochRef = useRef(0);
     const scrollRafRef = useRef<number | null>(null);
     const confirmClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const wakePollRef = useRef<(() => void) | null>(null);
 
     const resetConfirmClear = useCallback(() => {
         if (confirmClearTimerRef.current !== null) {
@@ -230,15 +238,19 @@ export default function Logs({
     // The mpv log to read: a user-picked file wins over the config default.
     const effectiveMpvPath = mpvCustomPath ?? paths?.mpv_log ?? null;
 
-    // Append newly-written lines (live tail). Trims from the top only while the
-    // user is at the bottom, so scrolling up to read older pages is not undone.
+    // Append newly-written lines (live tail). Returns byte offset plus whether
+    // anything changed so the caller can reset or relax its polling backoff.
     const fetchTail = useCallback(
-        async (since: number, path: string | null): Promise<number> => {
+        async (
+            since: number,
+            path: string | null,
+        ): Promise<{ nextBytes: number; changed: boolean }> => {
             try {
                 const resp = await invoke<LogResponse>("get_log_lines", {
                     sinceBytes: since,
                     path,
                 });
+                const changed = resp.lines.length > 0 || resp.next_bytes !== since;
                 if (resp.lines.length > 0) {
                     setLines((prev) => {
                         const merged = [...prev, ...resp.lines];
@@ -247,9 +259,9 @@ export default function Logs({
                             : merged;
                     });
                 }
-                return resp.next_bytes;
+                return { nextBytes: resp.next_bytes, changed };
             } catch {
-                return since;
+                return { nextBytes: since, changed: false };
             }
         },
         [],
@@ -333,6 +345,9 @@ export default function Logs({
         oldestRef.current = 0;
         setHasOlder(false);
         setAutoScroll(true);
+        // Explicitly cancel any long idle backoff timer so fresh lines written
+        // right after clearing show up promptly.
+        wakePollRef.current?.();
     }, [clearing, source, effectiveMpvPath, paths?.app_log, addToast, t]);
 
     const handleClearClick = useCallback(() => {
@@ -373,53 +388,97 @@ export default function Logs({
         };
     }, [source, effectiveMpvPath]);
 
-    // Initialize with the newest page, then live-poll for appended lines. Gated
-    // on `active` and `documentVisible` so the loop pauses while the tab or
-    // window is hidden.
+    // Initialize with the newest page, then live-poll with adaptive backoff.
+    // Gated on `active` and `documentVisible` so the loop pauses while the tab
+    // or window is hidden, and resets immediately on source switch, wake, or
+    // manual clear.
     const documentVisible = useDocumentVisible();
     useEffect(() => {
         const logPath = source === "mpv" ? effectiveMpvPath : null;
         if (!active || !documentVisible || (source === "mpv" && !logPath)) {
+            wakePollRef.current = null;
             return;
         }
 
-        const live = { ok: true };
+        let live = true;
+        let idleStreak = 0;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        let inFlight = false;
+        let queuedWake = false;
 
-        const init = setTimeout(() => {
-            void (async () => {
+        const schedule = (delayMs: number) => {
+            if (!live) return;
+            if (timer !== null) clearTimeout(timer);
+            timer = setTimeout(() => {
+                timer = null;
+                void runTick();
+            }, delayMs);
+        };
+
+        const runTick = async () => {
+            if (!live) return;
+            if (inFlight) {
+                queuedWake = true;
+                return;
+            }
+            inFlight = true;
+            try {
                 // First activation for this source: load the tail page.
                 if (!initializedRef.current) {
-                    try {
-                        const resp = await invoke<TailResponse>("tail_log", {
-                            maxLines: PAGE_SIZE,
-                            path: logPath,
-                        });
-                        if (!live.ok) return;
-                        setLines(resp.lines);
-                        posRef.current = resp.next_bytes;
-                        oldestRef.current = resp.start_bytes;
-                        setHasOlder(resp.start_bytes > 0);
-                        initializedRef.current = true;
-                    } catch {
-                        return;
+                    const resp = await invoke<TailResponse>("tail_log", {
+                        maxLines: PAGE_SIZE,
+                        path: logPath,
+                    });
+                    if (!live) return;
+                    setLines(resp.lines);
+                    posRef.current = resp.next_bytes;
+                    oldestRef.current = resp.start_bytes;
+                    setHasOlder(resp.start_bytes > 0);
+                    initializedRef.current = true;
+                }
+                const { nextBytes, changed } = await fetchTail(posRef.current, logPath);
+                if (!live) return;
+                posRef.current = nextBytes;
+                idleStreak = changed ? 0 : idleStreak + 1;
+            } catch {
+                idleStreak += 1;
+            } finally {
+                inFlight = false;
+                if (live) {
+                    if (queuedWake) {
+                        queuedWake = false;
+                        idleStreak = 0;
+                        schedule(0);
+                    } else {
+                        schedule(nextLogPollDelayMs(idleStreak));
                     }
                 }
-                // Catch up on anything written since the cursor.
-                const next = await fetchTail(posRef.current, logPath);
-                if (live.ok) posRef.current = next;
-            })();
-        }, 0);
+            }
+        };
 
-        const iv = setInterval(async () => {
-            if (!live.ok || !initializedRef.current) return;
-            const next = await fetchTail(posRef.current, logPath);
-            if (live.ok) posRef.current = next;
-        }, POLL_MS);
+        wakePollRef.current = () => {
+            if (!live) return;
+            idleStreak = 0;
+            if (timer !== null) {
+                clearTimeout(timer);
+                timer = null;
+            }
+            if (inFlight) {
+                queuedWake = true;
+            } else {
+                schedule(0);
+            }
+        };
+
+        schedule(0);
 
         return () => {
-            live.ok = false;
-            clearTimeout(init);
-            clearInterval(iv);
+            live = false;
+            wakePollRef.current = null;
+            if (timer !== null) {
+                clearTimeout(timer);
+                timer = null;
+            }
         };
     }, [active, documentVisible, source, effectiveMpvPath, fetchTail]);
 

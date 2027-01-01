@@ -29,14 +29,12 @@ export type PlatformColumns = "compact" | "equal";
 export type BgAtmos = "none" | "corners" | "mist";
 
 /**
- * Motion level for the logo track + view transitions.
- * - `"flow10"`: standard motion with userscript-aligned start/stop beams and
- *   staggered continuous full-orbit gradient rotation (key preserved for
- *   backward compatibility with saved localStorage preferences).
- * - `"instant"`: start/stop beams only, static canonical orbits at rest.
+ * Motion level for logo toggle transitions, home dial rotation, and view motion.
+ * - `"flow10"`: standard motion (key preserved for backward compatibility with
+ *   saved localStorage preferences; legacy `"instant"` also maps here).
  * - `"static"`: all motion and transitions disabled.
  */
-export type MotionLevel = "flow10" | "instant" | "static";
+export type MotionLevel = "flow10" | "static";
 
 /** Curated non-intrusive accent presets (monochrome "" is Kiseki default). */
 export interface AccentPreset {
@@ -78,11 +76,6 @@ const VALID_PLATFORM_COLUMNS: ReadonlySet<string> = new Set<PlatformColumns>([
     "equal",
 ]);
 const VALID_BG_ATMOS: ReadonlySet<string> = new Set<BgAtmos>(["none", "corners", "mist"]);
-const VALID_MOTION_LEVELS: ReadonlySet<string> = new Set<MotionLevel>([
-    "flow10",
-    "instant",
-    "static",
-]);
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
@@ -123,9 +116,8 @@ function normalizeBgAtmos(value: unknown): BgAtmos {
 }
 
 function normalizeMotionLevel(value: unknown): MotionLevel {
-    if (typeof value === "string" && VALID_MOTION_LEVELS.has(value)) {
-        return value as MotionLevel;
-    }
+    if (value === "static") return "static";
+    if (value === "flow10" || value === "instant") return "flow10";
     return "flow10";
 }
 
@@ -233,8 +225,10 @@ export interface DisplaySettings {
     airDepth: boolean;
     /** Timeline platform target rows: compact flow (default) or equal columns. */
     platformColumns: PlatformColumns;
-    /** Logo orbit / transition motion level. */
+    /** Logo toggle / dial / transition motion level. */
     motionLevel: MotionLevel;
+    /** Pause the home dial rings while the main window is unfocused (default on). */
+    pauseDialOnBlur: boolean;
     /** Show `127.0.0.1:{port} · {uptime}` + status dot beside the brand button. */
     showTopbarStatus: boolean;
     /** Deprecated local preference. Always coerced to false on load. */
@@ -259,6 +253,7 @@ export function defaultDisplay(): DisplaySettings {
         airDepth: true,
         platformColumns: "compact",
         motionLevel: "flow10",
+        pauseDialOnBlur: true,
         showTopbarStatus: false,
         centerNav: false,
     };
@@ -304,6 +299,7 @@ export function loadDisplay(): DisplaySettings {
                 airDepth: parsed.airDepth !== false,
                 platformColumns: normalizePlatformColumns(parsed.platformColumns),
                 motionLevel: normalizeMotionLevel(parsed.motionLevel),
+                pauseDialOnBlur: parsed.pauseDialOnBlur !== false,
                 showTopbarStatus: parsed.showTopbarStatus === true,
                 centerNav: false,
             };

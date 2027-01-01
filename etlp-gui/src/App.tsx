@@ -20,12 +20,7 @@ import { useI18n } from "./i18n";
 import type { I18nKey } from "./i18n";
 import { I18nProvider } from "./i18n/provider";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import {
-    KisekiDefs,
-    KisekiLiveLogo,
-    KisekiStaticLogo,
-    type LogoAnim,
-} from "./components/KisekiLogo";
+import { KisekiLiveLogo, KisekiStaticLogo, type LogoAnim } from "./components/KisekiLogo";
 import { BangumiIcon, TraktIcon } from "./components/PlatformIcons";
 import { TooltipLayer } from "./components/TooltipLayer";
 import Onboarding, { type OnboardingResult } from "./components/Onboarding";
@@ -42,7 +37,11 @@ import Settings, { type SectionTab } from "./pages/Settings";
 import Logs from "./pages/Logs";
 import { formatUptimeWithSeconds } from "./uptime";
 import { mapUpdateError } from "./updateHelpers";
-import { armWindowDrag } from "./windowDrag";
+import {
+    armWindowDrag,
+    DRAG_START_DISTANCE_PX,
+    NAV_DRAG_START_DISTANCE_PX,
+} from "./windowDrag";
 import {
     DEFAULTS_SUB,
     LEGACY_LAST_TAB_KEY,
@@ -788,6 +787,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     const installToastedRef = useRef(false);
     const downloadingUpdateRef = useRef(false);
     const [windowFocused, setWindowFocused] = useState(true);
+    const [windowMinimized, setWindowMinimized] = useState(false);
     const [reducedMotion, setReducedMotion] = useState(() => prefersReducedMotion());
     const toastIdRef = useRef(0);
     const brandName = t("app_name");
@@ -897,14 +897,29 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             prevRunningRef.current = status.running;
             return;
         }
+        // Clear any in-flight transition whenever static motion is active,
+        // even if `status.running` did not change, so re-enabling standard
+        // motion later can never resurrect a stale overlay.
+        if (staticMotion) {
+            prevRunningRef.current = status.running;
+            const clearId = setTimeout(() => setLogoAnim("none"), 0);
+            return () => clearTimeout(clearId);
+        }
         if (prev === status.running) return;
         prevRunningRef.current = status.running;
-        setLogoAnim(status.running ? "just-started" : "just-stopped");
-        setLogoAnimKey((k) => k + 1);
+        const nextAnim: LogoAnim = status.running ? "just-started" : "just-stopped";
         const ms = status.running ? 1240 : 1280;
-        const id = setTimeout(() => setLogoAnim("none"), ms);
-        return () => clearTimeout(id);
-    }, [status.running]);
+        let endId: ReturnType<typeof setTimeout> | null = null;
+        const startId = setTimeout(() => {
+            setLogoAnim(nextAnim);
+            setLogoAnimKey((k) => k + 1);
+            endId = setTimeout(() => setLogoAnim("none"), ms);
+        }, 0);
+        return () => {
+            clearTimeout(startId);
+            if (endId !== null) clearTimeout(endId);
+        };
+    }, [status.running, staticMotion]);
 
     const dismissCoachmark = useCallback(() => {
         setCoachmarkOpen(false);
@@ -1231,7 +1246,8 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     useEffect(() => {
         const win = getCurrentWindow();
         let cancelled = false;
-        let unlisten: (() => void) | undefined;
+        let unlistenFocus: (() => void) | undefined;
+        let unlistenResize: (() => void) | undefined;
 
         win.isFocused()
             .then((focused) => {
@@ -1239,17 +1255,47 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             })
             .catch(() => {});
 
+        win.isMinimized()
+            .then((minimized) => {
+                if (!cancelled) setWindowMinimized(minimized);
+            })
+            .catch(() => {});
+
         win.onFocusChanged(({ payload }) => {
             setWindowFocused(payload);
         })
             .then((fn) => {
-                unlisten = fn;
+                if (cancelled) fn();
+                else unlistenFocus = fn;
+            })
+            .catch(() => {});
+
+        // Windows WebView2 can leave `document.hidden` unreliable on minimize;
+        // mirror native resize/zero-size + `isMinimized()` so the dial always
+        // stops rotating when minimized regardless of `pauseDialOnBlur`.
+        win.onResized(({ payload }) => {
+            if (payload.width === 0 || payload.height === 0) {
+                setWindowMinimized(true);
+                return;
+            }
+            win.isMinimized()
+                .then((minimized) => {
+                    if (!cancelled) setWindowMinimized(minimized);
+                })
+                .catch(() => {
+                    if (!cancelled) setWindowMinimized(false);
+                });
+        })
+            .then((fn) => {
+                if (cancelled) fn();
+                else unlistenResize = fn;
             })
             .catch(() => {});
 
         return () => {
             cancelled = true;
-            unlisten?.();
+            unlistenFocus?.();
+            unlistenResize?.();
         };
     }, []);
 
@@ -1400,9 +1446,14 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     const navSliderRef = useRef<HTMLSpanElement>(null);
     const subTabsRef = useRef<HTMLDivElement>(null);
     const subSliderRef = useRef<HTMLSpanElement>(null);
+    const indicatorRestoreRafRef = useRef<WeakMap<HTMLElement, number>>(new WeakMap());
 
     const syncIndicator = useCallback(
-        (container: HTMLElement | null, slider: HTMLSpanElement | null) => {
+        (
+            container: HTMLElement | null,
+            slider: HTMLSpanElement | null,
+            instant = false,
+        ) => {
             if (!container || !slider) return;
             const active = container.querySelector<HTMLElement>(".is-active-tab");
             if (!active) return;
@@ -1417,13 +1468,27 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                 slider.style.opacity = "1";
                 return true;
             };
+            const restoreLater = () => {
+                const prev = indicatorRestoreRafRef.current.get(slider);
+                if (prev !== undefined) window.cancelAnimationFrame(prev);
+                const rafId = window.requestAnimationFrame(() => {
+                    indicatorRestoreRafRef.current.delete(slider);
+                    slider.style.transition = "";
+                });
+                indicatorRestoreRafRef.current.set(slider, rafId);
+            };
             if (slider.dataset.ready !== "1") {
                 slider.style.transition = "none";
                 if (apply()) {
                     slider.dataset.ready = "1";
-                    requestAnimationFrame(() => {
-                        slider.style.transition = "";
-                    });
+                    restoreLater();
+                }
+                return;
+            }
+            if (instant) {
+                slider.style.transition = "none";
+                if (apply()) {
+                    restoreLater();
                 }
                 return;
             }
@@ -1433,11 +1498,13 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     );
 
     const syncNav = useCallback(
-        () => syncIndicator(navShellRef.current, navSliderRef.current),
+        (instant = false) =>
+            syncIndicator(navShellRef.current, navSliderRef.current, instant),
         [syncIndicator],
     );
     const syncSub = useCallback(
-        () => syncIndicator(subTabsRef.current, subSliderRef.current),
+        (instant = false) =>
+            syncIndicator(subTabsRef.current, subSliderRef.current, instant),
         [syncIndicator],
     );
 
@@ -1463,8 +1530,8 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             if (raf !== 0) return;
             raf = window.requestAnimationFrame(() => {
                 raf = 0;
-                syncNav();
-                syncSub();
+                syncNav(true);
+                syncSub(true);
             });
         };
         const obs = new ResizeObserver(handler);
@@ -1499,9 +1566,14 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             return;
         }
         const fromNav = Boolean(target?.closest(".nav-shell"));
-        armWindowDrag(event.clientX, event.clientY, () => {
-            if (fromNav) lastNavDragAtRef.current = Date.now();
-        });
+        armWindowDrag(
+            event.clientX,
+            event.clientY,
+            () => {
+                if (fromNav) lastNavDragAtRef.current = Date.now();
+            },
+            fromNav ? NAV_DRAG_START_DISTANCE_PX : DRAG_START_DISTANCE_PX,
+        );
     }, []);
 
     // Unified sidebar drag controller: the brand/toggle buttons are excluded;
@@ -1518,9 +1590,14 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             return;
         }
         const fromNav = Boolean(target?.closest(".side-tab"));
-        armWindowDrag(event.clientX, event.clientY, () => {
-            if (fromNav) lastNavDragAtRef.current = Date.now();
-        });
+        armWindowDrag(
+            event.clientX,
+            event.clientY,
+            () => {
+                if (fromNav) lastNavDragAtRef.current = Date.now();
+            },
+            fromNav ? NAV_DRAG_START_DISTANCE_PX : DRAG_START_DISTANCE_PX,
+        );
     }, []);
 
     const handleSidebarDoubleClick = useCallback((event: MouseEvent<HTMLElement>) => {
@@ -1673,10 +1750,14 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         </div>
     ) : null;
 
+    const dialPaused =
+        staticMotion ||
+        windowMinimized ||
+        !documentVisible ||
+        ((display.pauseDialOnBlur ?? true) && !windowFocused);
+
     return (
         <div className={appClass} data-hidden={!documentVisible}>
-            <KisekiDefs />
-
             <div className="atmos" aria-hidden="true">
                 <div className="mist-top" />
             </div>
@@ -1710,6 +1791,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                                 running={status.running}
                                 anim={logoAnim}
                                 animKey={logoAnimKey}
+                                staticMotion={staticMotion}
                             />
                             <span className="brand-name">{brandName}</span>
                         </button>
@@ -1779,6 +1861,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                                     running={status.running}
                                     anim={logoAnim}
                                     animKey={logoAnimKey}
+                                    staticMotion={staticMotion}
                                 />
                                 <span className="side-brand-name">{brandName}</span>
                             </button>
@@ -1858,6 +1941,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                             addToast={addToast}
                             status={status}
                             staticMotion={staticMotion}
+                            dialPaused={dialPaused}
                             onOpenBangumiMapping={handleOpenBangumiMapping}
                             onOpenSync={handleOpenBangumiSync}
                             onToggleService={toggleService}

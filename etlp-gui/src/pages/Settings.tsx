@@ -1640,7 +1640,13 @@ export default function Settings({
     // Appearance depends solely on local display preferences, so render it
     // before the config loading/error gate (never flashes loading or blocks).
     if (section === "appearance") {
-        return <AppearanceSection display={display} onDisplayChange={onDisplayChange} />;
+        return (
+            <AppearanceSection
+                display={display}
+                onDisplayChange={onDisplayChange}
+                staticMotion={staticMotion}
+            />
+        );
     }
 
     // Keep the Config tab reachable even when the config file failed to parse:
@@ -2562,9 +2568,11 @@ function DownloadSettings({
 function AppearanceSection({
     display,
     onDisplayChange,
+    staticMotion,
 }: {
     display: DisplaySettings;
     onDisplayChange: (patch: Partial<DisplaySettings>) => void;
+    staticMotion: boolean;
 }) {
     const t = useI18n();
     const dpr =
@@ -2822,7 +2830,6 @@ function AppearanceSection({
                     value={display.motionLevel ?? "flow10"}
                     options={[
                         { value: "flow10", label: t("sys_motion_level_flow10") },
-                        { value: "instant", label: t("sys_motion_level_instant") },
                         { value: "static", label: t("sys_motion_level_static") },
                     ]}
                     onChange={(v) =>
@@ -2830,6 +2837,13 @@ function AppearanceSection({
                             motionLevel: v as DisplaySettings["motionLevel"],
                         })
                     }
+                />
+                <ToggleRow
+                    label={t("sys_pause_dial_on_blur")}
+                    desc={t("sys_pause_dial_on_blur_desc")}
+                    checked={display.pauseDialOnBlur ?? true}
+                    disabled={staticMotion}
+                    onChange={(v) => onDisplayChange({ pauseDialOnBlur: v })}
                 />
             </div>
         </>
