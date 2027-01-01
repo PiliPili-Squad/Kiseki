@@ -2675,54 +2675,55 @@ body.platform-unknown .right-area {
    The digest/CTA slot always occupies 25px so showing today's digest never
    shifts the dial; the subtitle uses natural line height so title ->
    subtitle -> UPTIME stay evenly spaced. Spacing and dial size interpolate
-   continuously across 410px..580px container height via clamp()/cqh so live
-   resizing never snaps, while >=580px stays locked at original values. */
+   continuously across 370px..580px container height via clamp()/cqh so live
+   resizing never snaps (covering 680x500 + update banner + 2-line copy),
+   while >=580px stays locked at original values. */
 .ov-curtain .empty-state {
     position: relative;
     height: 100%;
     min-height: 0;
     padding: 18px 24px 24px;
-    padding: clamp(10px, calc(10px + (100cqh - 410px) * 0.0471), 18px) 24px
-        clamp(24px, calc(64px - (100cqh - 500px) * 0.5), 64px);
+    padding: clamp(10px, calc(10px + (100cqh - 370px) * 0.0381), 18px) 24px
+        clamp(24px, calc(60px - (100cqh - 500px) * 0.45), 60px);
     gap: 10px;
-    gap: clamp(4px, calc(4px + (100cqh - 410px) * 0.0353), 10px);
+    gap: clamp(4px, calc(4px + (100cqh - 370px) * 0.0286), 10px);
 }
 
 .ov-curtain .dial-hero {
     margin-bottom: 4px;
-    margin-bottom: clamp(0px, calc((100cqh - 410px) * 0.0236), 4px);
+    margin-bottom: clamp(0px, calc((100cqh - 370px) * 0.0191), 4px);
 }
 
 .ov-curtain .dial-hero,
 .ov-curtain .dial-layer {
-    width: clamp(196px, calc(196px + (100cqh - 410px) * 0.3059), 248px);
-    height: clamp(196px, calc(196px + (100cqh - 410px) * 0.3059), 248px);
+    width: clamp(168px, calc(168px + (100cqh - 370px) * 0.381), 248px);
+    height: clamp(168px, calc(168px + (100cqh - 370px) * 0.381), 248px);
 }
 
 .ov-curtain .dial-core-wrap,
 .ov-curtain .dial-core-content {
-    width: clamp(100px, calc(100px + (100cqh - 410px) * 0.153), 126px);
-    height: clamp(100px, calc(100px + (100cqh - 410px) * 0.153), 126px);
+    width: clamp(86px, calc(86px + (100cqh - 370px) * 0.1905), 126px);
+    height: clamp(86px, calc(86px + (100cqh - 370px) * 0.1905), 126px);
 }
 
 .ov-curtain .dial-core-content {
-    gap: clamp(4px, calc(4px + (100cqh - 410px) * 0.0118), 6px);
+    gap: clamp(3px, calc(3px + (100cqh - 370px) * 0.0143), 6px);
 }
 
 .ov-curtain .dial-kicker {
-    font-size: clamp(8.5px, calc(8.5px + (100cqh - 410px) * 0.0059), 9.5px);
+    font-size: clamp(8px, calc(8px + (100cqh - 370px) * 0.0072), 9.5px);
 }
 
 .ov-curtain .dial-port-lg {
-    font-size: clamp(11.5px, calc(11.5px + (100cqh - 410px) * 0.0118), 13.5px);
+    font-size: clamp(11px, calc(11px + (100cqh - 370px) * 0.012), 13.5px);
 }
 
 .ov-curtain .dial-prism-line {
-    width: clamp(28px, calc(28px + (100cqh - 410px) * 0.0353), 34px);
+    width: clamp(26px, calc(26px + (100cqh - 370px) * 0.0381), 34px);
 }
 
 .ov-curtain .dial-port-sub {
-    font-size: clamp(10px, calc(10px + (100cqh - 410px) * 0.0059), 11px);
+    font-size: clamp(9.5px, calc(9.5px + (100cqh - 370px) * 0.0072), 11px);
 }
 
 .ov-curtain .empty-title {
@@ -2736,15 +2737,15 @@ body.platform-unknown .right-area {
 .ov-curtain .empty-arch-strip {
     margin-top: 0;
     padding: 8px 20px;
-    padding: clamp(4px, calc(4px + (100cqh - 410px) * 0.0236), 8px)
-        clamp(16px, calc(16px + (100cqh - 410px) * 0.0236), 20px);
+    padding: clamp(4px, calc(4px + (100cqh - 370px) * 0.0191), 8px)
+        clamp(16px, calc(16px + (100cqh - 370px) * 0.0191), 20px);
 }
 
 /* Pull the digest row closer to the UPTIME strip; both stay independently
    centered so tick/count/failure growth never skews the strip above. */
 .ov-curtain .empty-action-slot {
     margin-top: -6px;
-    margin-top: clamp(-6px, calc(-1px - (100cqh - 410px) * 0.0295), -1px);
+    margin-top: clamp(-6px, calc(-1px - (100cqh - 370px) * 0.0239), -1px);
     min-height: 25px;
 }
 
@@ -2756,7 +2757,7 @@ body.platform-unknown .right-area {
 
 .ov-curtain .curtain-lift {
     bottom: 20px;
-    bottom: clamp(12px, calc(12px + (100cqh - 410px) * 0.0471), 20px);
+    bottom: clamp(10px, calc(10px + (100cqh - 370px) * 0.0477), 20px);
 }
 
 /* Fallback for older WebViews without cqh (e.g. macOS 12 WKWebView). */
@@ -2765,7 +2766,7 @@ body.platform-unknown .right-area {
     @media (max-height: 640px) {
         .ov-curtain .empty-state {
             gap: 4px;
-            padding: 12px 24px 64px;
+            padding: 10px 24px 60px;
         }
 
         .ov-curtain .dial-hero {
@@ -2774,34 +2775,34 @@ body.platform-unknown .right-area {
 
         .ov-curtain .dial-hero,
         .ov-curtain .dial-layer {
-            width: 196px;
-            height: 196px;
+            width: 168px;
+            height: 168px;
         }
 
         .ov-curtain .dial-core-wrap,
         .ov-curtain .dial-core-content {
-            width: 100px;
-            height: 100px;
+            width: 86px;
+            height: 86px;
         }
 
         .ov-curtain .dial-core-content {
-            gap: 4px;
+            gap: 3px;
         }
 
         .ov-curtain .dial-kicker {
-            font-size: 8.5px;
+            font-size: 8px;
         }
 
         .ov-curtain .dial-port-lg {
-            font-size: 11.5px;
+            font-size: 11px;
         }
 
         .ov-curtain .dial-prism-line {
-            width: 28px;
+            width: 26px;
         }
 
         .ov-curtain .dial-port-sub {
-            font-size: 10px;
+            font-size: 9.5px;
         }
 
         .ov-curtain .empty-arch-strip {
@@ -2813,7 +2814,7 @@ body.platform-unknown .right-area {
         }
 
         .ov-curtain .curtain-lift {
-            bottom: 12px;
+            bottom: 10px;
         }
     }
 }
