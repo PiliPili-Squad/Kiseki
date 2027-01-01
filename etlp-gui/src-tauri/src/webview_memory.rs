@@ -122,12 +122,14 @@ impl ActivityTracker {
 
 struct SharedState {
     tracker: ActivityTracker,
+    host_hidden: bool,
     applied: Option<MemoryTargetLevel>,
 }
 
 static SHARED: LazyLock<Mutex<SharedState>> = LazyLock::new(|| {
     Mutex::new(SharedState {
         tracker: ActivityTracker::new(Instant::now()),
+        host_hidden: false,
         applied: Some(MemoryTargetLevel::Normal),
     })
 });
@@ -139,7 +141,12 @@ fn lock_shared() -> std::sync::MutexGuard<'static, SharedState> {
 }
 
 /// Handle a frontend activity report. Applies an immediate level transition
-/// on Windows; a no-op on other platforms.
+/// on Windows when the effective state can change; skips cross-thread dispatch
+/// when already at `Normal` and the new report stays `Normal` (e.g. throttled
+/// `pointermove` while actively using the window).
+///
+/// While the host considers the window hidden (`host_hidden`), late in-flight
+/// frontend reports cannot flip `visible` back to `true`.
 pub fn report_activity(app: &tauri::AppHandle, activity: UiActivity) {
     #[cfg(not(target_os = "windows"))]
     {
@@ -148,12 +155,89 @@ pub fn report_activity(app: &tauri::AppHandle, activity: UiActivity) {
 
     #[cfg(target_os = "windows")]
     {
-        {
+        let should_dispatch = {
             let mut shared = lock_shared();
-            let _ = shared.tracker.observe(activity, Instant::now());
+            let clamped = apply_host_hidden(activity, shared.host_hidden);
+            let now = Instant::now();
+            let next_level = shared.tracker.observe(clamped, now);
+            should_dispatch_on_report(shared.applied, next_level)
+        };
+        if should_dispatch {
+            schedule_apply(app);
         }
-        schedule_apply(app);
     }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn apply_host_hidden(activity: UiActivity, host_hidden: bool) -> UiActivity {
+    if host_hidden {
+        UiActivity {
+            visible: false,
+            ..activity
+        }
+    } else {
+        activity
+    }
+}
+
+/// Immediately mark the window hidden and request the low memory target level
+/// from the host side (without waiting for WebView focus/visibility events).
+pub fn on_window_hidden(app: &tauri::AppHandle) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let should_dispatch = {
+            let mut shared = lock_shared();
+            shared.host_hidden = true;
+            shared.tracker.visible = false;
+            let now = Instant::now();
+            let next_level = shared.tracker.level_at(now);
+            should_dispatch_on_report(shared.applied, next_level)
+        };
+        if should_dispatch {
+            schedule_apply(app);
+        }
+    }
+}
+
+/// Symmetric host-side restore called when `show_main_window` reveals or
+/// unminimizes the window so the WebView cannot stay stuck at `Low` if no
+/// subsequent non-deduplicated frontend report arrives.
+pub fn on_window_shown(app: &tauri::AppHandle) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let should_dispatch = {
+            let mut shared = lock_shared();
+            shared.host_hidden = false;
+            let now = Instant::now();
+            shared.tracker.visible = true;
+            shared.tracker.minimized = false;
+            shared.tracker.last_activity = now;
+            let next_level = shared.tracker.level_at(now);
+            should_dispatch_on_report(shared.applied, next_level)
+        };
+        if should_dispatch {
+            schedule_apply(app);
+        }
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn should_dispatch_on_report(
+    applied: Option<MemoryTargetLevel>,
+    next_level: MemoryTargetLevel,
+) -> bool {
+    !(applied == Some(MemoryTargetLevel::Normal)
+        && next_level == MemoryTargetLevel::Normal)
 }
 
 /// Start the periodic (1 s) reevaluation loop that catches the focused-idle
@@ -227,6 +311,7 @@ pub fn on_window_created(window: &tauri::WebviewWindow) {
     {
         let mut shared = lock_shared();
         shared.tracker = ActivityTracker::new(Instant::now());
+        shared.host_hidden = false;
         shared.applied = Some(MemoryTargetLevel::Normal);
     }
 
@@ -246,7 +331,9 @@ pub fn on_window_created(window: &tauri::WebviewWindow) {
 pub fn on_window_destroyed() {
     #[cfg(target_os = "windows")]
     WINDOW_ALIVE.store(false, Ordering::Release);
-    lock_shared().applied = None;
+    let mut shared = lock_shared();
+    shared.host_hidden = false;
+    shared.applied = None;
 }
 
 #[cfg(test)]
@@ -622,6 +709,34 @@ mod tests {
             tracker.observe(activity(true, true, false, true, false), t2),
             MemoryTargetLevel::Normal
         );
+    }
+
+    #[test]
+    fn host_hidden_clamps_in_flight_visible_reports_to_low() {
+        let t0 = Instant::now();
+        let mut tracker = ActivityTracker::new(t0);
+        let in_flight = activity(true, true, false, true, true);
+        let clamped = apply_host_hidden(in_flight, true);
+        assert_eq!(tracker.observe(clamped, t0), MemoryTargetLevel::Low);
+        let restored = apply_host_hidden(in_flight, false);
+        assert_eq!(tracker.observe(restored, t0), MemoryTargetLevel::Normal);
+    }
+
+    #[test]
+    fn dispatch_skips_redundant_normal_reports_and_dispatches_transitions() {
+        assert!(!should_dispatch_on_report(
+            Some(MemoryTargetLevel::Normal),
+            MemoryTargetLevel::Normal
+        ));
+        assert!(should_dispatch_on_report(
+            Some(MemoryTargetLevel::Normal),
+            MemoryTargetLevel::Low
+        ));
+        assert!(should_dispatch_on_report(
+            Some(MemoryTargetLevel::Low),
+            MemoryTargetLevel::Normal
+        ));
+        assert!(should_dispatch_on_report(None, MemoryTargetLevel::Normal));
     }
 
     #[test]

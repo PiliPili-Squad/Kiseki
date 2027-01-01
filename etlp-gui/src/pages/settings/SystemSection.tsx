@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "../../i18n";
 import type { UpdateInstallState } from "../../App";
+import { useReportInterfaceBusy } from "../../hooks/useUiActivityReporter";
+import { useUpdateProgress } from "../../hooks/useUpdateProgress";
 import { mapUpdateError, recordAutoUpdateCheckNow } from "../../updateHelpers";
 import { ButtonRow, ConfirmModal, NumberRow, SegmentedRow, ToggleRow } from "./rows";
 import {
@@ -13,6 +15,34 @@ import {
     type ConfigDto,
     type UpdateInfo,
 } from "./types";
+
+function SystemUpdateProgress() {
+    const t = useI18n();
+    const updateProgress = useUpdateProgress();
+    const phase = updateProgress?.phase ?? "download";
+    const pct = progressPercent(updateProgress);
+    const label =
+        phase === "install"
+            ? t("ov_update_installing")
+            : phase === "extract"
+              ? t("ov_update_extracting")
+              : t("ov_update_downloading");
+    const text = pct !== null && phase !== "install" ? `${label} ${pct}%` : label;
+
+    return (
+        <div className="update-result-row update-result-progress">
+            <span className="update-progress-label">{text}</span>
+            <div
+                className={`update-progress-track${pct === null ? " indeterminate" : ""}`}
+            >
+                <div
+                    className="update-progress-fill"
+                    style={pct !== null ? { width: `${pct}%` } : undefined}
+                />
+            </div>
+        </div>
+    );
+}
 
 // ── System ────────────────────────────────────────────────────────────────────
 
@@ -77,11 +107,9 @@ function SystemSection({
     // ── Update ─────────────────────────────────────────────────────────────────
     const [checking, setChecking] = useState(false);
     const [updateResult, setUpdateResult] = useState<UpdateInfo | null>(null);
-    const {
-        downloading: downloadingUpdate,
-        progress: updateProgress,
-        startInstall: startInstallUpdate,
-    } = updateInstall;
+    useReportInterfaceBusy(checking);
+    const { downloading: downloadingUpdate, startInstall: startInstallUpdate } =
+        updateInstall;
 
     const doCheckUpdate = async () => {
         setChecking(true);
@@ -172,41 +200,7 @@ function SystemSection({
                     disabled={checking}
                 />
                 {downloadingUpdate ? (
-                    <div className="update-result-row update-result-progress">
-                        <span className="update-progress-label">
-                            {(() => {
-                                const phase = updateProgress?.phase ?? "download";
-                                const pct = progressPercent(updateProgress);
-                                const label =
-                                    phase === "install"
-                                        ? t("ov_update_installing")
-                                        : phase === "extract"
-                                          ? t("ov_update_extracting")
-                                          : t("ov_update_downloading");
-                                return pct !== null && phase !== "install"
-                                    ? `${label} ${pct}%`
-                                    : label;
-                            })()}
-                        </span>
-                        <div
-                            className={`update-progress-track${
-                                progressPercent(updateProgress) === null
-                                    ? " indeterminate"
-                                    : ""
-                            }`}
-                        >
-                            <div
-                                className="update-progress-fill"
-                                style={
-                                    progressPercent(updateProgress) !== null
-                                        ? {
-                                              width: `${progressPercent(updateProgress)}%`,
-                                          }
-                                        : undefined
-                                }
-                            />
-                        </div>
-                    </div>
+                    <SystemUpdateProgress />
                 ) : updateResult ? (
                     <div className="update-result-row">
                         <div className="update-result-info">

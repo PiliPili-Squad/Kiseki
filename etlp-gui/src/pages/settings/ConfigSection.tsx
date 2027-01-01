@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../../i18n";
+import { useReportInterfaceBusy } from "../../hooks/useUiActivityReporter";
 import { ButtonRow, ChevronIcon, ConfirmModal, RestoreProgressModal } from "./rows";
 import {
     delay,
@@ -26,6 +27,7 @@ function ConfigSection({
 }) {
     const t = useI18n();
     const [busy, setBusy] = useState(false);
+    useReportInterfaceBusy(busy);
     const [backups, setBackups] = useState<BackupEntry[]>([]);
     const [expanded, setExpanded] = useState(false);
     const [restoreProgress, setRestoreProgress] = useState<RestoreProgressState | null>(

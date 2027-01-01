@@ -400,6 +400,8 @@ interface Props {
     onConsumeTimelineJump?: (seq: number) => void;
     /** Platform target rows: compact flow (default) or equal fixed columns. */
     platformColumns?: "compact" | "equal";
+    /** Reports whether the facade curtain is open (hiding the spinning dial). */
+    onCurtainOpenChange?: (open: boolean) => void;
 }
 
 /**
@@ -622,6 +624,7 @@ export default function Overview({
     pendingTimelineJump = null,
     onConsumeTimelineJump,
     platformColumns = "compact",
+    onCurtainOpenChange,
 }: Props) {
     const t = useI18n();
     const locale = useLocale();
@@ -684,6 +687,16 @@ export default function Overview({
     const isOpenRef = useRef(isOpen);
     const recordsExistRef = useRef(recordsExist);
     const curtainAnimatingRef = useRef(curtainAnimating);
+
+    useEffect(() => {
+        onCurtainOpenChange?.(isOpen);
+    }, [isOpen, onCurtainOpenChange]);
+
+    useEffect(() => {
+        return () => {
+            onCurtainOpenChange?.(false);
+        };
+    }, [onCurtainOpenChange]);
 
     useEffect(() => {
         isOpenRef.current = isOpen;

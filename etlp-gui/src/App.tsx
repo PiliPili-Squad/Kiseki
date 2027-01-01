@@ -13,6 +13,12 @@ import { usePlatform } from "./hooks/usePlatform";
 import { useWindowActivity } from "./hooks/useWindowActivity";
 import { publishServerUptime, useServerUptime } from "./hooks/useServerUptime";
 import { useUiActivityReporter } from "./hooks/useUiActivityReporter";
+import {
+    publishUpdateProgress,
+    useIsUpdatePhaseActive,
+    useUpdateProgress,
+    type UpdateProgressEvent,
+} from "./hooks/useUpdateProgress";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -579,23 +585,46 @@ export interface UpdateInfo {
     channel?: "stable" | "nightly";
 }
 
-/** Live progress frame emitted by the backend on the `update-progress` event. */
-export interface UpdateProgressEvent {
-    /** Pipeline stage: download → extract (portable only) → install. */
-    phase: "download" | "extract" | "install";
-    /** Units done so far (bytes while downloading, entries while extracting). */
-    received: number;
-    /** Total units; 0 when unknown, rendered as an indeterminate bar. */
-    total: number;
-}
+export type { UpdateProgressEvent };
 
 /** Shared update-install controller lifted to App so tab switches keep progress. */
 export interface UpdateInstallState {
     downloading: boolean;
-    progress: UpdateProgressEvent | null;
     error: string | null;
     startInstall: (version: string, channel?: string | null) => Promise<void>;
 }
+
+const UpdateProgressBanner = memo(function UpdateProgressBanner() {
+    const t = useI18n();
+    const updateProgress = useUpdateProgress();
+    const phase = updateProgress?.phase ?? "download";
+    const pct = progressPercent(updateProgress);
+    const label =
+        phase === "install"
+            ? t("ov_update_installing")
+            : phase === "extract"
+              ? t("ov_update_extracting")
+              : t("ov_update_downloading");
+    const progressLabel =
+        pct !== null && phase !== "install" ? `${label} ${pct}%` : label;
+
+    return (
+        <div className="update-banner update-banner-progress">
+            <span className="update-banner-dot" />
+            <div className="update-progress-body">
+                <span className="update-progress-label">{progressLabel}</span>
+                <div
+                    className={`update-progress-track${pct === null ? " indeterminate" : ""}`}
+                >
+                    <div
+                        className="update-progress-fill"
+                        style={pct !== null ? { width: `${pct}%` } : undefined}
+                    />
+                </div>
+            </div>
+        </div>
+    );
+});
 
 // Stores the version the user dismissed so the banner stays hidden until a
 // newer release appears.
@@ -743,9 +772,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     const timelineJumpSeqRef = useRef(0);
     const [update, setUpdate] = useState<UpdateInfo | null>(null);
     const [downloadingUpdate, setDownloadingUpdate] = useState(false);
-    const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(
-        null,
-    );
+    const updatePhaseActive = useIsUpdatePhaseActive();
     const [updateInstallErr, setUpdateInstallErr] = useState<string | null>(null);
     const installToastedRef = useRef(false);
     const downloadingUpdateRef = useRef(false);
@@ -1155,7 +1182,10 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         let cancelled = false;
         let unlisten: (() => void) | undefined;
         listen<UpdateProgressEvent>("update-progress", (e) => {
-            setUpdateProgress(e.payload);
+            // Ignore late frames emitted just before an update failed/finished
+            // so the module-level progress store cannot stay stuck non-null.
+            if (!downloadingUpdateRef.current) return;
+            publishUpdateProgress(e.payload);
             if (e.payload.phase === "install" && !installToastedRef.current) {
                 installToastedRef.current = true;
                 addToast(t("ov_update_installing"));
@@ -1181,7 +1211,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             downloadingUpdateRef.current = true;
             setDownloadingUpdate(true);
             setUpdateInstallErr(null);
-            setUpdateProgress(null);
+            publishUpdateProgress(null);
             installToastedRef.current = false;
             try {
                 const exiting = await invoke<boolean>("download_and_apply_update", {
@@ -1192,9 +1222,9 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                     downloadingUpdateRef.current = false;
                     setDownloadingUpdate(false);
                     // Install did not hand off to an exit: clear the stale
-                    // "install" phase so UI activity (idle-low-memory gating)
-                    // does not stay permanently active for this session.
-                    setUpdateProgress(null);
+                    // phase so UI activity (idle-low-memory gating) does not
+                    // stay permanently active for this session.
+                    publishUpdateProgress(null);
                 }
             } catch (e) {
                 const raw = String(e);
@@ -1203,7 +1233,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                 addToast(msg, true);
                 if (!alreadyInProgress) {
                     setUpdateInstallErr(msg);
-                    setUpdateProgress(null);
+                    publishUpdateProgress(null);
                 }
                 downloadingUpdateRef.current = false;
                 setDownloadingUpdate(false);
@@ -1214,7 +1244,6 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
 
     const updateInstall: UpdateInstallState = {
         downloading: downloadingUpdate,
-        progress: updateProgress,
         error: updateInstallErr,
         startInstall: startInstallUpdate,
     };
@@ -1621,39 +1650,8 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         return version.startsWith("nightly") ? raw.replace(`v${version}`, version) : raw;
     })();
 
-    const progressLabel = (() => {
-        const phase = updateProgress?.phase ?? "download";
-        const pct = progressPercent(updateProgress);
-        const label =
-            phase === "install"
-                ? t("ov_update_installing")
-                : phase === "extract"
-                  ? t("ov_update_extracting")
-                  : t("ov_update_downloading");
-        return pct !== null && phase !== "install" ? `${label} ${pct}%` : label;
-    })();
-
     const updateBanner = downloadingUpdate ? (
-        <div className="update-banner update-banner-progress">
-            <span className="update-banner-dot" />
-            <div className="update-progress-body">
-                <span className="update-progress-label">{progressLabel}</span>
-                <div
-                    className={`update-progress-track${
-                        progressPercent(updateProgress) === null ? " indeterminate" : ""
-                    }`}
-                >
-                    <div
-                        className="update-progress-fill"
-                        style={
-                            progressPercent(updateProgress) !== null
-                                ? { width: `${progressPercent(updateProgress)}%` }
-                                : undefined
-                        }
-                    />
-                </div>
-            </div>
-        </div>
+        <UpdateProgressBanner />
     ) : update ? (
         <div className="update-banner">
             <span className="update-banner-dot" />
@@ -1688,76 +1686,13 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
         documentVisible &&
         !dialPaused &&
         !curtainOpen;
-    const updateInProgress = downloadingUpdate || updateProgress?.phase === "install";
+    const updateInProgress = downloadingUpdate || updatePhaseActive;
     const reportLogActivity = useUiActivityReporter({
         visible: documentVisible,
         focused: windowFocused,
         minimized: windowMinimized,
         interfaceActive: dialSpinning || updateInProgress,
     });
-
-    // The curtain open/closed state lives in Overview; mirror it from the
-    // facade stage so the dial-spinning activity signal stays accurate.
-    useEffect(() => {
-        if (section !== "overview") {
-            const resetId = setTimeout(() => setCurtainOpen(false), 0);
-            return () => clearTimeout(resetId);
-        }
-        const root = viewportRef.current;
-        if (!root) return;
-        let curtainCheckId: ReturnType<typeof setTimeout> | null = null;
-        const readCurtain = () => {
-            if (curtainCheckId !== null) clearTimeout(curtainCheckId);
-            curtainCheckId = setTimeout(() => {
-                curtainCheckId = null;
-                const stage = root.querySelector(".ov-stage");
-                setCurtainOpen(Boolean(stage?.classList.contains("is-open")));
-            }, 0);
-        };
-        readCurtain();
-        if (typeof MutationObserver === "undefined") {
-            return () => {
-                if (curtainCheckId !== null) clearTimeout(curtainCheckId);
-            };
-        }
-        const obs = new MutationObserver((records) => {
-            let relevant = false;
-            for (const record of records) {
-                if (
-                    record.type === "attributes" &&
-                    record.target instanceof Element &&
-                    record.target.classList.contains("ov-stage")
-                ) {
-                    relevant = true;
-                    break;
-                }
-                if (record.type === "childList") {
-                    for (const node of record.addedNodes) {
-                        if (
-                            node instanceof Element &&
-                            (node.classList.contains("ov-stage") ||
-                                node.querySelector(".ov-stage") !== null)
-                        ) {
-                            relevant = true;
-                            break;
-                        }
-                    }
-                }
-                if (relevant) break;
-            }
-            if (relevant) readCurtain();
-        });
-        obs.observe(root, {
-            childList: true,
-            subtree: true,
-            attributes: true,
-            attributeFilter: ["class"],
-        });
-        return () => {
-            if (curtainCheckId !== null) clearTimeout(curtainCheckId);
-            obs.disconnect();
-        };
-    }, [section]);
 
     return (
         <div className={appClass} data-hidden={!documentVisible}>
@@ -1951,6 +1886,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                             pendingTimelineJump={timelineJump}
                             onConsumeTimelineJump={handleConsumeTimelineJump}
                             platformColumns={display.platformColumns}
+                            onCurtainOpenChange={setCurtainOpen}
                         />
                     )}
 

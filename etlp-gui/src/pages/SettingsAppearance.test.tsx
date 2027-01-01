@@ -26,7 +26,6 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
 
 const noopUpdateInstall = {
     downloading: false,
-    progress: null,
     error: null,
     startInstall: vi.fn().mockResolvedValue(undefined),
 };

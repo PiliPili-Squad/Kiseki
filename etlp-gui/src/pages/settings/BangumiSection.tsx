@@ -5,6 +5,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useI18n } from "../../i18n";
 import type { I18nKey } from "../../i18n";
 import type { MappingJumpIntent } from "../../App";
+import { useReportInterfaceBusy } from "../../hooks/useUiActivityReporter";
 import {
     ConfirmModal,
     HostScopeRow,
@@ -56,6 +57,7 @@ function useSyncAuth(
     const [busy, setBusy] = useState(false);
     const [testing, setTesting] = useState(false);
     const [confirmRefresh, setConfirmRefresh] = useState(false);
+    useReportInterfaceBusy(busy || testing);
 
     const onRefreshClick = async () => {
         try {

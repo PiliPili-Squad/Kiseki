@@ -1877,6 +1877,7 @@ fn show_main_window(app: &tauri::AppHandle) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        webview_memory::on_window_shown(app);
     }
 }
 
@@ -2707,6 +2708,7 @@ pub fn run() {
                     // after 60s of inactivity so the tray process stays tiny.
                     flush_window_state_now(window);
                     let _ = window.hide();
+                    webview_memory::on_window_hidden(app_handle);
                     set_dock_visible(app_handle, false);
                     // Hiding the window must not abort an in-flight Trakt
                     // device-code login: the background poll continues until
