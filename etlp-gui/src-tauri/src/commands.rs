@@ -5793,6 +5793,7 @@ fn dir_size(dir: &std::path::Path, exclude: Option<&std::path::Path>) -> u64 {
             continue;
         }
         match entry.file_type() {
+            Ok(ft) if is_reparse_entry(&path, &ft) => continue,
             Ok(ft) if ft.is_dir() => total += dir_size(&path, exclude),
             Ok(ft) if ft.is_file() => {
                 total += entry.metadata().map(|m| m.len()).unwrap_or(0);
@@ -5928,15 +5929,20 @@ fn clear_cache_tree(cache: &Path, backup: Option<&Path>) -> (u64, Vec<String>) {
                         if e.kind() == std::io::ErrorKind::PermissionDenied
                             && !dir_has_protected_entry(&path, backup) =>
                     {
-                        match crate::elevated_fs::remove_dir_all(&path) {
-                            Ok(()) => freed += dir_freed,
-                            Err(elevated_err) => errors.push(format!(
+                        freed += dir_freed;
+                        if let Err(elevated_err) =
+                            crate::elevated_fs::remove_dir_all(&path)
+                        {
+                            errors.push(format!(
                                 "{}: {e}; elevated: {elevated_err}",
                                 path.display()
-                            )),
+                            ));
                         }
                     }
-                    Err(e) => errors.push(format!("{}: {e}", path.display())),
+                    Err(e) => {
+                        freed += dir_freed;
+                        errors.push(format!("{}: {e}", path.display()));
+                    }
                 },
                 Err(e) => {
                     if e.kind() == std::io::ErrorKind::PermissionDenied
@@ -5945,10 +5951,13 @@ fn clear_cache_tree(cache: &Path, backup: Option<&Path>) -> (u64, Vec<String>) {
                         let remaining = dir_size(&path, backup);
                         match crate::elevated_fs::remove_dir_all(&path) {
                             Ok(()) => freed += dir_freed + remaining,
-                            Err(elevated_err) => errors.push(format!(
-                                "{}: {e}; elevated: {elevated_err}",
-                                path.display()
-                            )),
+                            Err(elevated_err) => {
+                                freed += dir_freed;
+                                errors.push(format!(
+                                    "{}: {e}; elevated: {elevated_err}",
+                                    path.display()
+                                ));
+                            }
                         }
                     } else {
                         freed += dir_freed;

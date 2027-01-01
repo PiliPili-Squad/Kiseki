@@ -72,6 +72,7 @@ function startTracking(): () => void {
             minimized: false,
             documentVisible: currentVisible,
         };
+        notify();
     }
 
     const onVisibilityChange = () => {
@@ -212,14 +213,6 @@ function subscribe(listener: () => void): () => void {
 }
 
 function getSnapshot(): WindowActivityState {
-    const visible = readDocumentVisible();
-    if (listeners.size === 0 && snapshot.documentVisible !== visible) {
-        snapshot = {
-            focused: true,
-            minimized: false,
-            documentVisible: visible,
-        };
-    }
     return snapshot;
 }
 
