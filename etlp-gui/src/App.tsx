@@ -1210,6 +1210,10 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                 if (!exiting) {
                     downloadingUpdateRef.current = false;
                     setDownloadingUpdate(false);
+                    // Install did not hand off to an exit: clear the stale
+                    // "install" phase so UI activity (idle-low-memory gating)
+                    // does not stay permanently active for this session.
+                    setUpdateProgress(null);
                 }
             } catch (e) {
                 const raw = String(e);
@@ -1218,6 +1222,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                 addToast(msg, true);
                 if (!alreadyInProgress) {
                     setUpdateInstallErr(msg);
+                    setUpdateProgress(null);
                 }
                 downloadingUpdateRef.current = false;
                 setDownloadingUpdate(false);
@@ -1714,17 +1719,26 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
     // facade stage so the dial-spinning activity signal stays accurate.
     useEffect(() => {
         if (section !== "overview") {
-            setCurtainOpen(false);
-            return;
+            const resetId = setTimeout(() => setCurtainOpen(false), 0);
+            return () => clearTimeout(resetId);
         }
         const root = viewportRef.current;
         if (!root) return;
+        let curtainCheckId: ReturnType<typeof setTimeout> | null = null;
         const readCurtain = () => {
-            const stage = root.querySelector(".ov-stage");
-            setCurtainOpen(Boolean(stage?.classList.contains("is-open")));
+            if (curtainCheckId !== null) clearTimeout(curtainCheckId);
+            curtainCheckId = setTimeout(() => {
+                curtainCheckId = null;
+                const stage = root.querySelector(".ov-stage");
+                setCurtainOpen(Boolean(stage?.classList.contains("is-open")));
+            }, 0);
         };
         readCurtain();
-        if (typeof MutationObserver === "undefined") return;
+        if (typeof MutationObserver === "undefined") {
+            return () => {
+                if (curtainCheckId !== null) clearTimeout(curtainCheckId);
+            };
+        }
         const obs = new MutationObserver((records) => {
             let relevant = false;
             for (const record of records) {
@@ -1758,25 +1772,11 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
             attributes: true,
             attributeFilter: ["class"],
         });
-        return () => obs.disconnect();
+        return () => {
+            if (curtainCheckId !== null) clearTimeout(curtainCheckId);
+            obs.disconnect();
+        };
     }, [section]);
-
-    // Appending log lines keeps the host out of idle-low-memory for 2s.
-    useEffect(() => {
-        if (!showLogsViewer) return;
-        const root = viewportRef.current;
-        if (!root || typeof MutationObserver === "undefined") return;
-        const obs = new MutationObserver((records) => {
-            for (const record of records) {
-                if (record.type === "childList" && record.addedNodes.length > 0) {
-                    reportLogActivity();
-                    return;
-                }
-            }
-        });
-        obs.observe(root, { childList: true, subtree: true });
-        return () => obs.disconnect();
-    }, [showLogsViewer, reportLogActivity]);
 
     return (
         <div className={appClass} data-hidden={!documentVisible}>
@@ -2051,6 +2051,7 @@ function AppInner({ display, onDisplayChange }: AppInnerProps) {
                             <Logs
                                 active={showLogsViewer}
                                 source={subs.logs === "mpv" ? "mpv" : "app"}
+                                onLogActivity={reportLogActivity}
                                 onSourceChange={(sub) =>
                                     setSubs((prev) => ({ ...prev, logs: sub }))
                                 }

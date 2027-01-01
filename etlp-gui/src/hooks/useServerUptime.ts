@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 export interface ServerUptimeSnapshot {
     running: boolean;
@@ -48,15 +48,18 @@ function getSnapshot(): ServerUptimeSnapshot {
  */
 export function useServerUptime(visible: boolean): number {
     const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-    const [, tick] = useReducer((n: number) => n + 1, 0);
+    const [elapsed, setElapsed] = useState(0);
 
     useEffect(() => {
         if (!visible || !snap.running || snap.uptimeSecs == null) return;
-        const iv = setInterval(tick, 1000);
+        const update = () => {
+            setElapsed(Math.max(0, Math.floor((Date.now() - snap.anchoredAt) / 1000)));
+        };
+        update();
+        const iv = setInterval(update, 1000);
         return () => clearInterval(iv);
     }, [visible, snap.running, snap.uptimeSecs, snap.anchoredAt]);
 
     if (!snap.running || snap.uptimeSecs == null) return 0;
-    const elapsed = Math.floor((Date.now() - snap.anchoredAt) / 1000);
-    return snap.uptimeSecs + Math.max(0, elapsed);
+    return snap.uptimeSecs + elapsed;
 }

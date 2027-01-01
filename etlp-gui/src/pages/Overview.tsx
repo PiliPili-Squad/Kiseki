@@ -637,6 +637,9 @@ export default function Overview({
     const [flashId, setFlashId] = useState<number | null>(null);
     const [confirmClearSyncs, setConfirmClearSyncs] = useState(false);
     const syncsEpochRef = useRef(0);
+    const syncsInFlightRef = useRef<Promise<"ok" | "empty" | "error" | "stale"> | null>(
+        null,
+    );
     const confirmClearTimerRef = useRef<number | undefined>(undefined);
     const syncsSigRef = useRef("");
     const visibleCountRef = useRef(PAGE_STEP);
@@ -1338,30 +1341,43 @@ export default function Overview({
         }
     }, [addToast]);
 
-    const refreshSyncs = useCallback(async (): Promise<
-        "ok" | "empty" | "error" | "stale"
-    > => {
-        const epoch = syncsEpochRef.current;
-        try {
-            const cutoff = startOfTodayMs();
-            const page = await invoke<RecentSyncsPage>("get_recent_syncs_page", {
-                offset: 0,
-                limit: visibleCountRef.current,
-                cutoff,
-            });
-            if (epoch !== syncsEpochRef.current) return "stale";
-            setTodayCutoff(cutoff);
-            setTodayTotal(typeof page.today_total === "number" ? page.today_total : null);
-            const hasRecords = page.records.length > 0;
-            const sig = `${page.total}|${syncsSignature(page.records)}`;
-            if (sig === syncsSigRef.current) return hasRecords ? "ok" : "empty";
-            syncsSigRef.current = sig;
-            setRecentSyncs(page.records);
-            setTotalSyncs(page.total);
-            return hasRecords ? "ok" : "empty";
-        } catch {
-            return "error";
-        }
+    const refreshSyncs = useCallback((): Promise<"ok" | "empty" | "error" | "stale"> => {
+        // Coalesce concurrent triggers (5 s poll + focus resume) into the
+        // single in-flight request so the poll chain never fires duplicates.
+        const inFlight = syncsInFlightRef.current;
+        if (inFlight) return inFlight;
+        const run = (async (): Promise<"ok" | "empty" | "error" | "stale"> => {
+            const epoch = syncsEpochRef.current;
+            try {
+                const cutoff = startOfTodayMs();
+                const page = await invoke<RecentSyncsPage>("get_recent_syncs_page", {
+                    offset: 0,
+                    limit: visibleCountRef.current,
+                    cutoff,
+                });
+                if (epoch !== syncsEpochRef.current) return "stale";
+                setTodayCutoff(cutoff);
+                setTodayTotal(
+                    typeof page.today_total === "number" ? page.today_total : null,
+                );
+                const hasRecords = page.records.length > 0;
+                const sig = `${page.total}|${syncsSignature(page.records)}`;
+                if (sig === syncsSigRef.current) return hasRecords ? "ok" : "empty";
+                syncsSigRef.current = sig;
+                setRecentSyncs(page.records);
+                setTotalSyncs(page.total);
+                return hasRecords ? "ok" : "empty";
+            } catch {
+                return "error";
+            }
+        })();
+        syncsInFlightRef.current = run;
+        void run.finally(() => {
+            if (syncsInFlightRef.current === run) {
+                syncsInFlightRef.current = null;
+            }
+        });
+        return run;
     }, []);
 
     // One-shot notification jump: reveal the timeline with the real curtain
@@ -1464,7 +1480,19 @@ export default function Overview({
             clearTimeout(init);
             clearInterval(iv);
         };
-    }, [pollsSuspended, focused, refreshConfig, refreshSyncs]);
+    }, [pollsSuspended, refreshConfig, refreshSyncs]);
+
+    // Regaining focus (e.g. alt-tab back to a visible window) refreshes one
+    // round immediately without restarting the 5 s poll chain; in-flight
+    // triggers coalesce in `refreshSyncs`.
+    const prevFocusedRef = useRef(focused);
+    useEffect(() => {
+        const wasFocused = prevFocusedRef.current;
+        prevFocusedRef.current = focused;
+        if (focused && !wasFocused && !pollsSuspended) {
+            void refreshSyncs();
+        }
+    }, [focused, pollsSuspended, refreshSyncs]);
 
     // Onboarding saves player/sync config directly via IPC and bumps
     // `configRev`; refresh the local sync readiness so the empty state and CTA

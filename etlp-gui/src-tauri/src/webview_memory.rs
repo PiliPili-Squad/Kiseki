@@ -132,11 +132,6 @@ static SHARED: LazyLock<Mutex<SharedState>> = LazyLock::new(|| {
     })
 });
 
-/// Serializes evaluate-and-queue so command reports and the periodic monitor
-/// cannot enqueue target-level changes out of order.
-#[cfg(target_os = "windows")]
-static APPLY_SERIAL: Mutex<()> = Mutex::new(());
-
 fn lock_shared() -> std::sync::MutexGuard<'static, SharedState> {
     SHARED
         .lock()
@@ -153,19 +148,11 @@ pub fn report_activity(app: &tauri::AppHandle, activity: UiActivity) {
 
     #[cfg(target_os = "windows")]
     {
-        let _serial = APPLY_SERIAL
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let level = {
+        {
             let mut shared = lock_shared();
-            shared.tracker.observe(activity, Instant::now())
-        };
-        if lock_shared().applied == Some(level) {
-            return;
+            let _ = shared.tracker.observe(activity, Instant::now());
         }
-        if apply_target_level(app, level) {
-            lock_shared().applied = Some(level);
-        }
+        schedule_apply(app);
     }
 }
 
@@ -194,19 +181,29 @@ pub fn spawn_monitor(app: tauri::AppHandle) {
 
 #[cfg(target_os = "windows")]
 fn evaluate(app: &tauri::AppHandle) {
-    let _serial = APPLY_SERIAL
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let level = {
-        let shared = lock_shared();
-        shared.tracker.level_at(Instant::now())
-    };
-    if lock_shared().applied == Some(level) {
-        return;
-    }
-    if apply_target_level(app, level) {
-        lock_shared().applied = Some(level);
-    }
+    schedule_apply(app);
+}
+
+/// Queue a level evaluation on the UI thread. `with_webview` runs inline when
+/// called from the main thread but only enqueues when called from a worker, so
+/// the desired level is resolved and the COM call + `applied` bookkeeping are
+/// all performed inside the main-thread task (FIFO with inline reports) to
+/// keep the actual WebView2 level and `applied` in lock-step.
+#[cfg(target_os = "windows")]
+fn schedule_apply(app: &tauri::AppHandle) {
+    let app_for_main = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let level = {
+            let shared = lock_shared();
+            shared.tracker.level_at(Instant::now())
+        };
+        if lock_shared().applied == Some(level) {
+            return;
+        }
+        if apply_target_level(&app_for_main, level) {
+            lock_shared().applied = Some(level);
+        }
+    });
 }
 
 /// Reset per-window state right after the main window is created. A fresh
@@ -229,6 +226,44 @@ pub fn on_window_created(window: &tauri::WebviewWindow) {
 /// applies the target level from scratch.
 pub fn on_window_destroyed() {
     lock_shared().applied = None;
+}
+
+#[cfg(test)]
+mod ordering_tests {
+    use super::*;
+
+    #[test]
+    fn idle_transition_only_happens_after_threshold_and_activity_resets() {
+        let t0 = Instant::now();
+        let mut tracker = ActivityTracker::new(t0);
+        let idle = UiActivity {
+            visible: true,
+            focused: true,
+            minimized: false,
+            interface_active: false,
+            user_input: false,
+        };
+        assert_eq!(tracker.observe(idle, t0), MemoryTargetLevel::Normal);
+        // A worker-side monitor tick at 90s observes Low...
+        assert_eq!(
+            tracker.level_at(t0 + Duration::from_secs(90)),
+            MemoryTargetLevel::Low
+        );
+        // ...but a later inline input report must be able to bring it back:
+        // the desired level is resolved when the main-thread task runs.
+        let input = UiActivity {
+            user_input: true,
+            ..idle
+        };
+        assert_eq!(
+            tracker.observe(input, t0 + Duration::from_secs(91)),
+            MemoryTargetLevel::Normal
+        );
+        assert_eq!(
+            tracker.level_at(t0 + Duration::from_secs(200)),
+            MemoryTargetLevel::Normal
+        );
+    }
 }
 
 /// Frontend activity report command (contract C2). JavaScript passes

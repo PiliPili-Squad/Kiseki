@@ -11,6 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../i18n";
 import { useDocumentVisible } from "../hooks/useDocumentVisible";
+import { useWindowActivity } from "../hooks/useWindowActivity";
 import { maskSensitive } from "../logMask";
 
 interface LogResponse {
@@ -187,12 +188,15 @@ export default function Logs({
     source = "app",
     onSourceChange,
     addToast,
+    onLogActivity,
 }: {
     active: boolean;
     /** Active log source, driven by the persistent page sub-nav. */
     source?: LogSource;
     onSourceChange?: (source: LogSource) => void;
     addToast: (message: string, error?: boolean) => void;
+    /** Reports that the viewer just received appended lines (activity signal). */
+    onLogActivity?: () => void;
 }) {
     const t = useI18n();
     const [lines, setLines] = useState<LogLine[]>([]);
@@ -303,11 +307,15 @@ export default function Logs({
                 });
                 const changed = resp.lines.length > 0 || resp.next_bytes !== since;
                 // Cursor moved backwards: the file was rotated or truncated, so
-                // start a new key generation before inserting the new lines.
+                // start a new key generation and drop paging state from the old
+                // file (its older bytes are unreachable and would collide).
                 if (resp.next_bytes < since) {
                     genRef.current += 1;
+                    oldestRef.current = 0;
+                    setHasOlder(false);
                 }
                 if (resp.lines.length > 0) {
+                    onLogActivity?.();
                     const incoming = buildLogLines(
                         resp.lines,
                         resp.offsets,
@@ -326,7 +334,7 @@ export default function Logs({
                 return { nextBytes: since, changed: false };
             }
         },
-        [buildLogLines],
+        [buildLogLines, onLogActivity],
     );
 
     // Load an older page (scroll-up), preserving the visual scroll position by
@@ -376,7 +384,9 @@ export default function Logs({
                     oldestRef.current = resp.start_bytes;
                     setHasOlder(!capped && resp.start_bytes > 0);
                     setLines((prev) => {
-                        const next = [...older, ...prev];
+                        const merged = [...older, ...prev];
+                        const next =
+                            merged.length > MAX_LINES ? merged.slice(-MAX_LINES) : merged;
                         linesRef.current = next;
                         return next;
                     });
@@ -492,13 +502,15 @@ export default function Logs({
     }, [source, effectiveMpvPath]);
 
     // Initialize with the newest page, then live-poll with adaptive backoff.
-    // Gated on `active` and `documentVisible` so the loop pauses while the tab
-    // or window is hidden, and resets immediately on source switch, wake, or
-    // manual clear.
+    // Gated on `active`, document visibility and the native minimized state so
+    // the loop pauses while the tab or window is hidden/minimized (Windows
+    // WebView2 can keep `document.hidden` false when minimized), and resets
+    // immediately on source switch, wake, or manual clear.
     const documentVisible = useDocumentVisible();
+    const { minimized } = useWindowActivity();
     useEffect(() => {
         const logPath = source === "mpv" ? effectiveMpvPath : null;
-        if (!active || !documentVisible || (source === "mpv" && !logPath)) {
+        if (!active || !documentVisible || minimized || (source === "mpv" && !logPath)) {
             wakePollRef.current = null;
             return;
         }
@@ -533,6 +545,7 @@ export default function Logs({
                         path: logPath,
                     });
                     if (!live) return;
+                    if (resp.lines.length > 0) onLogActivity?.();
                     const initial = buildLogLines(
                         resp.lines,
                         resp.offsets,
@@ -589,7 +602,16 @@ export default function Logs({
                 timer = null;
             }
         };
-    }, [active, documentVisible, source, effectiveMpvPath, fetchTail, buildLogLines]);
+    }, [
+        active,
+        documentVisible,
+        minimized,
+        source,
+        effectiveMpvPath,
+        fetchTail,
+        buildLogLines,
+        onLogActivity,
+    ]);
 
     useEffect(() => {
         if (autoScroll && bodyRef.current) {

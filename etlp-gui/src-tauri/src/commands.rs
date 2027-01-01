@@ -5455,6 +5455,11 @@ pub async fn read_log_before(
     }))
 }
 
+/// Upper bound (bytes) for one incremental log read. A single poll, a large
+/// backlog after the window was hidden, or a rotation wrap must never pull an
+/// entire large log file into memory and ship it over IPC.
+const LOG_INCREMENTAL_READ_CAP_BYTES: u64 = 256 * 1024;
+
 /// Read newly appended lines starting at `since_bytes` using a single
 /// metadata call on the idle / missing-file fast paths (zero `File::open`
 /// handles when the file does not exist or has not grown).
@@ -5489,20 +5494,41 @@ fn read_log_lines_since(
         .metadata()
         .map_err(|e| format!("stat log file: {e}"))?
         .len();
-    let from = if since_bytes > actual_len {
+    let cursor = if since_bytes > actual_len {
         0
     } else {
         since_bytes
     };
-    if from >= actual_len {
+    if cursor >= actual_len {
         return Ok((Vec::new(), Vec::new(), actual_len));
     }
+    // Bound the read window: on rotation wrap (cursor restarted at 0) or a
+    // large backlog while hidden, only read the newest LOG_INCREMENTAL_READ_CAP_BYTES.
+    let start =
+        if actual_len.saturating_sub(cursor) > LOG_INCREMENTAL_READ_CAP_BYTES {
+            actual_len - LOG_INCREMENTAL_READ_CAP_BYTES
+        } else {
+            cursor
+        };
 
-    file.seek(SeekFrom::Start(from))
+    file.seek(SeekFrom::Start(start))
         .map_err(|e| format!("seek log file: {e}"))?;
-    let mut buf = Vec::with_capacity((actual_len - from) as usize);
+    let mut buf = Vec::with_capacity((actual_len - start) as usize);
     file.read_to_end(&mut buf)
         .map_err(|e| format!("read log file: {e}"))?;
+
+    // When the window was advanced past the cursor the first chunk may be a
+    // partial line; drop through the first newline so every returned line is
+    // whole and its offset is exact.
+    let mut base = start;
+    if start > cursor {
+        if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+            buf.drain(..=pos);
+            base = start + pos as u64 + 1;
+        } else {
+            return Ok((Vec::new(), Vec::new(), actual_len));
+        }
+    }
 
     // Split raw bytes (not the lossy-decoded string) so offsets stay exact even
     // with CRLF endings or multi-byte UTF-8 sequences.
@@ -5514,7 +5540,7 @@ fn read_log_lines_since(
             let seg = &buf[line_start..i];
             let seg = seg.strip_suffix(b"\r").unwrap_or(seg);
             lines.push(String::from_utf8_lossy(seg).into_owned());
-            offsets.push(from + line_start as u64);
+            offsets.push(base + line_start as u64);
             line_start = i + 1;
         }
     }
@@ -5522,7 +5548,7 @@ fn read_log_lines_since(
         let seg = &buf[line_start..];
         let seg = seg.strip_suffix(b"\r").unwrap_or(seg);
         lines.push(String::from_utf8_lossy(seg).into_owned());
-        offsets.push(from + line_start as u64);
+        offsets.push(base + line_start as u64);
     }
     Ok((lines, offsets, actual_len))
 }
@@ -9267,6 +9293,47 @@ mod tests {
             read_log_lines_since(&path, len2).unwrap(),
             (vec!["new".to_owned()], vec![0], len3)
         );
+    }
+
+    #[test]
+    fn read_log_lines_since_caps_backlog_and_rotation_wrap_reads() {
+        use crate::commands::{
+            LOG_INCREMENTAL_READ_CAP_BYTES, read_log_lines_since,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.log");
+        let line = format!("{}\n", "a".repeat(599));
+        let count = 700usize;
+        let content: String =
+            std::iter::repeat_n(line.as_str(), count).collect();
+        std::fs::write(&path, &content).unwrap();
+        let len = std::fs::metadata(&path).unwrap().len();
+        assert!(len > LOG_INCREMENTAL_READ_CAP_BYTES);
+
+        // Rotation wrap (cursor now beyond the new file length) and a plain
+        // backlog read (cursor at 0) must both return only the bounded tail.
+        for since in [len + 1, 0] {
+            let (lines, offsets, next_bytes) =
+                read_log_lines_since(&path, since).unwrap();
+            assert_eq!(next_bytes, len);
+            assert!(!lines.is_empty());
+            assert!(lines.len() < count, "entire file must not be returned");
+            let total_bytes: usize = lines.iter().map(|l| l.len() + 1).sum();
+            assert!(total_bytes <= LOG_INCREMENTAL_READ_CAP_BYTES as usize);
+            // Offsets stay absolute and point at whole lines in the file.
+            let raw = std::fs::read(&path).unwrap();
+            assert_eq!(offsets.len(), lines.len());
+            for (line_text, off) in lines.iter().zip(offsets.iter()) {
+                let start = *off as usize;
+                assert!(start > 0 || since == 0);
+                let end = start + line_text.len();
+                assert_eq!(&raw[start..end], line_text.as_bytes());
+                assert_eq!(raw[end], b'\n');
+            }
+            assert!(
+                matches!(offsets.windows(2), _ if offsets.windows(2).all(|w| w[0] < w[1]))
+            );
+        }
     }
 
     #[test]

@@ -4,6 +4,7 @@ import type { DisplaySettings } from "../display";
 import { useI18n } from "../i18n";
 import type { MappingJumpIntent, UpdateInstallState } from "../App";
 import { mapBackendError, patch, type ConfigDto } from "./settings/types";
+import { useWindowActivity } from "../hooks/useWindowActivity";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -126,6 +127,20 @@ export default function Settings({
         const init = setTimeout(loadConfig, 0);
         return () => clearTimeout(init);
     }, [loadConfig, section, configRev]);
+
+    // The cached cfg is reused across section switches; when the window
+    // regains focus (e.g. returning from "edit config" in an external editor)
+    // re-read once so hand edits to config.toml show up without leaving
+    // Settings.
+    const { focused } = useWindowActivity();
+    const prevFocusedRef = useRef(focused);
+    useEffect(() => {
+        const wasFocused = prevFocusedRef.current;
+        prevFocusedRef.current = focused;
+        if (focused && !wasFocused && loaded.current && section !== "appearance") {
+            void refreshConfig();
+        }
+    }, [focused, refreshConfig, section]);
 
     const update = useCallback(
         async (sec: string, key: string, value: unknown): Promise<boolean> => {
