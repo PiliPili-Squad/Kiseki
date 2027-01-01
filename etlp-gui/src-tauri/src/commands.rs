@@ -89,7 +89,15 @@ fn pack_cursor_lparam(x: i32, y: i32) -> isize {
 /// latched to the cursor (tao #1470/#1472). We schedule directly onto the UI
 /// thread without blocking the IPC handler, re-check the live physical primary
 /// mouse button (respecting left/right button swap) immediately before and
-/// after `ReleaseCapture()`, and synchronously enter `WM_NCLBUTTONDOWN`.
+/// after `ReleaseCapture()`, and queue `WM_NCLBUTTONDOWN` via `PostMessageW`
+/// with packed screen coordinates.
+///
+/// Using `PostMessageW` instead of `SendMessageW` is essential: `run_on_main_thread`
+/// executes inside tao's `EventLoopRunner::call_event_handler`, where
+/// `should_buffer()` stays `true` until the closure returns. A synchronous
+/// `SendMessageW(WM_NCLBUTTONDOWN)` traps Win32's modal drag loop inside
+/// `call_event_handler`, buffering `ScaleFactorChanged`, `Resized`, `Moved`,
+/// and `UserEvent` (and deferring `RedrawWindow`) until mouse-up.
 #[tauri::command]
 pub fn start_window_drag(window: tauri::WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "windows")]
@@ -103,7 +111,7 @@ pub fn start_window_drag(window: tauri::WebviewWindow) -> Result<(), String> {
                 };
                 use windows::Win32::UI::WindowsAndMessaging::{
                     GetCursorPos, GetSystemMetrics, HTCAPTION, IsWindow,
-                    SM_SWAPBUTTON, SendMessageW, WM_NCLBUTTONDOWN,
+                    PostMessageW, SM_SWAPBUTTON, WM_NCLBUTTONDOWN,
                 };
 
                 // SAFETY: pure Win32 metric/key-state/cursor queries on the
@@ -132,11 +140,11 @@ pub fn start_window_drag(window: tauri::WebviewWindow) -> Result<(), String> {
                     return;
                 }
                 let _ = unsafe {
-                    SendMessageW(
-                        hwnd,
+                    PostMessageW(
+                        Some(hwnd),
                         WM_NCLBUTTONDOWN,
-                        Some(WPARAM(HTCAPTION as usize)),
-                        Some(lparam),
+                        WPARAM(HTCAPTION as usize),
+                        lparam,
                     )
                 };
             })
