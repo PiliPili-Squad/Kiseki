@@ -12,7 +12,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useI18n, useLocale, type I18nKey } from "../i18n";
+import { useI18n, useLocale, type I18nKey, type T } from "../i18n";
 import { localizeSyncReason } from "../syncReason";
 import {
     mapBackendError,
@@ -271,18 +271,76 @@ function withSeasonPrefix(range: string, seasonLabel: string | null | undefined)
     return `${season}${trimmed}`;
 }
 
-/** Locale-aware short date used in the day annotation (`12月31日`). */
-function formatDayDate(ts: number, locale: string): string {
-    const date = new Date(ts);
+const SMART_RELATIVE_MAX_DAYS = 6;
+
+/** Local calendar day delta (`today - target`), immune to DST hour shifts. */
+function calendarDayDiff(today: Date, target: Date): number {
+    const utcToday = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+    const utcTarget = Date.UTC(target.getFullYear(), target.getMonth(), target.getDate());
+    return Math.round((utcToday - utcTarget) / (24 * 60 * 60 * 1000));
+}
+
+/**
+ * Locale-aware month+day label (`12月31日`, `December 31`).
+ * Years are surfaced via lightweight cross-year dividers rather than repeated
+ * on every day heading.
+ */
+function formatDayDate(
+    date: Date,
+    locale: string,
+    formatter?: Intl.DateTimeFormat | null,
+): string {
     try {
-        const sameYear = date.getFullYear() === new Date().getFullYear();
-        return new Intl.DateTimeFormat(locale, {
-            ...(sameYear ? {} : { year: "numeric" }),
-            month: "long",
-            day: "numeric",
-        }).format(date);
+        const dtf =
+            formatter ??
+            new Intl.DateTimeFormat(locale, {
+                month: "long",
+                day: "numeric",
+            });
+        return dtf.format(date);
     } catch {
-        return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+        return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+    }
+}
+
+/** Short locale-aware weekday label (`周二`, `Tue`) for older day subtitles. */
+function formatDayWeekday(
+    date: Date,
+    locale: string,
+    formatter?: Intl.DateTimeFormat | null,
+): string {
+    try {
+        const dtf =
+            formatter ??
+            new Intl.DateTimeFormat(locale, {
+                weekday: "short",
+            });
+        return dtf.format(date);
+    } catch {
+        return "";
+    }
+}
+
+/**
+ * Smart relative day heading for the last week (0..6 days ago).
+ * Keeps localized Today/Yesterday for 0..1 and delegates 2..6 to
+ * `Intl.RelativeTimeFormat` (`auto`) across all locales.
+ */
+function formatRelativeDayLabel(
+    diffDays: number,
+    locale: string,
+    t: T,
+    formatter?: Intl.RelativeTimeFormat | null,
+): string | null {
+    if (diffDays === 0) return t("ov_day_today");
+    if (diffDays === 1) return t("ov_day_yesterday");
+    if (diffDays < 2 || diffDays > SMART_RELATIVE_MAX_DAYS) return null;
+    try {
+        const rtf = formatter ?? new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+        const raw = rtf.format(-diffDays, "day");
+        return raw.replace(/^\p{L}/u, (ch) => ch.toLocaleUpperCase(locale));
+    } catch {
+        return null;
     }
 }
 
@@ -1767,12 +1825,37 @@ export default function Overview({
 
     const dayGroups = useMemo(() => {
         const today = new Date(todayCutoff);
-        const yesterday = new Date(todayCutoff - 24 * 60 * 60 * 1000);
+        const currentYear = today.getFullYear();
+        let rtf: Intl.RelativeTimeFormat | null = null;
+        try {
+            rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+        } catch {
+            /* fallback to absolute date */
+        }
+        let dateFormatter: Intl.DateTimeFormat | null = null;
+        try {
+            dateFormatter = new Intl.DateTimeFormat(locale, {
+                month: "long",
+                day: "numeric",
+            });
+        } catch {
+            /* fallback to numeric MM-DD */
+        }
+        let weekdayFormatter: Intl.DateTimeFormat | null = null;
+        try {
+            weekdayFormatter = new Intl.DateTimeFormat(locale, {
+                weekday: "short",
+            });
+        } catch {
+            /* fallback to count-only subtitle */
+        }
+
         const groups: {
             key: string;
+            year: number;
+            showYearDivider: boolean;
             label: string;
-            dateLabel: string;
-            relative: boolean;
+            metaPrefix: string;
             records: SyncRecord[];
         }[] = [];
         for (const rec of visibleRecords) {
@@ -1780,19 +1863,23 @@ export default function Overview({
             const when = new Date(rec.timestamp_ms);
             let last = groups[groups.length - 1];
             if (!last || last.key !== key) {
-                const isToday = isSameDay(when, today);
-                const isYesterday = isSameDay(when, yesterday);
-                const dateLabel = formatDayDate(rec.timestamp_ms, locale);
-                const label = isToday
-                    ? t("ov_day_today")
-                    : isYesterday
-                      ? t("ov_day_yesterday")
-                      : dateLabel;
+                const year = when.getFullYear();
+                const prevYear = last ? last.year : null;
+                const showYearDivider =
+                    prevYear === null ? year !== currentYear : year !== prevYear;
+                const diffDays = calendarDayDiff(today, when);
+                const dateLabel = formatDayDate(when, locale, dateFormatter);
+                const relativeLabel = formatRelativeDayLabel(diffDays, locale, t, rtf);
+                const metaPrefix =
+                    relativeLabel !== null
+                        ? dateLabel
+                        : formatDayWeekday(when, locale, weekdayFormatter);
                 last = {
                     key,
-                    label,
-                    dateLabel,
-                    relative: isToday || isYesterday,
+                    year,
+                    showYearDivider,
+                    label: relativeLabel ?? dateLabel,
+                    metaPrefix,
                     records: [],
                 };
                 groups.push(last);
@@ -2088,13 +2175,22 @@ export default function Overview({
                             const groupFailures = group.records.filter(recordHasFailure);
                             return (
                                 <div className="day-block" key={group.key}>
+                                    {group.showYearDivider && (
+                                        <div
+                                            className="day-year-divider"
+                                            role="separator"
+                                            aria-label={String(group.year)}
+                                        >
+                                            {group.year}
+                                        </div>
+                                    )}
                                     <div className="day-head">
                                         <div className="day-heading">
                                             <span className="day-tag">{group.label}</span>
                                             <span className="day-date">
-                                                {group.relative
+                                                {group.metaPrefix
                                                     ? t("ov_day_meta", {
-                                                          date: group.dateLabel,
+                                                          date: group.metaPrefix,
                                                           count: group.records.length,
                                                       })
                                                     : t("ov_day_count", {

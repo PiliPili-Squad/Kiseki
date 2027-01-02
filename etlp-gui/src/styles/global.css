@@ -1206,6 +1206,30 @@ body.platform-unknown .right-area {
     margin-bottom: 22px;
 }
 
+.day-year-divider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-inline-start: 68px;
+    margin: 4px 0 18px;
+    color: var(--text-3);
+    font: 500 11.5px / 1 var(--font-mono);
+    letter-spacing: 0.06em;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+}
+
+.day-block:first-child .day-year-divider {
+    margin-top: 0;
+}
+
+.day-year-divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--line);
+}
+
 .day-head {
     display: flex;
     align-items: baseline;

@@ -11,6 +11,8 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: openUrlMock }));
 
 import Overview from "./Overview";
+import { I18nContext, LocaleContext, makeT } from "../i18n";
+import { en } from "../i18n/en";
 
 const HOME_CURTAIN_KEY = "kiseki-home-curtain";
 
@@ -607,5 +609,110 @@ describe("Overview notification timeline jump", () => {
         });
         expect(openSync).toHaveBeenCalledTimes(1);
         await unmount();
+    });
+
+    it("renders smart relative headings (0..6d), weekday subtitles (>=7d), and lightweight year dividers", async () => {
+        vi.useFakeTimers({
+            now: new Date(2027, 0, 2, 12, 0, 0),
+            toFake: ["Date"],
+        });
+        try {
+            localStorage.setItem(HOME_CURTAIN_KEY, "open");
+            const recAt = (id: number, y: number, m: number, d: number, h = 10) => ({
+                ...makeRecord(id),
+                timestamp_ms: new Date(y, m - 1, d, h, 30, 0).getTime(),
+            });
+            setupInvoke([
+                recAt(1, 2027, 1, 2, 9),
+                recAt(2, 2027, 1, 2, 3),
+                recAt(3, 2027, 1, 1, 19),
+                recAt(4, 2026, 12, 31, 1),
+                recAt(5, 2026, 12, 30, 5),
+                recAt(6, 2026, 12, 27, 10),
+                recAt(7, 2026, 12, 26, 10),
+                recAt(8, 2025, 12, 15, 22),
+            ]);
+            const apiRef: { current: JumpApi | null } = { current: null };
+
+            await mount(<Harness apiRef={apiRef} />);
+            await waitFor(() => {
+                expect(container.querySelectorAll(".day-block").length).toBe(7);
+            });
+
+            const blocks = Array.from(container.querySelectorAll(".day-block")).map(
+                (el) => ({
+                    divider: el.querySelector(".day-year-divider")?.textContent ?? null,
+                    tag: el.querySelector(".day-tag")?.textContent ?? "",
+                    meta: el.querySelector(".day-date")?.textContent ?? "",
+                }),
+            );
+
+            expect(blocks).toEqual([
+                { divider: null, tag: "今天", meta: "1月2日 · 2 条" },
+                { divider: null, tag: "昨天", meta: "1月1日 · 1 条" },
+                { divider: "2026", tag: "前天", meta: "12月31日 · 1 条" },
+                { divider: null, tag: "3天前", meta: "12月30日 · 1 条" },
+                { divider: null, tag: "6天前", meta: "12月27日 · 1 条" },
+                { divider: null, tag: "12月26日", meta: "周六 · 1 条" },
+                { divider: "2025", tag: "12月15日", meta: "周一 · 1 条" },
+            ]);
+            await unmount();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("shows a top year divider when the newest record is from a prior year and supports English locale", async () => {
+        vi.useFakeTimers({
+            now: new Date(2027, 0, 2, 12, 0, 0),
+            toFake: ["Date"],
+        });
+        try {
+            localStorage.setItem(HOME_CURTAIN_KEY, "open");
+            const recAt = (id: number, y: number, m: number, d: number) => ({
+                ...makeRecord(id),
+                timestamp_ms: new Date(y, m - 1, d, 10, 0, 0).getTime(),
+            });
+            setupInvoke([recAt(1, 2026, 12, 31), recAt(2, 2026, 12, 15)]);
+            const apiRef: { current: JumpApi | null } = { current: null };
+
+            await mount(
+                <LocaleContext.Provider value="en">
+                    <I18nContext.Provider value={makeT(en, "en")}>
+                        <Harness apiRef={apiRef} />
+                    </I18nContext.Provider>
+                </LocaleContext.Provider>,
+            );
+            await waitFor(() => {
+                expect(container.querySelectorAll(".day-block").length).toBe(2);
+            });
+
+            const blocks = Array.from(container.querySelectorAll(".day-block")).map(
+                (el) => ({
+                    divider: el.querySelector(".day-year-divider")?.textContent ?? null,
+                    tag: el.querySelector(".day-tag")?.textContent ?? "",
+                    meta: el.querySelector(".day-date")?.textContent ?? "",
+                    hasClear: el.querySelector(".tl-clear-btn") !== null,
+                }),
+            );
+
+            expect(blocks).toEqual([
+                {
+                    divider: "2026",
+                    tag: "2 days ago",
+                    meta: "December 31 · 1 item",
+                    hasClear: true,
+                },
+                {
+                    divider: null,
+                    tag: "December 15",
+                    meta: "Tue · 1 item",
+                    hasClear: false,
+                },
+            ]);
+            await unmount();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });
