@@ -2061,6 +2061,17 @@ export default function App() {
         }
     }, [display]);
 
+    // Sync the chosen in-app language to the native shell so tray menus,
+    // OS notifications, and silent-start launches stay aligned (including
+    // one-time migration for legacy frontend-only language preferences).
+    useEffect(() => {
+        try {
+            void invoke("set_app_language", { lang: display.lang }).catch(() => {});
+        } catch {
+            // Standalone browser previews do not provide Tauri's webview API.
+        }
+    }, [display.lang]);
+
     // Scale minimum window logical dimensions up with UI zoom (clamped to the
     // current monitor work area) so zoomed CSS viewports keep >= 680x500 room.
     useEffect(() => {

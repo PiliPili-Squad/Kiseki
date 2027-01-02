@@ -30,11 +30,17 @@ const WINDOW_STATE_DEBOUNCE_MS: u64 = 400;
 const MIN_PERSIST_WIDTH: u32 = 680;
 const MIN_PERSIST_HEIGHT: u32 = 500;
 pub const SERVER_STATE_FILE: &str = "server-state.json";
+pub const APP_LANG_FILE: &str = "app-lang.json";
 const CLOSE_TRAY_NOTICE_MARKER: &str = ".close_tray_notice_shown";
 
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 struct ServerState {
     running: bool,
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+struct AppLangState {
+    lang: String,
 }
 
 #[derive(
@@ -182,28 +188,154 @@ impl WindowStateSaver {
 // ── Language helpers ──────────────────────────────────────────────────────────
 
 /// Detects whether the system UI language is Chinese using platform-native
-/// APIs (via sys-locale). Falls back to LANG/LC_ALL/LANGUAGE env vars for
-/// environments where the native API is unavailable.
-pub fn sys_is_chinese() -> bool {
-    // sys-locale uses NSLocale on macOS, GetUserDefaultLocaleName on Windows,
-    // and setlocale() on Linux — all more reliable than env vars for GUI apps.
+/// Detect the OS locale mapped onto the three-tier native shell language.
+/// Uses native OS APIs (via `sys-locale`), falling back to `LANG`/`LANGUAGE`/
+/// `LC_ALL`/`LC_MESSAGES` env vars when the native API is unavailable.
+pub fn detect_system_lang() -> etlp_server::NotifyLang {
     let native = sys_locale::get_locale()
         .or_else(|| sys_locale::get_locales().next())
-        .unwrap_or_default()
-        .to_lowercase();
-    if !native.is_empty() {
-        return native.starts_with("zh");
+        .unwrap_or_default();
+    if !native.trim().is_empty() {
+        return etlp_server::NotifyLang::from_locale_tag(&native);
     }
-    // Fallback: check common locale env vars.
-    for key in ["LANG", "LANGUAGE", "LC_ALL", "LC_MESSAGES"] {
-        let val = std::env::var(key).unwrap_or_default().to_lowercase();
-        if val.starts_with("zh") {
-            return true;
+    for key in ["LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"] {
+        let val = std::env::var(key).unwrap_or_default();
+        if !val.trim().is_empty() {
+            return etlp_server::NotifyLang::from_locale_tag(&val);
         }
     }
-    false
+    etlp_server::NotifyLang::En
 }
 
+/// Resolve a persisted app language tag (`"system"`, `"zh-CN"`, `"zh-TW"`,
+/// `"en"`, `"ja"`, etc.) into the three-tier native shell language.
+#[must_use]
+pub fn resolve_app_lang_tag(
+    tag: &str,
+    system_lang: etlp_server::NotifyLang,
+) -> etlp_server::NotifyLang {
+    let trimmed = tag.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("system") {
+        system_lang
+    } else {
+        etlp_server::NotifyLang::from_locale_tag(trimmed)
+    }
+}
+
+fn normalize_persisted_lang_tag(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("system") {
+        "system".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+// 0 = uninitialized, 1 = ZhHans, 2 = ZhHant, 3 = En.
+static APP_LANG_CACHE: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(0);
+
+fn encode_app_lang(lang: etlp_server::NotifyLang) -> u8 {
+    match lang {
+        etlp_server::NotifyLang::ZhHans => 1,
+        etlp_server::NotifyLang::ZhHant => 2,
+        etlp_server::NotifyLang::En => 3,
+    }
+}
+
+fn decode_app_lang(code: u8) -> Option<etlp_server::NotifyLang> {
+    match code {
+        1 => Some(etlp_server::NotifyLang::ZhHans),
+        2 => Some(etlp_server::NotifyLang::ZhHant),
+        3 => Some(etlp_server::NotifyLang::En),
+        _ => None,
+    }
+}
+
+fn store_app_lang_cache(lang: etlp_server::NotifyLang) {
+    APP_LANG_CACHE
+        .store(encode_app_lang(lang), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Active three-tier native shell language (in-memory cache, zero disk I/O).
+pub fn current_app_lang() -> etlp_server::NotifyLang {
+    decode_app_lang(APP_LANG_CACHE.load(std::sync::atomic::Ordering::Relaxed))
+        .unwrap_or_else(detect_system_lang)
+}
+
+fn read_app_lang_tag_in_dir(dir: &std::path::Path) -> Option<String> {
+    let body = std::fs::read_to_string(dir.join(APP_LANG_FILE)).ok()?;
+    serde_json::from_str::<AppLangState>(&body)
+        .ok()
+        .map(|s| normalize_persisted_lang_tag(&s.lang))
+}
+
+fn write_app_lang_tag_in_dir(
+    dir: &std::path::Path,
+    tag: &str,
+) -> Result<(), String> {
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("create app lang dir: {e}"))?;
+    let normalized = normalize_persisted_lang_tag(tag);
+    let state = AppLangState { lang: normalized };
+    let body = serde_json::to_string_pretty(&state)
+        .map_err(|e| format!("serialize app lang: {e}"))?;
+    let dest = dir.join(APP_LANG_FILE);
+    let tmp = dir.join(format!("{APP_LANG_FILE}.tmp"));
+    std::fs::write(&tmp, &body)
+        .map_err(|e| format!("write app lang tmp: {e}"))?;
+    if std::fs::rename(&tmp, &dest).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        std::fs::write(&dest, body)
+            .map_err(|e| format!("write app lang: {e}"))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn init_app_language(
+    app: &tauri::AppHandle,
+) -> etlp_server::NotifyLang {
+    let tag = app
+        .path()
+        .app_config_dir()
+        .ok()
+        .and_then(|dir| read_app_lang_tag_in_dir(&dir))
+        .unwrap_or_else(|| "system".to_owned());
+    let resolved = resolve_app_lang_tag(&tag, detect_system_lang());
+    store_app_lang_cache(resolved);
+    resolved
+}
+
+fn apply_app_language(
+    app: &tauri::AppHandle,
+    lang: &str,
+) -> etlp_server::NotifyLang {
+    let normalized = normalize_persisted_lang_tag(lang);
+    if let Ok(dir) = app.path().app_config_dir() {
+        let existing = read_app_lang_tag_in_dir(&dir);
+        if existing.as_deref() != Some(normalized.as_str())
+            && let Err(e) = write_app_lang_tag_in_dir(&dir, &normalized)
+        {
+            eprintln!("[etlp] persist app lang failed: {e}");
+        }
+    }
+    let prev = current_app_lang();
+    let next = resolve_app_lang_tag(&normalized, detect_system_lang());
+    store_app_lang_cache(next);
+    if next != prev
+        && let Some(tray) = app.tray_by_id(TRAY_ICON_ID)
+    {
+        let labels = TrayLabels::for_lang(next);
+        if let Ok(menu) = build_tray_menu(app, &labels)
+            && let Err(e) = tray.set_menu(Some(menu))
+        {
+            eprintln!("[etlp] refresh tray menu language failed: {e}");
+        }
+    }
+    next
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TrayLabels {
     tooltip: &'static str,
     show: &'static str,
@@ -213,23 +345,29 @@ struct TrayLabels {
 }
 
 impl TrayLabels {
-    fn detect() -> Self {
-        if sys_is_chinese() {
-            Self {
+    const fn for_lang(lang: etlp_server::NotifyLang) -> Self {
+        match lang {
+            etlp_server::NotifyLang::ZhHans => Self {
                 tooltip: "Kiseki",
                 show: "显示主窗口",
                 reload: "重载配置",
                 about: "关于",
                 quit: "退出",
-            }
-        } else {
-            Self {
+            },
+            etlp_server::NotifyLang::ZhHant => Self {
+                tooltip: "Kiseki",
+                show: "顯示主視窗",
+                reload: "重新載入設定",
+                about: "關於",
+                quit: "結束",
+            },
+            etlp_server::NotifyLang::En => Self {
                 tooltip: "Kiseki",
                 show: "Show Window",
                 reload: "Reload Config",
                 about: "About",
                 quit: "Quit",
-            }
+            },
         }
     }
 }
@@ -1051,14 +1189,20 @@ fn dispatch_notification_with<FReg, FSend>(
     send();
 }
 
-fn close_tray_notice_copy(is_chinese: bool) -> (&'static str, &'static str) {
-    if is_chinese {
-        ("Kiseki 已收起至托盘", "后台运行中，点击托盘图标恢复")
-    } else {
-        (
+fn close_tray_notice_copy(
+    lang: etlp_server::NotifyLang,
+) -> (&'static str, &'static str) {
+    match lang {
+        etlp_server::NotifyLang::ZhHans => {
+            ("Kiseki 已收起至托盘", "后台运行中，点击托盘图标恢复")
+        }
+        etlp_server::NotifyLang::ZhHant => {
+            ("Kiseki 已收起至系統列", "背景執行中，點擊系統列圖示恢復")
+        }
+        etlp_server::NotifyLang::En => (
             "Kiseki is in the tray",
             "Still running. Click tray icon to reopen.",
-        )
+        ),
     }
 }
 
@@ -1100,7 +1244,7 @@ where
 
 fn notify_close_to_tray(app: &tauri::AppHandle) {
     let mode = current_sync_notify_mode(app);
-    let (title, body) = close_tray_notice_copy(sys_is_chinese());
+    let (title, body) = close_tray_notice_copy(current_app_lang());
     dispatch_notification_with(
         mode,
         || ensure_windows_aumid(app),
@@ -1279,57 +1423,85 @@ fn notify(app: &tauri::AppHandle, title: &str, body: &str) {
 fn playback_notification_text(
     error: &commands::PlaybackErrorDto,
 ) -> (String, String) {
-    let chinese = sys_is_chinese();
-    let title = if chinese {
-        "Kiseki · 播放失败".to_owned()
-    } else {
-        "Kiseki · Playback failed".to_owned()
-    };
-    let reason = match (chinese, error.code.as_str()) {
-        (true, "player_missing") => {
+    playback_notification_text_for_lang(error, current_app_lang())
+}
+
+fn playback_notification_text_for_lang(
+    error: &commands::PlaybackErrorDto,
+    lang: etlp_server::NotifyLang,
+) -> (String, String) {
+    let title = lang
+        .pick(
+            "Kiseki · 播放失败",
+            "Kiseki · 播放失敗",
+            "Kiseki · Playback failed",
+        )
+        .to_owned();
+    let reason = match (lang, error.code.as_str()) {
+        (etlp_server::NotifyLang::ZhHans, "player_missing") => {
             "未找到播放器：请检查设置中的播放器路径或 PATH"
         }
-        (false, "player_missing") => {
+        (etlp_server::NotifyLang::ZhHant, "player_missing") => {
+            "找不到播放器：請檢查設定中的播放器路徑或 PATH"
+        }
+        (etlp_server::NotifyLang::En, "player_missing") => {
             "Player not found: check the player path or PATH in Settings"
         }
-        (true, "player_spawn_failed") => {
+        (etlp_server::NotifyLang::ZhHans, "player_spawn_failed") => {
             "播放器启动失败：请检查播放器路径是否正确、是否有执行权限"
         }
-        (false, "player_spawn_failed") => {
+        (etlp_server::NotifyLang::ZhHant, "player_spawn_failed") => {
+            "播放器啟動失敗：請檢查播放器路徑是否正確、是否有執行權限"
+        }
+        (etlp_server::NotifyLang::En, "player_spawn_failed") => {
             "Player failed to launch: check the player path and execute permission"
         }
-        (true, "player_endpoint_in_use")
-        | (true, "player_endpoint_owner_mismatch") => {
-            "播放器 IPC 端点已被占用或无法验证"
-        }
-        (false, "player_endpoint_in_use")
-        | (false, "player_endpoint_owner_mismatch") => {
-            "The player IPC endpoint is in use or could not be verified"
-        }
-        (true, "player_exited_early") | (true, "player_exited") => {
-            "播放器启动后立即退出"
-        }
-        (false, "player_exited_early") | (false, "player_exited") => {
-            "The player exited immediately"
-        }
-        (true, "playback_parse_failed") => {
+        (
+            etlp_server::NotifyLang::ZhHans,
+            "player_endpoint_in_use" | "player_endpoint_owner_mismatch",
+        ) => "播放器 IPC 端点已被占用或无法验证",
+        (
+            etlp_server::NotifyLang::ZhHant,
+            "player_endpoint_in_use" | "player_endpoint_owner_mismatch",
+        ) => "播放器 IPC 端點已被佔用或無法驗證",
+        (
+            etlp_server::NotifyLang::En,
+            "player_endpoint_in_use" | "player_endpoint_owner_mismatch",
+        ) => "The player IPC endpoint is in use or could not be verified",
+        (
+            etlp_server::NotifyLang::ZhHans,
+            "player_exited_early" | "player_exited",
+        ) => "播放器启动后立即退出",
+        (
+            etlp_server::NotifyLang::ZhHant,
+            "player_exited_early" | "player_exited",
+        ) => "播放器啟動後立即結束",
+        (
+            etlp_server::NotifyLang::En,
+            "player_exited_early" | "player_exited",
+        ) => "The player exited immediately",
+        (etlp_server::NotifyLang::ZhHans, "playback_parse_failed") => {
             "播放信息解析失败：请检查媒体服务器响应或网络"
         }
-        (false, "playback_parse_failed") => {
+        (etlp_server::NotifyLang::ZhHant, "playback_parse_failed") => {
+            "播放資訊解析失敗：請檢查媒體伺服器回應或網路"
+        }
+        (etlp_server::NotifyLang::En, "playback_parse_failed") => {
             "Failed to parse playback information: check the media server response or network"
         }
-        (true, "media_token_required") => "远程播放需要配置媒体令牌",
-        (false, "media_token_required") => {
+        (etlp_server::NotifyLang::ZhHans, "media_token_required") => {
+            "远程播放需要配置媒体令牌"
+        }
+        (etlp_server::NotifyLang::ZhHant, "media_token_required") => {
+            "遠端播放需要設定媒體權杖"
+        }
+        (etlp_server::NotifyLang::En, "media_token_required") => {
             "Remote playback requires a media token"
         }
         _ => error.reason.as_str(),
     };
     let item_name = if error.item_title.trim().is_empty() {
-        if chinese {
-            "未知条目".to_owned()
-        } else {
-            "Unknown item".to_owned()
-        }
+        lang.pick("未知条目", "未知條目", "Unknown item").to_owned()
     } else {
         error.item_title.clone()
     };
@@ -1337,10 +1509,11 @@ fn playback_notification_text(
         Some(episode) => format!("{item_name} · E{episode}"),
         None => item_name,
     };
-    let body = if chinese {
-        format!("{item}：{reason}")
-    } else {
-        format!("{item}: {reason}")
+    let body = match lang {
+        etlp_server::NotifyLang::ZhHans | etlp_server::NotifyLang::ZhHant => {
+            format!("{item}：{reason}")
+        }
+        etlp_server::NotifyLang::En => format!("{item}: {reason}"),
     };
     (title, body)
 }
@@ -1523,17 +1696,20 @@ fn migrate_autostart(app: &tauri::AppHandle, legacy_pref: bool) {
     // 2. Remove any stale login item the AppleScript backend left behind.
     if let Err(e) = remove_legacy_login_item() {
         eprintln!("[etlp] autostart legacy login-item cleanup failed: {e}");
-        let (title, body) = if sys_is_chinese() {
-            (
+        let (title, body) = match current_app_lang() {
+            etlp_server::NotifyLang::ZhHans => (
                 "开机自启方式已更新",
                 "若“系统设置 → 通用 → 登录项”中仍残留 Genshin 项，请手动移除。",
-            )
-        } else {
-            (
+            ),
+            etlp_server::NotifyLang::ZhHant => (
+                "開機自啟方式已更新",
+                "若「系統設定 → 一般 → 登入項目」中仍殘留 Genshin 項目，請手動移除。",
+            ),
+            etlp_server::NotifyLang::En => (
                 "Launch-at-login updated",
                 "If a stale \"Genshin\" entry remains under System Settings → \
                  General → Login Items, please remove it manually.",
-            )
+            ),
         };
         let app_handle = app.clone();
         let title = title.to_owned();
@@ -2310,6 +2486,11 @@ fn set_window_visual_style(
     }
 }
 
+#[tauri::command]
+fn set_app_language(app: tauri::AppHandle, lang: String) {
+    let _ = apply_app_language(&app, &lang);
+}
+
 // ── Windows UAC elevation ─────────────────────────────────────────────────────
 
 /// Check whether `portable.bin` is present alongside the exe but the directory
@@ -2523,8 +2704,6 @@ pub fn run() {
         s
     };
 
-    let labels = TrayLabels::detect();
-
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if !args.iter().any(|a| a == "--autostart") {
@@ -2541,6 +2720,11 @@ pub fn run() {
         .manage(gui_state)
         .manage(WindowStateSaver::default())
         .setup(move |app| {
+            // Load persisted app language before building the tray menu or
+            // running startup notifications so silent-start honours the user's
+            // chosen in-app language without needing a WebView.
+            let initial_lang = init_app_language(app.handle());
+            let labels = TrayLabels::for_lang(initial_lang);
             // Migrate the legacy AppleScript launch-at-login backend to
             // LaunchAgent (best-effort, runs once). LaunchAgent reports its own
             // state reliably, so afterwards the OS registration is the single
@@ -2577,10 +2761,10 @@ pub fn run() {
                     commands::push_recent_syncs(gui_state.inner(), &actionable);
                     let mode = current_sync_notify_mode(&notify_app);
                     if let Some(formatted) =
-                        etlp_server::sync_notify::format_notification(
+                        etlp_server::sync_notify::format_notification_with_lang(
                             &actionable,
                             mode,
-                            sys_is_chinese(),
+                            current_app_lang(),
                         )
                     {
                         let app_handle = notify_app.clone();
@@ -2719,10 +2903,16 @@ pub fn run() {
                         }
                         Err(e) => {
                             tracing::error!("service failed to start: {e}");
-                            let body = if sys_is_chinese() {
-                                format!("服务启动失败：{e}")
-                            } else {
-                                format!("Failed to start service: {e}")
+                            let body = match current_app_lang() {
+                                etlp_server::NotifyLang::ZhHans => {
+                                    format!("服务启动失败：{e}")
+                                }
+                                etlp_server::NotifyLang::ZhHant => {
+                                    format!("服務啟動失敗：{e}")
+                                }
+                                etlp_server::NotifyLang::En => {
+                                    format!("Failed to start service: {e}")
+                                }
                             };
                             let notify_handle = app_handle.clone();
                             drop(tauri::async_runtime::spawn_blocking(
@@ -2804,6 +2994,7 @@ pub fn run() {
             commands::complete_onboarding,
             commands::detect_players,
             set_window_visual_style,
+            set_app_language,
             webview_memory::report_ui_activity,
         ])
         .on_window_event(|window, event| {
@@ -3467,6 +3658,68 @@ mod autostart_migration_tests {
         let parsed: super::WindowState = serde_json::from_str(&body)?;
         assert_eq!(parsed, final_state);
         assert!(!path.with_file_name("window-state.json.tmp").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn app_lang_persistence_roundtrip_and_resolution_are_independent_of_config()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        assert_eq!(super::read_app_lang_tag_in_dir(dir.path()), None);
+
+        super::write_app_lang_tag_in_dir(dir.path(), "zh-TW")?;
+        assert_eq!(
+            super::read_app_lang_tag_in_dir(dir.path()).as_deref(),
+            Some("zh-TW")
+        );
+        assert!(dir.path().join(super::APP_LANG_FILE).exists());
+        assert!(!dir.path().join("config.toml").exists());
+
+        assert_eq!(
+            super::resolve_app_lang_tag(
+                "system",
+                etlp_server::NotifyLang::ZhHant
+            ),
+            etlp_server::NotifyLang::ZhHant
+        );
+        assert_eq!(
+            super::resolve_app_lang_tag("zh-TW", etlp_server::NotifyLang::En),
+            etlp_server::NotifyLang::ZhHant
+        );
+        assert_eq!(
+            super::resolve_app_lang_tag("zh-CN", etlp_server::NotifyLang::En),
+            etlp_server::NotifyLang::ZhHans
+        );
+        assert_eq!(
+            super::resolve_app_lang_tag("ja", etlp_server::NotifyLang::ZhHans),
+            etlp_server::NotifyLang::En
+        );
+
+        let hant_labels =
+            super::TrayLabels::for_lang(etlp_server::NotifyLang::ZhHant);
+        assert_eq!(hant_labels.show, "顯示主視窗");
+        assert_eq!(hant_labels.quit, "結束");
+
+        let (tray_title, _) =
+            super::close_tray_notice_copy(etlp_server::NotifyLang::ZhHant);
+        assert_eq!(tray_title, "Kiseki 已收起至系統列");
+
+        let err_dto = crate::commands::PlaybackErrorDto {
+            id: 1,
+            timestamp_ms: 0,
+            item_title: String::new(),
+            episode: Some(3),
+            code: "player_missing".to_owned(),
+            reason: "missing".to_owned(),
+            dedupe_key: "test".to_owned(),
+        };
+        let (pb_title, pb_body) = super::playback_notification_text_for_lang(
+            &err_dto,
+            etlp_server::NotifyLang::ZhHant,
+        );
+        assert_eq!(pb_title, "Kiseki · 播放失敗");
+        assert!(pb_body.contains("未知條目 · E3"));
+        assert!(pb_body.contains("找不到播放器"));
         Ok(())
     }
 }

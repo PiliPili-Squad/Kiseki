@@ -32,34 +32,38 @@ use crate::config_patch::{
 // ── Localized error helpers ───────────────────────────────────────────────────
 
 fn err_no_config_dir() -> String {
-    if crate::sys_is_chinese() {
-        "无法确定配置目录路径".to_owned()
-    } else {
-        "cannot determine config directory".to_owned()
-    }
+    crate::current_app_lang()
+        .pick(
+            "无法确定配置目录路径",
+            "無法確定設定目錄路徑",
+            "cannot determine config directory",
+        )
+        .to_owned()
 }
 
 fn err_no_data_dir() -> String {
-    if crate::sys_is_chinese() {
-        "无法确定数据目录路径".to_owned()
-    } else {
-        "cannot determine data directory".to_owned()
-    }
+    crate::current_app_lang()
+        .pick(
+            "无法确定数据目录路径",
+            "無法確定資料目錄路徑",
+            "cannot determine data directory",
+        )
+        .to_owned()
 }
 
 fn err_create_config_dir(e: impl std::fmt::Display) -> String {
-    if crate::sys_is_chinese() {
-        format!("无法创建配置目录：{e}")
-    } else {
-        format!("create config dir: {e}")
+    match crate::current_app_lang() {
+        etlp_server::NotifyLang::ZhHans => format!("无法创建配置目录：{e}"),
+        etlp_server::NotifyLang::ZhHant => format!("無法建立設定目錄：{e}"),
+        etlp_server::NotifyLang::En => format!("create config dir: {e}"),
     }
 }
 
 fn err_create_data_dir(e: impl std::fmt::Display) -> String {
-    if crate::sys_is_chinese() {
-        format!("无法创建数据目录：{e}")
-    } else {
-        format!("create data dir: {e}")
+    match crate::current_app_lang() {
+        etlp_server::NotifyLang::ZhHans => format!("无法创建数据目录：{e}"),
+        etlp_server::NotifyLang::ZhHant => format!("無法建立資料目錄：{e}"),
+        etlp_server::NotifyLang::En => format!("create data dir: {e}"),
     }
 }
 

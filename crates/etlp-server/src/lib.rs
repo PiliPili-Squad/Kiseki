@@ -22,7 +22,7 @@ pub use playback_notify::{
 pub use router::{build_router, build_router_for_bind};
 pub use state::{AppState, SharedState};
 pub use sync_notify::{
-    BangumiSyncDiagnostic, FormattedNotification, PlaybackMeta,
+    BangumiSyncDiagnostic, FormattedNotification, NotifyLang, PlaybackMeta,
     SyncBatchSummary, SyncNotifySender, SyncOutcome, SyncPlatform,
     SyncPlatformResult, SyncRecord, ToastRow, build_playback_web_url,
     sanitize_host_label, seed_next_record_id,

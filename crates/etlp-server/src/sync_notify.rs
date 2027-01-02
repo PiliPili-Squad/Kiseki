@@ -675,49 +675,94 @@ pub const REASON_TRAKT_UNMATCHED: &str = "未匹配到条目";
 /// Bangumi ID mapping cannot fix a missing media-server item).
 pub const REASON_MEDIA_SERVER_NOT_FOUND: &str = "媒体服务器条目不存在";
 
-/// English display forms for the stored Chinese reason vocabulary produced by
-/// [`classify_sync_error`], [`classify_media_server_error`], and the
-/// `REASON_*` constants.
-const REASON_TRANSLATIONS: &[(&str, &str)] = &[
-    ("认证已过期", "Authentication expired"),
-    ("请求超时", "Request timed out"),
-    ("网络错误", "Network error"),
+/// Resolved three-tier language used by native shell copy and OS notifications.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotifyLang {
+    ZhHans,
+    ZhHant,
+    En,
+}
+
+impl NotifyLang {
+    /// Resolve a locale tag (such as `"zh-CN"`, `"zh-TW"`, `"zh_HK.UTF-8"`,
+    /// `"en"`, or `"ja"`) into the three-tier native language enum.
+    #[must_use]
+    pub fn from_locale_tag(tag: &str) -> Self {
+        let primary = tag.split(':').next().unwrap_or(tag);
+        let lower = primary.trim().to_ascii_lowercase().replace('_', "-");
+        if lower.starts_with("zh") {
+            let is_hant = lower.contains("-tw")
+                || lower.contains("-hk")
+                || lower.contains("-mo")
+                || lower.contains("-hant");
+            if is_hant { Self::ZhHant } else { Self::ZhHans }
+        } else {
+            Self::En
+        }
+    }
+
+    #[must_use]
+    pub const fn pick<T: Copy>(self, hans: T, hant: T, en: T) -> T {
+        match self {
+            Self::ZhHans => hans,
+            Self::ZhHant => hant,
+            Self::En => en,
+        }
+    }
+}
+
+/// Traditional Chinese and English display forms for the stored Chinese reason
+/// vocabulary produced by [`classify_sync_error`],
+/// [`classify_media_server_error`], and the `REASON_*` constants.
+const REASON_TRANSLATIONS: &[(&str, &str, &str)] = &[
+    ("认证已过期", "驗證已過期", "Authentication expired"),
+    ("请求超时", "請求逾時", "Request timed out"),
+    ("网络错误", "網路錯誤", "Network error"),
     (
         "未匹配到条目（可加 ID 映射）",
+        "未符合任何條目（可新增 ID 對應）",
         "No matching item (add an ID mapping)",
     ),
-    ("未匹配到条目", "No matching item"),
-    ("媒体服务器条目不存在", "Media server item not found"),
-    ("服务端错误", "Server error"),
-    ("请求失败", "Request failed"),
-    ("响应解析失败", "Failed to parse response"),
-    ("本地读写失败", "Local read/write failed"),
+    ("未匹配到条目", "未符合任何條目", "No matching item"),
+    (
+        "媒体服务器条目不存在",
+        "媒體伺服器條目不存在",
+        "Media server item not found",
+    ),
+    ("服务端错误", "伺服器錯誤", "Server error"),
+    ("请求失败", "請求失敗", "Request failed"),
+    ("响应解析失败", "回應解析失敗", "Failed to parse response"),
+    ("本地读写失败", "本機讀寫失敗", "Local read/write failed"),
 ];
 
-fn translate_reason_segment(segment: &str) -> Option<&'static str> {
+fn translate_reason_segment(
+    segment: &str,
+    lang: NotifyLang,
+) -> Option<&'static str> {
     let trimmed = segment.trim();
     REASON_TRANSLATIONS
         .iter()
-        .find(|(zh, _)| *zh == trimmed)
-        .map(|(_, en)| *en)
+        .find(|(hans, _, _)| *hans == trimmed)
+        .map(|(hans, hant, en)| lang.pick(*hans, *hant, *en))
 }
 
 /// Render a stored failure/partial reason for display without mutating the
-/// persisted record. Chinese notifications keep the original wording; English
-/// notifications translate the known Chinese reason vocabulary, including
-/// `" / "`-joined multi-reason strings.
-fn display_reason(reason: &str, chinese: bool) -> String {
-    if chinese {
+/// persisted record. Simplified Chinese notifications keep the original
+/// wording; Traditional Chinese and English notifications translate the known
+/// reason vocabulary, including `" / "`-joined multi-reason strings.
+fn display_reason(reason: &str, lang: NotifyLang) -> String {
+    if lang == NotifyLang::ZhHans {
         return reason.to_owned();
     }
-    if let Some(en) = translate_reason_segment(reason) {
-        return en.to_owned();
+    if let Some(translated) = translate_reason_segment(reason, lang) {
+        return translated.to_owned();
     }
     if reason.contains(" / ") {
         return reason
             .split(" / ")
             .map(|part| {
-                translate_reason_segment(part).unwrap_or_else(|| part.trim())
+                translate_reason_segment(part, lang)
+                    .unwrap_or_else(|| part.trim())
             })
             .collect::<Vec<_>>()
             .join(" / ");
@@ -855,47 +900,45 @@ pub fn format_episode_summary(
 
 fn format_toast_backfill(
     backfill_count: usize,
-    chinese: bool,
+    lang: NotifyLang,
 ) -> Option<String> {
     if backfill_count == 0 {
         return None;
     }
-    Some(if chinese {
-        format!("· 回补 {backfill_count} 集")
-    } else {
-        format!("· Backfill {backfill_count} eps")
+    Some(match lang {
+        NotifyLang::ZhHans => format!("· 回补 {backfill_count} 集"),
+        NotifyLang::ZhHant => format!("· 回補 {backfill_count} 集"),
+        NotifyLang::En => format!("· Backfill {backfill_count} eps"),
     })
 }
 
-fn format_display_current(current_summary: &str, chinese: bool) -> String {
-    if !chinese && current_summary == "电影" {
-        "Movie".to_owned()
+fn format_display_current(current_summary: &str, lang: NotifyLang) -> String {
+    if current_summary == "电影" {
+        lang.pick("电影", "電影", "Movie").to_owned()
     } else {
         current_summary.to_owned()
     }
 }
 
-fn record_progress_segment(rec: &SyncRecord, chinese: bool) -> String {
-    let watched = format_display_current(rec.watched_summary.trim(), chinese);
+fn record_progress_segment(rec: &SyncRecord, lang: NotifyLang) -> String {
+    let watched = format_display_current(rec.watched_summary.trim(), lang);
     if rec.is_movie {
         return if !watched.is_empty() {
             watched
         } else if rec.has_failure() {
             String::new()
-        } else if chinese {
-            "电影".to_owned()
         } else {
-            "Movie".to_owned()
+            lang.pick("电影", "電影", "Movie").to_owned()
         };
     }
     match (rec.season_label.as_deref(), watched.is_empty()) {
         (Some(season), false) => format!("{season} {watched}"),
         (Some(season), true) => {
             if rec.backfill_count > 0 && !rec.has_failure() {
-                if chinese {
-                    format!("{season}（历史回填）")
-                } else {
-                    format!("{season} (Backfill)")
+                match lang {
+                    NotifyLang::ZhHans => format!("{season}（历史回填）"),
+                    NotifyLang::ZhHant => format!("{season}（歷史回補）"),
+                    NotifyLang::En => format!("{season} (Backfill)"),
                 }
             } else {
                 season.to_owned()
@@ -904,11 +947,7 @@ fn record_progress_segment(rec: &SyncRecord, chinese: bool) -> String {
         (None, false) => watched,
         (None, true) => {
             if rec.backfill_count > 0 && !rec.has_failure() {
-                if chinese {
-                    "历史回填".to_owned()
-                } else {
-                    "Backfill".to_owned()
-                }
+                lang.pick("历史回填", "歷史回補", "Backfill").to_owned()
             } else {
                 String::new()
             }
@@ -942,7 +981,7 @@ struct ToastLineEntry {
 fn format_clean_collapsed_bgm_value(
     collapsed: &[ToastLineEntry],
     all_collapsed: bool,
-    chinese: bool,
+    lang: NotifyLang,
 ) -> String {
     let count = collapsed.len();
     let has_error = collapsed.iter().any(|e| e.is_failure);
@@ -950,71 +989,80 @@ fn format_clean_collapsed_bgm_value(
         .iter()
         .fold(0usize, |acc, e| acc.saturating_add(e.backfill_count));
     if has_error {
-        if chinese {
-            if all_collapsed {
-                format!("{count} 个条目（含异常）")
-            } else {
+        match (lang, all_collapsed) {
+            (NotifyLang::ZhHans, true) => format!("{count} 个条目（含异常）"),
+            (NotifyLang::ZhHans, false) => {
                 format!("另有 {count} 个条目（含异常）")
             }
-        } else if all_collapsed {
-            format!("{count} subjects (with errors)")
-        } else {
-            format!("{count} more subjects (with errors)")
+            (NotifyLang::ZhHant, true) => format!("{count} 個條目（含異常）"),
+            (NotifyLang::ZhHant, false) => {
+                format!("另有 {count} 個條目（含異常）")
+            }
+            (NotifyLang::En, true) => format!("{count} subjects (with errors)"),
+            (NotifyLang::En, false) => {
+                format!("{count} more subjects (with errors)")
+            }
         }
     } else if total_eps > 0 {
-        if chinese {
-            if all_collapsed {
+        match (lang, all_collapsed) {
+            (NotifyLang::ZhHans, true) => {
                 format!("{count} 个条目 · 回补 {total_eps} 集")
-            } else {
+            }
+            (NotifyLang::ZhHans, false) => {
                 format!("另有 {count} 个条目 · 回补 {total_eps} 集")
             }
-        } else if all_collapsed {
-            format!("{count} subjects · Backfill {total_eps} eps")
-        } else {
-            format!("{count} more subjects · Backfill {total_eps} eps")
+            (NotifyLang::ZhHant, true) => {
+                format!("{count} 個條目 · 回補 {total_eps} 集")
+            }
+            (NotifyLang::ZhHant, false) => {
+                format!("另有 {count} 個條目 · 回補 {total_eps} 集")
+            }
+            (NotifyLang::En, true) => {
+                format!("{count} subjects · Backfill {total_eps} eps")
+            }
+            (NotifyLang::En, false) => {
+                format!("{count} more subjects · Backfill {total_eps} eps")
+            }
         }
-    } else if chinese {
-        if all_collapsed {
-            format!("{count} 个条目已同步")
-        } else {
-            format!("另有 {count} 个条目已同步")
-        }
-    } else if all_collapsed {
-        format!("{count} subjects synced")
     } else {
-        format!("{count} more subjects synced")
+        match (lang, all_collapsed) {
+            (NotifyLang::ZhHans, true) => format!("{count} 个条目已同步"),
+            (NotifyLang::ZhHans, false) => format!("另有 {count} 个条目已同步"),
+            (NotifyLang::ZhHant, true) => format!("{count} 個條目已同步"),
+            (NotifyLang::ZhHant, false) => format!("另有 {count} 個條目已同步"),
+            (NotifyLang::En, true) => format!("{count} subjects synced"),
+            (NotifyLang::En, false) => format!("{count} more subjects synced"),
+        }
     }
 }
 
 fn format_clean_collapsed_trakt_value(
     collapsed: &[ToastLineEntry],
     all_collapsed: bool,
-    chinese: bool,
+    lang: NotifyLang,
 ) -> String {
     let count = collapsed.len();
     let has_error = collapsed.iter().any(|e| e.is_failure);
     if has_error {
-        if chinese {
-            if all_collapsed {
-                format!("{count} 项（含异常）")
-            } else {
-                format!("另有 {count} 项（含异常）")
+        match (lang, all_collapsed) {
+            (NotifyLang::ZhHans, true) => format!("{count} 项（含异常）"),
+            (NotifyLang::ZhHans, false) => format!("另有 {count} 项（含异常）"),
+            (NotifyLang::ZhHant, true) => format!("{count} 項（含異常）"),
+            (NotifyLang::ZhHant, false) => format!("另有 {count} 項（含異常）"),
+            (NotifyLang::En, true) => format!("{count} items (with errors)"),
+            (NotifyLang::En, false) => {
+                format!("{count} more items (with errors)")
             }
-        } else if all_collapsed {
-            format!("{count} items (with errors)")
-        } else {
-            format!("{count} more items (with errors)")
         }
-    } else if chinese {
-        if all_collapsed {
-            format!("{count} 项已同步")
-        } else {
-            format!("另有 {count} 项已同步")
-        }
-    } else if all_collapsed {
-        format!("{count} items synced")
     } else {
-        format!("{count} more items synced")
+        match (lang, all_collapsed) {
+            (NotifyLang::ZhHans, true) => format!("{count} 项已同步"),
+            (NotifyLang::ZhHans, false) => format!("另有 {count} 项已同步"),
+            (NotifyLang::ZhHant, true) => format!("{count} 項已同步"),
+            (NotifyLang::ZhHant, false) => format!("另有 {count} 項已同步"),
+            (NotifyLang::En, true) => format!("{count} items synced"),
+            (NotifyLang::En, false) => format!("{count} more items synced"),
+        }
     }
 }
 
@@ -1023,7 +1071,7 @@ fn push_budgeted_rows(
     entries: &[ToastLineEntry],
     budget: usize,
     is_bgm: bool,
-    chinese: bool,
+    lang: NotifyLang,
 ) {
     if budget == 0 || entries.is_empty() {
         return;
@@ -1052,9 +1100,9 @@ fn push_budgeted_rows(
     }
     if budget == 1 {
         let value = if is_bgm {
-            format_clean_collapsed_bgm_value(entries, true, chinese)
+            format_clean_collapsed_bgm_value(entries, true, lang)
         } else {
-            format_clean_collapsed_trakt_value(entries, true, chinese)
+            format_clean_collapsed_trakt_value(entries, true, lang)
         };
         let is_failure = entries.iter().any(|e| e.is_failure);
         push_one(value, is_failure);
@@ -1066,9 +1114,9 @@ fn push_budgeted_rows(
     }
     if let Some(rest) = entries.get(keep..) {
         let value = if is_bgm {
-            format_clean_collapsed_bgm_value(rest, false, chinese)
+            format_clean_collapsed_bgm_value(rest, false, lang)
         } else {
-            format_clean_collapsed_trakt_value(rest, false, chinese)
+            format_clean_collapsed_trakt_value(rest, false, lang)
         };
         let is_failure = rest.iter().any(|e| e.is_failure);
         push_one(value, is_failure);
@@ -1083,6 +1131,7 @@ fn strip_toast_prefix_and_symbols(line: &str, prefix: &str) -> String {
     // Drop verbose parenthesized mapping hint suffix in clean Toast rows;
     // the Overview page already provides the inline mapping action.
     rest.replace("（可加 ID 映射）", "")
+        .replace("（可新增 ID 對應）", "")
         .replace(" (add an ID mapping)", "")
         .trim()
         .to_owned()
@@ -1135,7 +1184,7 @@ fn build_toast_dedup_tag(
 fn format_collapsed_bgm_summary(
     collapsed: &[ToastLineEntry],
     all_collapsed: bool,
-    chinese: bool,
+    lang: NotifyLang,
 ) -> String {
     let count = collapsed.len();
     let has_error = collapsed.iter().any(|e| e.is_failure);
@@ -1143,71 +1192,98 @@ fn format_collapsed_bgm_summary(
         .iter()
         .fold(0usize, |acc, e| acc.saturating_add(e.backfill_count));
     if has_error {
-        if chinese {
-            if all_collapsed {
+        match (lang, all_collapsed) {
+            (NotifyLang::ZhHans, true) => {
                 format!("BGM ⚠ {count} 个条目（含异常）")
-            } else {
+            }
+            (NotifyLang::ZhHans, false) => {
                 format!("BGM ⚠ 另有 {count} 个条目（含异常）")
             }
-        } else if all_collapsed {
-            format!("BGM ⚠ {count} subjects (with errors)")
-        } else {
-            format!("BGM ⚠ {count} more subjects (with errors)")
+            (NotifyLang::ZhHant, true) => {
+                format!("BGM ⚠ {count} 個條目（含異常）")
+            }
+            (NotifyLang::ZhHant, false) => {
+                format!("BGM ⚠ 另有 {count} 個條目（含異常）")
+            }
+            (NotifyLang::En, true) => {
+                format!("BGM ⚠ {count} subjects (with errors)")
+            }
+            (NotifyLang::En, false) => {
+                format!("BGM ⚠ {count} more subjects (with errors)")
+            }
         }
     } else if total_eps > 0 {
-        if chinese {
-            if all_collapsed {
+        match (lang, all_collapsed) {
+            (NotifyLang::ZhHans, true) => {
                 format!("BGM ✓ {count} 个条目 · 回补 {total_eps} 集")
-            } else {
+            }
+            (NotifyLang::ZhHans, false) => {
                 format!("BGM ✓ 另有 {count} 个条目 · 回补 {total_eps} 集")
             }
-        } else if all_collapsed {
-            format!("BGM ✓ {count} subjects · Backfill {total_eps} eps")
-        } else {
-            format!("BGM ✓ {count} more subjects · Backfill {total_eps} eps")
+            (NotifyLang::ZhHant, true) => {
+                format!("BGM ✓ {count} 個條目 · 回補 {total_eps} 集")
+            }
+            (NotifyLang::ZhHant, false) => {
+                format!("BGM ✓ 另有 {count} 個條目 · 回補 {total_eps} 集")
+            }
+            (NotifyLang::En, true) => {
+                format!("BGM ✓ {count} subjects · Backfill {total_eps} eps")
+            }
+            (NotifyLang::En, false) => {
+                format!(
+                    "BGM ✓ {count} more subjects · Backfill {total_eps} eps"
+                )
+            }
         }
-    } else if chinese {
-        if all_collapsed {
-            format!("BGM ✓ {count} 个条目")
-        } else {
-            format!("BGM ✓ 另有 {count} 个条目")
-        }
-    } else if all_collapsed {
-        format!("BGM ✓ {count} subjects")
     } else {
-        format!("BGM ✓ {count} more subjects")
+        match (lang, all_collapsed) {
+            (NotifyLang::ZhHans, true) => format!("BGM ✓ {count} 个条目"),
+            (NotifyLang::ZhHans, false) => format!("BGM ✓ 另有 {count} 个条目"),
+            (NotifyLang::ZhHant, true) => format!("BGM ✓ {count} 個條目"),
+            (NotifyLang::ZhHant, false) => format!("BGM ✓ 另有 {count} 個條目"),
+            (NotifyLang::En, true) => format!("BGM ✓ {count} subjects"),
+            (NotifyLang::En, false) => format!("BGM ✓ {count} more subjects"),
+        }
     }
 }
 
 fn format_collapsed_trakt_summary(
     collapsed: &[ToastLineEntry],
     all_collapsed: bool,
-    chinese: bool,
+    lang: NotifyLang,
 ) -> String {
     let count = collapsed.len();
     let has_error = collapsed.iter().any(|e| e.is_failure);
     if has_error {
-        if chinese {
-            if all_collapsed {
+        match (lang, all_collapsed) {
+            (NotifyLang::ZhHans, true) => {
                 format!("Trakt ⚠ {count} 项（含异常）")
-            } else {
+            }
+            (NotifyLang::ZhHans, false) => {
                 format!("Trakt ⚠ 另有 {count} 项（含异常）")
             }
-        } else if all_collapsed {
-            format!("Trakt ⚠ {count} items (with errors)")
-        } else {
-            format!("Trakt ⚠ {count} more items (with errors)")
+            (NotifyLang::ZhHant, true) => {
+                format!("Trakt ⚠ {count} 項（含異常）")
+            }
+            (NotifyLang::ZhHant, false) => {
+                format!("Trakt ⚠ 另有 {count} 項（含異常）")
+            }
+            (NotifyLang::En, true) => {
+                format!("Trakt ⚠ {count} items (with errors)")
+            }
+            (NotifyLang::En, false) => {
+                format!("Trakt ⚠ {count} more items (with errors)")
+            }
         }
-    } else if chinese {
-        if all_collapsed {
-            format!("Trakt ✓ {count} 项")
-        } else {
-            format!("Trakt ✓ 另有 {count} 项")
-        }
-    } else if all_collapsed {
-        format!("Trakt ✓ {count} items")
     } else {
-        format!("Trakt ✓ {count} more items")
+        match (lang, all_collapsed) {
+            (NotifyLang::ZhHans, true) => format!("Trakt ✓ {count} 项"),
+            (NotifyLang::ZhHans, false) => format!("Trakt ✓ 另有 {count} 项"),
+            (NotifyLang::ZhHant, true) => format!("Trakt ✓ {count} 項"),
+            (NotifyLang::ZhHant, false) => format!("Trakt ✓ 另有 {count} 項"),
+            (NotifyLang::En, true) => format!("Trakt ✓ {count} items"),
+            (NotifyLang::En, false) => format!("Trakt ✓ {count} more items"),
+        }
     }
 }
 
@@ -1216,7 +1292,7 @@ fn push_budgeted_lines(
     entries: &[ToastLineEntry],
     budget: usize,
     is_bgm: bool,
-    chinese: bool,
+    lang: NotifyLang,
 ) {
     if budget == 0 || entries.is_empty() {
         return;
@@ -1229,9 +1305,9 @@ fn push_budgeted_lines(
     }
     if budget == 1 {
         let summary = if is_bgm {
-            format_collapsed_bgm_summary(entries, true, chinese)
+            format_collapsed_bgm_summary(entries, true, lang)
         } else {
-            format_collapsed_trakt_summary(entries, true, chinese)
+            format_collapsed_trakt_summary(entries, true, lang)
         };
         out.push(summary);
         return;
@@ -1242,9 +1318,9 @@ fn push_budgeted_lines(
     }
     if let Some(rest) = entries.get(keep..) {
         let summary = if is_bgm {
-            format_collapsed_bgm_summary(rest, false, chinese)
+            format_collapsed_bgm_summary(rest, false, lang)
         } else {
-            format_collapsed_trakt_summary(rest, false, chinese)
+            format_collapsed_trakt_summary(rest, false, lang)
         };
         out.push(summary);
     }
@@ -1253,22 +1329,32 @@ fn push_budgeted_lines(
 /// Format a concise plain-text desktop notification (title + body) for `batch`
 /// under `mode`, or return `None` when no desktop notification should be emitted.
 ///
-/// Layout rules:
-/// - Batches with only `NoOp` / `AlreadyWatched` outcomes stay silent (`None`).
-/// - Title highlights what was just watched (merging same-show multi-season
-///   progress as `Show · S1 E25 / S2 E1`; prefixing `同步异常 · ` on errors).
-/// - Body lists `BGM` lines first (always retaining subject title and current
-///   episode number(s)), then `Trakt` (merging same-show multi-season success
-///   into a single compact line), reporting backfill as a count only
-///   (`· 回补 N 集` / `· Backfill N eps`) with no parenthesized "补标" labels
-///   or inline semicolons, and strictly caps total body lines at
-///   `MAX_TOAST_BODY_LINES` (4) while preserving high-priority BGM and Trakt
-///   results.
+/// Kept as a thin wrapper around [`format_notification_with_lang`] for callers
+/// and tests that only distinguish Simplified Chinese vs English.
 #[must_use]
 pub fn format_notification(
     batch: &SyncBatchSummary,
     mode: SyncNotifyMode,
     chinese: bool,
+) -> Option<FormattedNotification> {
+    format_notification_with_lang(
+        batch,
+        mode,
+        if chinese {
+            NotifyLang::ZhHans
+        } else {
+            NotifyLang::En
+        },
+    )
+}
+
+/// Format a concise plain-text desktop notification (title + body) for `batch`
+/// under `mode` in the requested three-tier [`NotifyLang`].
+#[must_use]
+pub fn format_notification_with_lang(
+    batch: &SyncBatchSummary,
+    mode: SyncNotifyMode,
+    lang: NotifyLang,
 ) -> Option<FormattedNotification> {
     if mode == SyncNotifyMode::Off || !batch.has_progress_or_failure() {
         return None;
@@ -1312,18 +1398,14 @@ pub fn format_notification(
         let show = distinct_titles.first().copied().unwrap_or_default();
         let mut progress_segments: Vec<String> = Vec::new();
         for (rec, _) in &active_records {
-            let seg = record_progress_segment(rec, chinese);
+            let seg = record_progress_segment(rec, lang);
             if !seg.is_empty() && !progress_segments.contains(&seg) {
                 progress_segments.push(seg);
             }
         }
         let progress = progress_segments.join(" / ");
         if is_error {
-            let prefix = if chinese {
-                "同步异常"
-            } else {
-                "Sync Error"
-            };
+            let prefix = lang.pick("同步异常", "同步異常", "Sync Error");
             if progress.is_empty() {
                 format!("{prefix} · {show}")
             } else {
@@ -1337,15 +1419,17 @@ pub fn format_notification(
     } else {
         let count = active_records.len();
         if is_error {
-            if chinese {
-                format!("同步异常 ({count} 项)")
-            } else {
-                format!("Sync Error ({count} items)")
+            match lang {
+                NotifyLang::ZhHans => format!("同步异常 ({count} 项)"),
+                NotifyLang::ZhHant => format!("同步異常 ({count} 項)"),
+                NotifyLang::En => format!("Sync Error ({count} items)"),
             }
-        } else if chinese {
-            format!("同步完成 ({count} 项)")
         } else {
-            format!("Sync Complete ({count} items)")
+            match lang {
+                NotifyLang::ZhHans => format!("同步完成 ({count} 项)"),
+                NotifyLang::ZhHant => format!("同步完成 ({count} 項)"),
+                NotifyLang::En => format!("Sync Complete ({count} items)"),
+            }
         }
     };
 
@@ -1368,7 +1452,7 @@ pub fn format_notification(
                         &r.outcome,
                         single_show,
                         same_show_multi_season,
-                        chinese,
+                        lang,
                     ) {
                         let clean_value =
                             strip_toast_prefix_and_symbols(&line, "BGM");
@@ -1414,7 +1498,7 @@ pub fn format_notification(
             {
                 let season = rec.season_label.as_deref().unwrap_or_default();
                 let mut seg = season.to_owned();
-                let cur = format_display_current(current_summary, chinese);
+                let cur = format_display_current(current_summary, lang);
                 if !cur.is_empty() {
                     if !seg.is_empty() {
                         seg.push(' ');
@@ -1426,12 +1510,10 @@ pub fn format_notification(
                     }
                     seg.push_str(&format_display_current(
                         episodes_summary,
-                        chinese,
+                        lang,
                     ));
                 }
-                if let Some(bf) =
-                    format_toast_backfill(*backfill_count, chinese)
-                {
+                if let Some(bf) = format_toast_backfill(*backfill_count, lang) {
                     if !seg.is_empty() {
                         seg.push(' ');
                     }
@@ -1485,7 +1567,7 @@ pub fn format_notification(
     } else {
         for (rec, outcome) in trakt_raw {
             if let Some((line, clean_value)) =
-                format_trakt_toast_entry(rec, outcome, single_show, chinese)
+                format_trakt_toast_entry(rec, outcome, single_show, lang)
             {
                 trakt_entries.push(ToastLineEntry {
                     line,
@@ -1518,18 +1600,12 @@ pub fn format_notification(
     };
 
     let mut lines: Vec<String> = Vec::with_capacity(MAX_TOAST_BODY_LINES);
-    push_budgeted_lines(&mut lines, &bgm_entries, bgm_budget, true, chinese);
-    push_budgeted_lines(
-        &mut lines,
-        &trakt_entries,
-        trakt_budget,
-        false,
-        chinese,
-    );
+    push_budgeted_lines(&mut lines, &bgm_entries, bgm_budget, true, lang);
+    push_budgeted_lines(&mut lines, &trakt_entries, trakt_budget, false, lang);
 
     let mut rows: Vec<ToastRow> = Vec::with_capacity(MAX_TOAST_BODY_LINES);
-    push_budgeted_rows(&mut rows, &bgm_entries, bgm_budget, true, chinese);
-    push_budgeted_rows(&mut rows, &trakt_entries, trakt_budget, false, chinese);
+    push_budgeted_rows(&mut rows, &bgm_entries, bgm_budget, true, lang);
+    push_budgeted_rows(&mut rows, &trakt_entries, trakt_budget, false, lang);
 
     if lines.is_empty() {
         None
@@ -1549,32 +1625,32 @@ pub fn format_notification(
         });
         let attribution = if is_error {
             if has_success {
-                if chinese {
-                    "部分异常 · 点击查看轨迹"
-                } else {
-                    "Partial issue · Click to view trail"
-                }
-            } else if chinese {
-                "同步异常 · 点击查看轨迹"
+                lang.pick(
+                    "部分异常 · 点击查看轨迹",
+                    "部分異常 · 點擊檢視軌跡",
+                    "Partial issue · Click to view trail",
+                )
             } else {
-                "Sync error · Click to view trail"
+                lang.pick(
+                    "同步异常 · 点击查看轨迹",
+                    "同步異常 · 點擊檢視軌跡",
+                    "Sync error · Click to view trail",
+                )
             }
         } else if has_backfill {
-            if chinese {
-                "同步完成 · 含历史回补"
-            } else {
-                "Sync complete · Includes backfill"
-            }
+            lang.pick(
+                "同步完成 · 含历史回补",
+                "同步完成 · 含歷史回補",
+                "Sync complete · Includes backfill",
+            )
         } else if rows.len() > 2 {
-            if chinese {
-                "多条目同步完成"
-            } else {
-                "Multi-entry sync complete"
-            }
-        } else if chinese {
-            "同步完成"
+            lang.pick(
+                "多条目同步完成",
+                "多條目同步完成",
+                "Multi-entry sync complete",
+            )
         } else {
-            "Sync complete"
+            lang.pick("同步完成", "同步完成", "Sync complete")
         }
         .to_owned();
 
@@ -1595,13 +1671,9 @@ fn format_bgm_toast_line(
     outcome: &SyncOutcome,
     single_show: bool,
     same_show_multi_season: bool,
-    chinese: bool,
+    lang: NotifyLang,
 ) -> Option<String> {
-    let already_label = if chinese {
-        "已看过"
-    } else {
-        "Already watched"
-    };
+    let already_label = lang.pick("已看过", "已看過", "Already watched");
     match outcome {
         SyncOutcome::NoOp => None,
         SyncOutcome::Succeeded {
@@ -1613,7 +1685,7 @@ fn format_bgm_toast_line(
         } => {
             let mut text = format!("BGM ✓ {target_title}");
             if !rec.is_movie {
-                let cur = format_display_current(current_summary, chinese);
+                let cur = format_display_current(current_summary, lang);
                 if !cur.is_empty() {
                     text.push(' ');
                     text.push_str(&cur);
@@ -1621,12 +1693,10 @@ fn format_bgm_toast_line(
                     text.push(' ');
                     text.push_str(&format_display_current(
                         episodes_summary,
-                        chinese,
+                        lang,
                     ));
                 }
-                if let Some(bf) =
-                    format_toast_backfill(*backfill_count, chinese)
-                {
+                if let Some(bf) = format_toast_backfill(*backfill_count, lang) {
                     text.push(' ');
                     text.push_str(&bf);
                 }
@@ -1642,9 +1712,9 @@ fn format_bgm_toast_line(
             let cur = if rec.is_movie {
                 String::new()
             } else if !current_summary.is_empty() {
-                format_display_current(current_summary, chinese)
+                format_display_current(current_summary, lang)
             } else {
-                format_display_current(episodes_summary, chinese)
+                format_display_current(episodes_summary, lang)
             };
             if cur.is_empty() {
                 Some(format!("BGM ✓ {target_title} · {already_label}"))
@@ -1662,7 +1732,7 @@ fn format_bgm_toast_line(
         } => {
             let mut text = format!("BGM ⚠ {target_title}");
             if !rec.is_movie {
-                let cur = format_display_current(current_summary, chinese);
+                let cur = format_display_current(current_summary, lang);
                 if !cur.is_empty() {
                     text.push(' ');
                     text.push_str(&cur);
@@ -1670,18 +1740,16 @@ fn format_bgm_toast_line(
                     text.push(' ');
                     text.push_str(&format_display_current(
                         episodes_summary,
-                        chinese,
+                        lang,
                     ));
                 }
-                if let Some(bf) =
-                    format_toast_backfill(*backfill_count, chinese)
-                {
+                if let Some(bf) = format_toast_backfill(*backfill_count, lang) {
                     text.push(' ');
                     text.push_str(&bf);
                 }
             }
             text.push_str(" · ");
-            text.push_str(&display_reason(reason, chinese));
+            text.push_str(&display_reason(reason, lang));
             Some(text)
         }
         SyncOutcome::Failed {
@@ -1689,7 +1757,7 @@ fn format_bgm_toast_line(
             reason,
             ..
         } => {
-            let reason = display_reason(reason, chinese);
+            let reason = display_reason(reason, lang);
             let show_target = !single_show
                 || same_show_multi_season
                 || (!target_title.is_empty()
@@ -2133,7 +2201,7 @@ fn clean_trakt_toast_target_title(
 }
 
 fn is_generic_movie_token(token: &str) -> bool {
-    matches!(token.trim(), "电影" | "Movie")
+    matches!(token.trim(), "电影" | "電影" | "Movie")
 }
 
 /// Format a non-merged Trakt toast entry returning `(plain_line, clean_value)`.
@@ -2147,7 +2215,7 @@ fn format_trakt_toast_entry(
     rec: &SyncRecord,
     outcome: &SyncOutcome,
     single_show: bool,
-    chinese: bool,
+    lang: NotifyLang,
 ) -> Option<(String, String)> {
     let scope_prefix = |target_title: &str| -> String {
         if !single_show {
@@ -2194,11 +2262,7 @@ fn format_trakt_toast_entry(
                 let stripped =
                     strip_toast_prefix_and_symbols(fallback_line, "Trakt");
                 return if stripped.is_empty() {
-                    if chinese {
-                        "已同步".to_owned()
-                    } else {
-                        "Synced".to_owned()
-                    }
+                    lang.pick("已同步", "已同步", "Synced").to_owned()
                 } else {
                     stripped
                 };
@@ -2243,10 +2307,8 @@ fn format_trakt_toast_entry(
         if head.is_empty() {
             if let Some(already) = already_label {
                 already.to_owned()
-            } else if chinese {
-                "已同步".to_owned()
             } else {
-                "Synced".to_owned()
+                lang.pick("已同步", "已同步", "Synced").to_owned()
             }
         } else if let Some(already) = already_label {
             format!("{head} · {already}")
@@ -2269,18 +2331,18 @@ fn format_trakt_toast_entry(
             if !prefix.is_empty() {
                 parts.push(prefix);
             }
-            let cur = format_display_current(current_summary, chinese);
+            let cur = format_display_current(current_summary, lang);
             let cur_or_eps = if !cur.is_empty() {
                 cur
             } else if *backfill_count == 0 && !episodes_summary.is_empty() {
-                format_display_current(episodes_summary, chinese)
+                format_display_current(episodes_summary, lang)
             } else {
                 String::new()
             };
             if !cur_or_eps.is_empty() {
                 parts.push(cur_or_eps.clone());
             }
-            let bf = format_toast_backfill(*backfill_count, chinese);
+            let bf = format_toast_backfill(*backfill_count, lang);
             if let Some(bf_str) = bf.as_deref() {
                 parts.push(bf_str.to_owned());
             }
@@ -2304,16 +2366,13 @@ fn format_trakt_toast_entry(
             episodes_summary,
             ..
         } => {
-            let already_label = if chinese {
-                "已看过"
-            } else {
-                "Already watched"
-            };
+            let already_label =
+                lang.pick("已看过", "已看過", "Already watched");
             let prefix = scope_prefix(target_title);
             let cur = if !current_summary.is_empty() {
-                format_display_current(current_summary, chinese)
+                format_display_current(current_summary, lang)
             } else {
-                format_display_current(episodes_summary, chinese)
+                format_display_current(episodes_summary, lang)
             };
             let mut parts = Vec::new();
             if !prefix.is_empty() {
@@ -2344,19 +2403,19 @@ fn format_trakt_toast_entry(
             reason,
             ..
         } => {
-            let reason = display_reason(reason, chinese);
+            let reason = display_reason(reason, lang);
             let mut parts = Vec::new();
             let prefix = scope_prefix(target_title);
             if !prefix.is_empty() {
                 parts.push(prefix);
             }
-            let cur = format_display_current(current_summary, chinese);
+            let cur = format_display_current(current_summary, lang);
             if !cur.is_empty() {
                 parts.push(cur);
             } else if *backfill_count == 0 && !episodes_summary.is_empty() {
-                parts.push(format_display_current(episodes_summary, chinese));
+                parts.push(format_display_current(episodes_summary, lang));
             }
-            if let Some(bf) = format_toast_backfill(*backfill_count, chinese) {
+            if let Some(bf) = format_toast_backfill(*backfill_count, lang) {
                 parts.push(bf);
             }
             let line = if parts.is_empty() {
@@ -2372,7 +2431,7 @@ fn format_trakt_toast_entry(
             reason,
             ..
         } => {
-            let reason = display_reason(reason, chinese);
+            let reason = display_reason(reason, lang);
             let prefix = if !single_show && target_title.trim().is_empty() {
                 rec.season_label
                     .as_deref()
@@ -2400,8 +2459,17 @@ fn format_trakt_toast_line(
     single_show: bool,
     chinese: bool,
 ) -> Option<String> {
-    format_trakt_toast_entry(rec, outcome, single_show, chinese)
-        .map(|(line, _)| line)
+    format_trakt_toast_entry(
+        rec,
+        outcome,
+        single_show,
+        if chinese {
+            NotifyLang::ZhHans
+        } else {
+            NotifyLang::En
+        },
+    )
+    .map(|(line, _)| line)
 }
 
 /// Extract clean base media title without season suffix.
@@ -3904,7 +3972,7 @@ mod tests {
                 &already_movie_record,
                 &already_movie_outcome,
                 true,
-                true,
+                NotifyLang::ZhHans,
             )
             .map(|(_, clean)| clean)
             .as_deref(),
@@ -3915,7 +3983,7 @@ mod tests {
                 &already_movie_record,
                 &already_movie_outcome,
                 true,
-                false,
+                NotifyLang::En,
             )
             .map(|(_, clean)| clean)
             .as_deref(),
@@ -3932,7 +4000,7 @@ mod tests {
                 &already_movie_record,
                 &already_movie_generic,
                 true,
-                true,
+                NotifyLang::ZhHans,
             )
             .map(|(_, clean)| clean)
             .as_deref(),
@@ -4963,22 +5031,27 @@ mod tests {
 
     #[test]
     fn known_chinese_reasons_translate_only_when_english_requested() {
-        for (zh, en) in super::REASON_TRANSLATIONS {
-            let english = super::display_reason(zh, false);
+        for (zh, hant, en) in super::REASON_TRANSLATIONS {
+            let english = super::display_reason(zh, NotifyLang::En);
             assert_eq!(english, *en);
             assert!(!english.contains(*zh));
-            assert_eq!(super::display_reason(zh, true), *zh);
+            assert_eq!(super::display_reason(zh, NotifyLang::ZhHant), *hant);
+            assert_eq!(super::display_reason(zh, NotifyLang::ZhHans), *zh);
         }
         assert_eq!(
-            super::display_reason("请求超时 / 认证已过期", false),
+            super::display_reason("请求超时 / 认证已过期", NotifyLang::En),
             "Request timed out / Authentication expired"
         );
         assert_eq!(
-            super::display_reason("unknown reason", false),
+            super::display_reason("请求超时 / 认证已过期", NotifyLang::ZhHant),
+            "請求逾時 / 驗證已過期"
+        );
+        assert_eq!(
+            super::display_reason("unknown reason", NotifyLang::En),
             "unknown reason"
         );
         assert_eq!(
-            super::display_reason("请求超时 / 认证已过期", true),
+            super::display_reason("请求超时 / 认证已过期", NotifyLang::ZhHans),
             "请求超时 / 认证已过期"
         );
     }
@@ -5346,6 +5419,54 @@ mod tests {
         for sym in ['✓', '✗', '✕', '⚠'] {
             assert!(!first.value.contains(sym));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn notify_lang_from_locale_tag_resolves_three_tiers() {
+        assert_eq!(NotifyLang::from_locale_tag("zh-CN"), NotifyLang::ZhHans);
+        assert_eq!(
+            NotifyLang::from_locale_tag("zh_SG.UTF-8"),
+            NotifyLang::ZhHans
+        );
+        assert_eq!(NotifyLang::from_locale_tag("zh-TW"), NotifyLang::ZhHant);
+        assert_eq!(NotifyLang::from_locale_tag("zh-HK"), NotifyLang::ZhHant);
+        assert_eq!(NotifyLang::from_locale_tag("zh-Hant"), NotifyLang::ZhHant);
+        assert_eq!(
+            NotifyLang::from_locale_tag("zh_CN:zh_TW"),
+            NotifyLang::ZhHans
+        );
+        assert_eq!(NotifyLang::from_locale_tag("en-US"), NotifyLang::En);
+        assert_eq!(NotifyLang::from_locale_tag("ja"), NotifyLang::En);
+        assert_eq!(NotifyLang::from_locale_tag(""), NotifyLang::En);
+    }
+
+    #[test]
+    fn format_notification_with_lang_renders_traditional_chinese_and_strips_mapping_suffix()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let batch = sample_batch(
+            SyncOutcome::Failed {
+                target_title: "药屋少女的呢喃".to_owned(),
+                reason: "未匹配到条目（可加 ID 映射）".to_owned(),
+                url: None,
+                open_mapping: true,
+                mapping_hint: None,
+                search_url: None,
+            },
+            mk_succeeded("药屋少女的呢喃", &[5], &[3, 4], false, None),
+        );
+        let hant = format_notification_with_lang(
+            &batch,
+            SyncNotifyMode::All,
+            NotifyLang::ZhHant,
+        )
+        .ok_or("expected ZhHant notification")?;
+        assert!(hant.title.starts_with("同步異常"));
+        assert!(hant.body.contains("未符合任何條目（可新增 ID 對應）"));
+        assert!(hant.body.contains("回補 2 集"));
+        assert_eq!(hant.attribution, "部分異常 · 點擊檢視軌跡");
+        let first = hant.rows.first().ok_or("missing first row")?;
+        assert_eq!(first.value, "未符合任何條目");
         Ok(())
     }
 }
