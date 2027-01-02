@@ -125,9 +125,14 @@ export const pl: typeof zhCN = {
     pl_kill_start: "Zamknij przy uruchamianiu",
     pl_kill_start_desc: "Zakończ istniejące procesy odtwarzacza przy uruchamianiu",
     pl_path: "Ścieżka odtwarzacza",
-    pl_path_desc: "Opcjonalne — zostaw puste, aby użyć odtwarzacza z systemowego PATH",
+    pl_path_desc:
+        "Opcjonalne; po podaniu uruchamia tę ścieżkę jako pierwszą, a gdy puste — szuka wybranego odtwarzacza w PATH",
     pl_browse: "Przeglądaj…",
     pl_path_error: "Nie znaleziono ścieżki — sprawdź dane wejściowe",
+    pl_path_conflict:
+        "Ta ścieżka wskazuje na {detected}, co różni się od wybranego {selected}; ścieżka nadal ma pierwszeństwo — sprawdź typ lub wyczyść pole",
+    pl_path_unrecognized:
+        "Nie rozpoznano znanego odtwarzacza po nazwie pliku; ta ścieżka nadal zostanie uruchomiona z argumentami {selected}",
     pl_progress_support:
         "Raportowanie postępu: mpv / IINA są w pełni obsługiwane — aktualizacje w czasie rzeczywistym podczas odtwarzania, zapis pozycji wznowienia przy wyjściu, oznaczanie jako obejrzane, synchronizacja z Trakt / Bangumi i śledzenie według odcinków. Inne odtwarzacze zapisują tylko końcową pozycję i synchronizują przy wyjściu, bez raportowania w czasie rzeczywistym; VLC odtwarza cały sezon po kolei, MPC i dandanplay dla jednego odcinka, odczyt pozycji w PotPlayer działa tylko na Windows",
 
@@ -581,6 +586,7 @@ export const pl: typeof zhCN = {
     net_download_section: "Download & Preload",
     ov_day_today: "Today",
     ov_day_yesterday: "Yesterday",
+    ov_day_unknown: "Nieznana data",
     ov_load_more: "Load more",
     ov_recent_sync_partial: "Partial sync",
     ov_target_unmatched: "Unmatched · bind mapping",

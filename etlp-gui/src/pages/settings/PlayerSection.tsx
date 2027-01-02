@@ -23,6 +23,14 @@ function PlayerSection({
         { value: "potplayer", label: "PotPlayer (Windows)" },
         { value: "dandanplay", label: "弹弹Play" },
     ];
+    const PLAYER_LABELS: Record<string, string> = {
+        mpv: "mpv",
+        iina: "IINA",
+        vlc: "VLC",
+        "mpc-hc": "MPC-HC",
+        potplayer: "PotPlayer",
+        dandanplay: "弹弹Play",
+    };
 
     return (
         <>
@@ -36,6 +44,8 @@ function PlayerSection({
                 />
                 <PlayerPathRow
                     value={cfg.player_path}
+                    selectedPlayer={cfg.player}
+                    playerLabels={PLAYER_LABELS}
                     onCommit={(v) => update("dev", "player_path", v || null)}
                 />
                 <div className="settings-note">{t("pl_progress_support")}</div>

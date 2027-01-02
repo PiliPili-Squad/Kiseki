@@ -165,14 +165,6 @@ export function formatBytes(bytes: number): string {
     return `${value.toFixed(value < 10 ? 2 : 1)} ${units[i]}`;
 }
 
-export function delay(ms: number): Promise<void> {
-    return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
-
-export function randomBetween(min: number, max: number): number {
-    return min + Math.random() * (max - min);
-}
-
 export function mapRestoreError(e: unknown, t: ReturnType<typeof useI18n>): string {
     const msg = String(e);
     if (msg.includes("open zip")) return t("cfg_restore_error_read");
@@ -185,13 +177,9 @@ export function mapRestoreError(e: unknown, t: ReturnType<typeof useI18n>): stri
     return t("cfg_restore_error_generic");
 }
 
-export type RestoreProgressStatus = "running" | "waiting" | "failed";
-
-export interface RestoreProgressState {
-    status: RestoreProgressStatus;
-    progress: number;
-    error?: string;
-}
+export type RestoreProgressState =
+    | { status: "waiting" }
+    | { status: "failed"; error: string };
 
 // Log-rotation bounds, mirroring etlp_logging::rotate (the backend clamps to
 // the same range as a defensive backstop for a hand-edited config).
@@ -202,6 +190,38 @@ export const LISTEN_PORT_MAX = 65535;
 export const LOG_MAX_SIZE_MIN = 20;
 export const LOG_MAX_SIZE_MAX = 200;
 export const LOG_MAX_FILES_MAX = 14;
+
+/** Normalize a player config string to the canonical settings option value. */
+export function normalizePlayerId(raw: string | null | undefined): string {
+    const low = (raw ?? "").trim().toLowerCase();
+    if (!low) return "";
+    return detectPlayerFromPath(low) ?? low;
+}
+
+const PLAYER_PATH_CANDIDATES: readonly [string, string][] = [
+    ["dandanplay", "dandanplay"],
+    ["ddplay", "dandanplay"],
+    ["potplayer", "potplayer"],
+    ["iina", "iina"],
+    ["mpv", "mpv"],
+    ["vlc", "vlc"],
+    ["mpc", "mpc-hc"],
+];
+
+/**
+ * Mirror `etlp_core::player::PlayerKind::detect_from_path`: inspect only the
+ * executable file name (ignoring parent directories) using the same priority
+ * order and aliases. Returns `null` when unrecognized (e.g. a renamed binary).
+ */
+export function detectPlayerFromPath(rawPath: string): string | null {
+    const trimmed = rawPath.trim().replace(/[/\\]+$/, "");
+    if (!trimmed) return null;
+    const fileName = (trimmed.split(/[/\\]/).pop() ?? trimmed).toLowerCase();
+    for (const [needle, kind] of PLAYER_PATH_CANDIDATES) {
+        if (fileName.includes(needle)) return kind;
+    }
+    return null;
+}
 
 /** Return a copy of `list` with the item at `from` moved to index `to`. */
 export function reorder<T>(list: T[], from: number, to: number): T[] {

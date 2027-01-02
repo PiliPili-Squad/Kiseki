@@ -124,9 +124,14 @@ export const ar: typeof zhCN = {
     pl_kill_start: "إنهاء عند البدء",
     pl_kill_start_desc: "إنهاء عمليات المشغّل الموجودة عند البدء",
     pl_path: "مسار المشغّل",
-    pl_path_desc: "اختياري — اتركه فارغًا لاستخدام المشغّل من مسار النظام PATH",
+    pl_path_desc:
+        "اختياري؛ عند تعبئته يُشغَّل هذا المسار أولاً، وإذا تُرك فارغاً يُبحث عن المشغّل المختار في PATH",
     pl_browse: "تصفّح…",
     pl_path_error: "المسار غير موجود — يُرجى التحقق من الإدخال",
+    pl_path_conflict:
+        "يشير هذا المسار إلى {detected} وهو يختلف عن {selected} المحدد؛ سيظل لهذا المسار الأولوية عند التشغيل — يرجى مراجعة النوع أو مسح المسار",
+    pl_path_unrecognized:
+        "لم يتم التعرف على اسم الملف كمشغّل معروف؛ سيُشغَّل هذا المسار أولاً باستخدام معاملات {selected}",
     pl_progress_support:
         "تقرير التقدّم: mpv / IINA مدعومان بالكامل — تحديثات مباشرة أثناء التشغيل، وكتابة موضع الاستئناف عند الخروج، ووضع علامة كمشاهَد، ومزامنة Trakt / Bangumi وتتبّع كل حلقة. أما المشغّلات الأخرى فتكتب الموضع النهائي فقط وتزامن عند الخروج دون تقرير مباشر أثناء التشغيل؛ ويشغّل VLC الموسم بأكمله متواصلًا، وMPC وdandanplay لحلقة واحدة، وقراءة موضع PotPlayer تعمل على Windows فقط",
 
@@ -565,6 +570,7 @@ export const ar: typeof zhCN = {
     net_download_section: "Download & Preload",
     ov_day_today: "Today",
     ov_day_yesterday: "Yesterday",
+    ov_day_unknown: "تاريخ غير معروف",
     ov_load_more: "Load more",
     ov_recent_sync_partial: "Partial sync",
     ov_target_unmatched: "Unmatched · bind mapping",

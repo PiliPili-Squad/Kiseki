@@ -762,7 +762,7 @@ describe("Overview notification timeline jump", () => {
             }));
 
             expect(blocks).toEqual([
-                { divider: null, tag: "", meta: "1 Einträge" },
+                { divider: null, tag: "Unbekanntes Datum", meta: "1 Einträge" },
                 { divider: null, tag: "5. Januar", meta: "Di · 1 Einträge" },
                 { divider: null, tag: "Heute", meta: "2. Januar · 1 Einträge" },
                 { divider: null, tag: "Gestern", meta: "1. Januar · 1 Einträge" },

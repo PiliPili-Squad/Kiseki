@@ -124,9 +124,14 @@ export const ja: typeof zhCN = {
     pl_kill_start: "起動時に終了",
     pl_kill_start_desc: "起動時に既存のプレーヤープロセスを終了します",
     pl_path: "プレーヤーのパス",
-    pl_path_desc: "任意 — 空のままにすると、システム PATH 上のプレーヤーを使用します",
+    pl_path_desc:
+        "任意。指定時はこのパスを優先起動し、空欄時は上のプレーヤー種類を PATH から検索します",
     pl_browse: "参照…",
     pl_path_error: "パスが見つかりません。入力を確認してください",
+    pl_path_conflict:
+        "このパスは {detected} を指しており、選択中の {selected} と異なります。起動時はこのパスが優先されるため、種類を確認するかパスを空にしてください",
+    pl_path_unrecognized:
+        "ファイル名から既知のプレーヤーを判別できませんでした。このパスを優先起動し、{selected} 用の引数を使用します",
     pl_progress_support:
         "進捗レポート：mpv / IINA は完全対応 — 再生中のライブ更新、終了時の再生位置の書き戻し、視聴済みマーク、Trakt / Bangumi 同期、エピソード単位の追跡に対応します。その他のプレーヤーは終了時に最終位置のみを書き込んで同期し、再生中のライブレポートはありません。VLC はシーズン全体を連続再生し、MPC と dandanplay は単一エピソード、PotPlayer の位置読み戻しは Windows 限定です",
 
@@ -566,6 +571,7 @@ export const ja: typeof zhCN = {
     net_download_section: "ダウンロードと先読み",
     ov_day_today: "今日",
     ov_day_yesterday: "昨日",
+    ov_day_unknown: "不明な日付",
     ov_load_more: "さらに読み込む",
     ov_recent_sync_partial: "一部同期",
     ov_target_unmatched: "未一致 · マッピングを紐付け",

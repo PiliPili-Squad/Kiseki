@@ -97,9 +97,13 @@ export const zhTW: typeof zhCN = {
     pl_kill_start_desc:
         "啟動時依可執行檔名稱關閉全部同名播放器程序（改名後的播放器不會被清理）",
     pl_path: "播放器路徑",
-    pl_path_desc: "可選；留空使用系統 PATH 中的播放器",
+    pl_path_desc: "可選；填寫時優先啟動此路徑，留空則依上方播放器類型從系統 PATH 尋找",
     pl_browse: "瀏覽…",
     pl_path_error: "路徑不存在，請確認輸入",
+    pl_path_conflict:
+        "目前路徑對應 {detected}，與上方所選 {selected} 不一致；儲存後仍會優先啟動該路徑，請核對類型或清空路徑",
+    pl_path_unrecognized:
+        "未從檔名辨識出已知播放器；啟動時仍優先執行此路徑，並依目前所選 {selected} 傳遞參數",
     pl_progress_support:
         "進度上報：mpv / IINA 完整支援——播放中即時上報、退出寫回續播位置、標記已看並同步 Trakt / Bangumi、多集逐集追蹤。其他播放器僅在退出時寫回最終進度並同步，無播放中的即時上報；其中 VLC 支援整季連播，MPC 與 dandanplay 為單集，PotPlayer 的進度取得僅 Windows 可用",
     pl_playback: "播放與標記",
@@ -558,6 +562,7 @@ export const zhTW: typeof zhCN = {
     net_download_section: "下載與預載",
     ov_day_today: "今天",
     ov_day_yesterday: "昨天",
+    ov_day_unknown: "未知日期",
     ov_load_more: "載入更多",
     ov_recent_sync_partial: "部分同步",
     ov_target_unmatched: "未匹配條目 · 綁定對應",

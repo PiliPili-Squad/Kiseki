@@ -124,9 +124,14 @@ export const ko: typeof zhCN = {
     pl_kill_start: "시작 시 종료",
     pl_kill_start_desc: "시작할 때 기존 플레이어 프로세스를 종료합니다",
     pl_path: "플레이어 경로",
-    pl_path_desc: "선택 사항 — 비워 두면 시스템 PATH의 플레이어를 사용합니다",
+    pl_path_desc:
+        "선택 사항. 입력 시 이 경로를 우선 실행하며, 비워 두면 위에서 선택한 플레이어를 PATH에서 찾습니다",
     pl_browse: "찾아보기…",
     pl_path_error: "경로를 찾을 수 없습니다 — 입력을 확인하세요",
+    pl_path_conflict:
+        "이 경로는 {detected}에 해당하며 선택한 {selected}와 다릅니다. 실행 시 이 경로가 우선되므로 유형을 확인하거나 경로를 비워 주세요",
+    pl_path_unrecognized:
+        "파일 이름에서 알려진 플레이어를 인식할 수 없습니다. 이 경로를 우선 실행하며 {selected} 인수를 사용합니다",
     pl_progress_support:
         "진행률 보고: mpv / IINA는 완전히 지원됩니다 — 재생 중 실시간 업데이트, 종료 시 재생 위치 기록, 시청 완료 표시, Trakt / Bangumi 동기화, 에피소드별 추적이 가능합니다. 다른 플레이어는 종료 시 최종 위치만 기록하고 동기화하며 재생 중 실시간 보고는 없습니다. VLC는 시즌 전체를 연속 재생하고, MPC와 dandanplay는 단일 에피소드이며, PotPlayer의 위치 읽기는 Windows 전용입니다",
 
@@ -564,6 +569,7 @@ export const ko: typeof zhCN = {
     net_download_section: "Download & Preload",
     ov_day_today: "Today",
     ov_day_yesterday: "Yesterday",
+    ov_day_unknown: "알 수 없는 날짜",
     ov_load_more: "Load more",
     ov_recent_sync_partial: "Partial sync",
     ov_target_unmatched: "Unmatched · bind mapping",

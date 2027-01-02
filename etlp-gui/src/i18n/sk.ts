@@ -126,9 +126,13 @@ export const sk: typeof zhCN = {
     pl_kill_start_desc: "Ukončiť existujúce procesy prehrávača pri spustení",
     pl_path: "Cesta k prehrávaču",
     pl_path_desc:
-        "Voliteľné — nechajte prázdne na použitie prehrávača zo systémovej PATH",
+        "Voliteľné; ak je zadané, spustí túto cestu prednostne, inak vyhľadá zvolený prehrávač v PATH",
     pl_browse: "Prehľadávať…",
     pl_path_error: "Cesta sa nenašla — skontrolujte zadanie",
+    pl_path_conflict:
+        "Táto cesta smeruje na {detected}, čo sa líši od zvoleného {selected}; cesta má stále prednosť — skontrolujte typ alebo cestu vymažte",
+    pl_path_unrecognized:
+        "Názov súboru nebol rozpoznaný ako známy prehrávač; táto cesta sa spustí s argumentmi pre {selected}",
     pl_progress_support:
         "Hlásenie priebehu: mpv / IINA sú plne podporované — živé aktualizácie počas prehrávania, zápis pozície pokračovania pri ukončení, označenie ako pozreté, synchronizácia s Trakt / Bangumi a sledovanie podľa epizód. Ostatné prehrávače zapisujú iba konečnú pozíciu a synchronizujú pri ukončení, bez živého hlásenia počas prehrávania; VLC prehráva celú sériu súvisle, MPC a dandanplay sú pre jednu epizódu a spätné načítanie pozície v PotPlayer je iba pre Windows",
 
@@ -577,6 +581,7 @@ export const sk: typeof zhCN = {
     net_download_section: "Download & Preload",
     ov_day_today: "Today",
     ov_day_yesterday: "Yesterday",
+    ov_day_unknown: "Neznámy dátum",
     ov_load_more: "Load more",
     ov_recent_sync_partial: "Partial sync",
     ov_target_unmatched: "Unmatched · bind mapping",

@@ -1,18 +1,18 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../../i18n";
 import { useReportInterfaceBusy } from "../../hooks/useUiActivityReporter";
 import { ButtonRow, ChevronIcon, ConfirmModal, RestoreProgressModal } from "./rows";
 import {
-    delay,
     formatBytes,
     mapBackendError,
     mapRestoreError,
-    randomBetween,
     type BackupEntry,
     type RestoreProgressState,
 } from "./types";
+
+const RESTORE_MODAL_DELAY_MS = 150;
 
 // ── System ─────────────────────────────────────────────────────────────────────
 
@@ -38,6 +38,16 @@ function ConfigSection({
     const [importPath, setImportPath] = useState<string | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<BackupEntry | null>(null);
     const [confirmReset, setConfirmReset] = useState(false);
+    const restoreModalTimerRef = useRef<number | null>(null);
+
+    const clearRestoreModalTimer = useCallback(() => {
+        if (restoreModalTimerRef.current !== null) {
+            window.clearTimeout(restoreModalTimerRef.current);
+            restoreModalTimerRef.current = null;
+        }
+    }, []);
+
+    useEffect(() => clearRestoreModalTimer, [clearRestoreModalTimer]);
 
     const refreshBackups = useCallback(async () => {
         try {
@@ -116,44 +126,34 @@ function ConfigSection({
         }
     };
 
-    const runRestoreProgress = async (isCancelled: () => boolean) => {
-        let progress = 0;
-        setRestoreProgress({ status: "running", progress });
-
-        while (progress < 100) {
-            await delay(randomBetween(160, 360));
-            if (isCancelled()) return;
-            progress = Math.min(100, progress + randomBetween(4, 11));
-            setRestoreProgress({ status: "running", progress });
-        }
-
-        if (isCancelled()) return;
-        setRestoreProgress({ status: "waiting", progress: 100 });
-    };
-
     const doRestore = async (path: string) => {
         setBusy(true);
-        setRestoreProgress({ status: "running", progress: 0 });
-        let progressCancelled = false;
-        const restoreTask = invoke("restore_config", { path });
-        const progressTask = runRestoreProgress(() => progressCancelled);
+        let settled = false;
+        clearRestoreModalTimer();
+        restoreModalTimerRef.current = window.setTimeout(() => {
+            restoreModalTimerRef.current = null;
+            if (!settled) {
+                setRestoreProgress({ status: "waiting" });
+            }
+        }, RESTORE_MODAL_DELAY_MS);
 
         try {
-            await restoreTask;
-            await progressTask;
+            await invoke("restore_config", { path });
             await onConfigRestored();
+            settled = true;
+            clearRestoreModalTimer();
+            setRestoreProgress(null);
             addToast(t("cfg_restore_done"));
             await refreshBackups();
-            setRestoreProgress(null);
         } catch (e) {
-            progressCancelled = true;
+            settled = true;
+            clearRestoreModalTimer();
             setRestoreProgress({
                 status: "failed",
-                progress: 100,
                 error: mapRestoreError(e, t),
             });
-            void progressTask;
         } finally {
+            clearRestoreModalTimer();
             setBusy(false);
         }
     };

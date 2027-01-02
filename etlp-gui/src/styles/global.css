@@ -3827,6 +3827,16 @@ body.platform-macos .app.nav-console .sidebar {
     color: var(--err-text);
 }
 
+.path-warn-hint {
+    font-size: 11px;
+    color: var(--warn-fg);
+}
+
+.path-info-hint {
+    font-size: 11px;
+    color: var(--text-3);
+}
+
 /* Buttons */
 .btn {
     display: inline-flex;

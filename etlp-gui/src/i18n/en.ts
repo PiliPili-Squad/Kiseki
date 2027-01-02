@@ -96,9 +96,14 @@ export const en: typeof zhCN = {
     pl_kill_start_desc:
         "Kill all running player processes matching the executable name on startup (renamed binaries are not affected)",
     pl_path: "Player Path",
-    pl_path_desc: "Optional — leave empty to use the player from system PATH",
+    pl_path_desc:
+        "Optional; launches this path first when set, or looks up the selected player in PATH when blank",
     pl_browse: "Browse…",
     pl_path_error: "Path not found — please check the input",
+    pl_path_conflict:
+        "This path points to {detected}, which differs from the selected {selected}; this path still takes precedence on launch — verify the type or clear the path",
+    pl_path_unrecognized:
+        "Executable name not recognized as a known player; this path still launches first using {selected} arguments",
     pl_progress_support:
         "Progress reporting: mpv / IINA are fully supported — live updates while playing, resume position written back on exit, watched marking, Trakt / Bangumi sync and per-episode tracking. Other players only write the final position and sync on exit, with no live reporting during playback; VLC plays the whole season continuously, MPC and dandanplay are single-episode, and PotPlayer position read-back is Windows-only",
     pl_playback: "Playback & Marking",
@@ -612,6 +617,7 @@ export const en: typeof zhCN = {
     net_download_section: "Download & Preload",
     ov_day_today: "Today",
     ov_day_yesterday: "Yesterday",
+    ov_day_unknown: "Unknown date",
     ov_load_more: "Load more",
     ov_recent_sync_partial: "Partial sync",
     ov_target_unmatched: "Unmatched · bind mapping",

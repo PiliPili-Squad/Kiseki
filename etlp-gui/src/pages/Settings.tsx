@@ -72,26 +72,40 @@ export default function Settings({
     const [autostart, setAutostart] = useState(false);
     const loaded = useRef(false);
     const loadedRevRef = useRef<number | null>(null);
+    const lastLoadErrorToastRef = useRef<{ rev: number; message: string } | null>(null);
 
-    const loadConfig = useCallback(async () => {
-        try {
-            const [c, a] = await Promise.all([
-                invoke<ConfigDto>("get_config"),
-                invoke<boolean>("get_autostart"),
-            ]);
-            setCfg(c);
-            setLoadError(null);
-            setAutostart(a);
-            loaded.current = true;
-            loadedRevRef.current = configRev;
-        } catch (e) {
-            const message = mapBackendError(e, t);
-            setCfg(null);
-            loaded.current = false;
-            setLoadError(message);
-            addToast(message, true);
-        }
-    }, [addToast, configRev, t]);
+    const loadConfig = useCallback(
+        async (forceToast = false) => {
+            try {
+                const [c, a] = await Promise.all([
+                    invoke<ConfigDto>("get_config"),
+                    invoke<boolean>("get_autostart"),
+                ]);
+                setCfg(c);
+                setLoadError(null);
+                setAutostart(a);
+                loaded.current = true;
+                loadedRevRef.current = configRev;
+                lastLoadErrorToastRef.current = null;
+            } catch (e) {
+                const message = mapBackendError(e, t);
+                setCfg(null);
+                loaded.current = false;
+                setLoadError(message);
+                const prev = lastLoadErrorToastRef.current;
+                if (
+                    forceToast ||
+                    !prev ||
+                    prev.rev !== configRev ||
+                    prev.message !== message
+                ) {
+                    lastLoadErrorToastRef.current = { rev: configRev, message };
+                    addToast(message, true);
+                }
+            }
+        },
+        [addToast, configRev, t],
+    );
 
     // Re-read only the persisted config after a partially-applied save (e.g.
     // Trakt token cleanup failed after the field was already written).
@@ -116,7 +130,7 @@ export default function Settings({
         // between those sections reuses the cached copy. Reload only when
         // `configRev` bumps (external config writes) or a load failed.
         if (loaded.current && loadedRevRef.current === configRev) return;
-        const init = setTimeout(loadConfig, 0);
+        const init = setTimeout(() => void loadConfig(false), 0);
         return () => clearTimeout(init);
     }, [loadConfig, section, configRev]);
 
@@ -216,7 +230,12 @@ export default function Settings({
     // Keep the Config tab reachable even when the config file failed to parse:
     // open/edit/reset/restore are the recovery paths for a broken config.
     if (section === "config")
-        return <ConfigSection addToast={addToast} onConfigRestored={loadConfig} />;
+        return (
+            <ConfigSection
+                addToast={addToast}
+                onConfigRestored={() => loadConfig(true)}
+            />
+        );
 
     if (!cfg) {
         return (

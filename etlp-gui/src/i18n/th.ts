@@ -124,9 +124,14 @@ export const th: typeof zhCN = {
     pl_kill_start: "ปิดเมื่อเริ่ม",
     pl_kill_start_desc: "ปิดกระบวนการเครื่องเล่นที่มีอยู่เมื่อเริ่มต้น",
     pl_path: "พาธเครื่องเล่น",
-    pl_path_desc: "ไม่บังคับ — ปล่อยว่างเพื่อใช้เครื่องเล่นจาก PATH ของระบบ",
+    pl_path_desc:
+        "ไม่บังคับ หากระบุจะเปิดเส้นทางนี้ก่อน หากเว้นว่างจะค้นหาโปรแกรมเล่นที่เลือกจาก PATH",
     pl_browse: "เรียกดู…",
     pl_path_error: "ไม่พบพาธ — ตรวจสอบข้อมูลที่ป้อน",
+    pl_path_conflict:
+        "เส้นทางนี้ชี้ไปยัง {detected} ซึ่งต่างจาก {selected} ที่เลือกไว้ ระบบจะยังคงให้ความสำคัญกับเส้นทางนี้ก่อน กรุณาตรวจสอบประเภทหรือล้างเส้นทาง",
+    pl_path_unrecognized:
+        "ไม่รู้จักชื่อไฟล์ว่าเป็นโปรแกรมเล่นที่รองรับ ระบบจะเปิดเส้นทางนี้ก่อนโดยใช้พารามิเตอร์ของ {selected}",
     pl_progress_support:
         "การรายงานความคืบหน้า: mpv / IINA ได้รับการรองรับอย่างเต็มที่ — อัปเดตแบบเรียลไทม์ระหว่างการเล่น บันทึกตำแหน่งการดูต่อเมื่อออก ทำเครื่องหมายว่าดูแล้ว ซิงค์กับ Trakt / Bangumi และติดตามตามตอน โปรแกรมเล่นอื่นๆ บันทึกเฉพาะตำแหน่งสุดท้ายและซิงค์เมื่อออก โดยไม่มีการรายงานแบบเรียลไทม์ VLC เล่นทั้งซีซันต่อเนื่อง MPC และ dandanplay สำหรับตอนเดียว การอ่านตำแหน่งใน PotPlayer ทำงานเฉพาะบน Windows",
 
@@ -563,6 +568,7 @@ export const th: typeof zhCN = {
     net_download_section: "Download & Preload",
     ov_day_today: "Today",
     ov_day_yesterday: "Yesterday",
+    ov_day_unknown: "ไม่ทราบวันที่",
     ov_load_more: "Load more",
     ov_recent_sync_partial: "Partial sync",
     ov_target_unmatched: "Unmatched · bind mapping",

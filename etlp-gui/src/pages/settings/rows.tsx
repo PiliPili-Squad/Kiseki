@@ -22,6 +22,8 @@ import {
     resolveUnifiedProxyState,
 } from "../../proxyUrl";
 import {
+    detectPlayerFromPath,
+    normalizePlayerId,
     parseHostList,
     tagIndexAtPoint,
     TAG_ROW_PREVIEW,
@@ -102,25 +104,10 @@ export function RestoreProgressModal({
                 ) : (
                     <div className="restore-progress-body">
                         <span className="update-progress-label">
-                            {state.status === "waiting"
-                                ? t("cfg_restore_progress_waiting")
-                                : t("cfg_restore_progress_label", {
-                                      progress: Math.round(state.progress),
-                                  })}
+                            {t("cfg_restore_progress_waiting")}
                         </span>
-                        <div
-                            className={`update-progress-track${
-                                state.status === "waiting" ? " indeterminate" : ""
-                            }`}
-                        >
-                            <div
-                                className="update-progress-fill"
-                                style={
-                                    state.status === "running"
-                                        ? { width: `${state.progress}%` }
-                                        : undefined
-                                }
-                            />
+                        <div className="update-progress-track indeterminate">
+                            <div className="update-progress-fill" />
                         </div>
                     </div>
                 )}
@@ -1079,9 +1066,13 @@ export function TextareaRow({
 
 export function PlayerPathRow({
     value,
+    selectedPlayer,
+    playerLabels,
     onCommit,
 }: {
     value: string;
+    selectedPlayer?: string;
+    playerLabels?: Record<string, string>;
     onCommit: (v: string) => void;
 }) {
     const t = useI18n();
@@ -1093,6 +1084,18 @@ export function PlayerPathRow({
         setPrevPathValue(value);
         setLocal(value);
     }
+
+    const trimmedLocal = local.trim();
+    const detectedPlayer = trimmedLocal ? detectPlayerFromPath(trimmedLocal) : null;
+    const normalizedSelected = normalizePlayerId(selectedPlayer);
+    const hasPlayerConflict =
+        Boolean(trimmedLocal) &&
+        Boolean(normalizedSelected) &&
+        detectedPlayer !== null &&
+        detectedPlayer !== normalizedSelected;
+    const isUnrecognizedPlayer =
+        Boolean(trimmedLocal) && Boolean(normalizedSelected) && detectedPlayer === null;
+    const labelFor = (id: string) => playerLabels?.[id] ?? id;
 
     const validatePath = useCallback(async (p: string) => {
         if (!p.trim()) {
@@ -1162,6 +1165,29 @@ export function PlayerPathRow({
                     style={{ paddingLeft: 16, paddingBottom: 8 }}
                 >
                     {t("pl_path_error")}
+                </div>
+            )}
+            {hasPlayerConflict && detectedPlayer && (
+                <div
+                    className="path-warn-hint"
+                    role="status"
+                    style={{ paddingLeft: 16, paddingBottom: 8 }}
+                >
+                    {t("pl_path_conflict", {
+                        detected: labelFor(detectedPlayer),
+                        selected: labelFor(normalizedSelected),
+                    })}
+                </div>
+            )}
+            {isUnrecognizedPlayer && (
+                <div
+                    className="path-info-hint"
+                    role="status"
+                    style={{ paddingLeft: 16, paddingBottom: 8 }}
+                >
+                    {t("pl_path_unrecognized", {
+                        selected: labelFor(normalizedSelected),
+                    })}
                 </div>
             )}
         </div>

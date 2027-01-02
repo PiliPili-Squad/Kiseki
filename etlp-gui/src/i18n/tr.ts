@@ -126,9 +126,13 @@ export const tr: typeof zhCN = {
     pl_kill_start_desc: "Başlatmada mevcut oynatıcı işlemlerini sonlandır",
     pl_path: "Oynatıcı Yolu",
     pl_path_desc:
-        "İsteğe bağlı — sistem PATH'indeki oynatıcıyı kullanmak için boş bırakın",
+        "İsteğe bağlı; girildiğinde önce bu yol başlatılır, boş bırakılırsa seçili oynatıcı PATH içinde aranır",
     pl_browse: "Gözat…",
     pl_path_error: "Yol bulunamadı — girişi kontrol edin",
+    pl_path_conflict:
+        "Bu yol {detected} oynatıcısını gösteriyor ve seçili {selected} ile uyuşmuyor; başlatmada yine bu yol önceliklidir — türü kontrol edin veya yolu temizleyin",
+    pl_path_unrecognized:
+        "Dosya adı bilinen bir oynatıcı olarak tanınmadı; bu yol yine öncelikli olarak {selected} argümanlarıyla başlatılacak",
     pl_progress_support:
         "İlerleme raporlaması: mpv / IINA tam desteklenir — oynatma sırasında gerçek zamanlı güncellemeler, çıkışta devam pozisyonu kaydı, izlendi olarak işaretleme, Trakt / Bangumi ile senkronizasyon ve bölüm bazında takip. Diğer oynatıcılar yalnızca son pozisyonu kaydeder ve çıkışta senkronize eder, gerçek zamanlı raporlama yoktur; VLC tüm sezonu arka arkaya oynatır, MPC ve dandanplay tek bölüm içindir, PotPlayer'da pozisyon okuma yalnızca Windows'ta çalışır",
 
@@ -570,6 +574,7 @@ export const tr: typeof zhCN = {
     net_download_section: "Download & Preload",
     ov_day_today: "Today",
     ov_day_yesterday: "Yesterday",
+    ov_day_unknown: "Bilinmeyen tarih",
     ov_load_more: "Load more",
     ov_recent_sync_partial: "Partial sync",
     ov_target_unmatched: "Unmatched · bind mapping",

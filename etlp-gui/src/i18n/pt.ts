@@ -126,9 +126,14 @@ export const pt: typeof zhCN = {
     pl_kill_start: "Terminar ao arrancar",
     pl_kill_start_desc: "Terminar os processos do reprodutor existentes ao arrancar",
     pl_path: "Caminho do reprodutor",
-    pl_path_desc: "Opcional — deixe vazio para usar o reprodutor do PATH do sistema",
+    pl_path_desc:
+        "Opcional; quando definido, inicia este caminho primeiro; se vazio, busca o player selecionado no PATH",
     pl_browse: "Procurar…",
     pl_path_error: "Caminho não encontrado — verifique a entrada",
+    pl_path_conflict:
+        "Este caminho aponta para {detected}, diferente de {selected} selecionado; este caminho continua tendo prioridade — verifique o tipo ou limpe o caminho",
+    pl_path_unrecognized:
+        "Nome do executável não reconhecido; este caminho continuará sendo iniciado primeiro com argumentos de {selected}",
     pl_progress_support:
         "Relatório de progresso: mpv / IINA são totalmente suportados — atualizações em direto durante a reprodução, posição de retoma reescrita ao sair, marcação como visto, sincronização com Trakt / Bangumi e rastreio por episódio. Outros reprodutores apenas escrevem a posição final e sincronizam ao sair, sem relatório em direto durante a reprodução; o VLC reproduz toda a temporada de seguida, MPC e dandanplay são de episódio único, e a releitura de posição do PotPlayer é só para Windows",
 
@@ -582,6 +587,7 @@ export const pt: typeof zhCN = {
     net_download_section: "Download & Preload",
     ov_day_today: "Today",
     ov_day_yesterday: "Yesterday",
+    ov_day_unknown: "Data desconhecida",
     ov_load_more: "Load more",
     ov_recent_sync_partial: "Partial sync",
     ov_target_unmatched: "Unmatched · bind mapping",

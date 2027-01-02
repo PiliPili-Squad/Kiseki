@@ -124,9 +124,14 @@ export const he: typeof zhCN = {
     pl_kill_start: "סגור בהפעלה",
     pl_kill_start_desc: "סגור תהליכי נגן קיימים בעת הפעלה",
     pl_path: "נתיב הנגן",
-    pl_path_desc: "אופציונלי — השאר ריק לשימוש בנגן מה-PATH של המערכת",
+    pl_path_desc:
+        "אופציונלי; אם מוגדר, נתיב זה מופעל ראשון, ואם ריק מחפש את הנגן שנבחר ב-PATH",
     pl_browse: "עיין…",
     pl_path_error: "הנתיב לא נמצא — בדוק את הקלט",
+    pl_path_conflict:
+        "נתיב זה מצביע על {detected} השונה מ-{selected} שנבחר; לנתיב זה עדיין יש עדיפות בהפעלה — בדקו את הסוג או נקו את הנתיב",
+    pl_path_unrecognized:
+        "שם הקובץ לא זוהה כנגן מוכר; נתיב זה עדיין יופעל ראשון עם ארגומנטים של {selected}",
     pl_progress_support:
         "דיווח התקדמות: mpv / IINA נתמכים במלואם — עדכונים בזמן אמת במהלך הפעלה, שמירת מיקום המשך ביציאה, סימון כנצפה, סנכרון עם Trakt / Bangumi ומעקב לפי פרק. נגנים אחרים שומרים רק את המיקום הסופי ומסנכרנים ביציאה, ללא דיווח בזמן אמת; VLC מנגן עונה שלמה ברצף, MPC ו-dandanplay לפרק בודד, קריאת מיקום ב-PotPlayer עובדת רק ב-Windows",
 
@@ -556,6 +561,7 @@ export const he: typeof zhCN = {
     net_download_section: "Download & Preload",
     ov_day_today: "Today",
     ov_day_yesterday: "Yesterday",
+    ov_day_unknown: "תאריך לא ידוע",
     ov_load_more: "Load more",
     ov_recent_sync_partial: "Partial sync",
     ov_target_unmatched: "Unmatched · bind mapping",

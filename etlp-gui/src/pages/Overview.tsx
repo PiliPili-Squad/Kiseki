@@ -1895,7 +1895,9 @@ export default function Overview({
                     key,
                     year,
                     showYearDivider,
-                    label: relativeLabel ?? dateLabel,
+                    label: !validDate
+                        ? t("ov_day_unknown")
+                        : (relativeLabel ?? dateLabel),
                     metaPrefix,
                     records: [],
                 };

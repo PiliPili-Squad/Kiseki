@@ -127,9 +127,13 @@ export const uk: typeof zhCN = {
     pl_kill_start_desc: "Завершувати наявні процеси програвача під час запуску",
     pl_path: "Шлях до програвача",
     pl_path_desc:
-        "Необов'язково — залиште порожнім, щоб використати програвач із системного PATH",
+        "Необов’язково; якщо вказано, цей шлях запускається першим, інакше обраний плеєр шукається в PATH",
     pl_browse: "Огляд…",
     pl_path_error: "Шлях не знайдено — перевірте введене",
+    pl_path_conflict:
+        "Цей шлях вказує на {detected}, що відрізняється від обраного {selected}; пріоритет залишається за шляхом — перевірте тип або очистіть поле",
+    pl_path_unrecognized:
+        "Ім’я файлу не розпізнано як відомий плеєр; буде запущено цей шлях з аргументами {selected}",
     pl_progress_support:
         "Звіт про прогрес: mpv / IINA повністю підтримуються — оновлення в реальному часі під час відтворення, запис позиції відновлення при виході, позначення як переглянуте, синхронізація з Trakt / Bangumi та відстеження за епізодами. Інші програвачі записують лише кінцеву позицію та синхронізуються при виході, без звіту в реальному часі; VLC відтворює весь сезон поспіль, MPC і dandanplay — для одного епізоду, а зчитування позиції в PotPlayer працює лише на Windows",
 
@@ -577,6 +581,7 @@ export const uk: typeof zhCN = {
     net_download_section: "Download & Preload",
     ov_day_today: "Today",
     ov_day_yesterday: "Yesterday",
+    ov_day_unknown: "Невідома дата",
     ov_load_more: "Load more",
     ov_recent_sync_partial: "Partial sync",
     ov_target_unmatched: "Unmatched · bind mapping",

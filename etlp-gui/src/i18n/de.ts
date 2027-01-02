@@ -127,9 +127,13 @@ export const de: typeof zhCN = {
     pl_kill_start_desc: "Vorhandene Player-Prozesse beim Start beenden",
     pl_path: "Player-Pfad",
     pl_path_desc:
-        "Optional – leer lassen, um den Player aus dem System-PATH zu verwenden",
+        "Optional; startet diesen Pfad zuerst, oder sucht bei leerem Feld den oben gewählten Player im PATH",
     pl_browse: "Durchsuchen…",
     pl_path_error: "Pfad nicht gefunden – bitte Eingabe prüfen",
+    pl_path_conflict:
+        "Dieser Pfad verweist auf {detected}, weicht aber vom gewählten {selected} ab; der Pfad hat weiterhin Vorrang — Typ prüfen oder Pfad leeren",
+    pl_path_unrecognized:
+        "Dateiname keinem bekannten Player zugeordnet; dieser Pfad wird weiterhin zuerst mit {selected}-Parametern gestartet",
     pl_progress_support:
         "Fortschrittsmeldung: mpv / IINA werden vollständig unterstützt – Live-Aktualisierungen während der Wiedergabe, Zurückschreiben der Wiedergabeposition beim Beenden, Markieren als gesehen, Trakt-/Bangumi-Synchronisierung und Episodenverfolgung. Andere Player schreiben nur die finale Position und synchronisieren beim Beenden, ohne Live-Meldung während der Wiedergabe; VLC spielt die ganze Staffel durchgehend ab, MPC und dandanplay sind auf eine Episode beschränkt, und das Zurücklesen der Position bei PotPlayer funktioniert nur unter Windows",
 
@@ -583,6 +587,7 @@ export const de: typeof zhCN = {
     net_download_section: "Download & Preload",
     ov_day_today: "Today",
     ov_day_yesterday: "Yesterday",
+    ov_day_unknown: "Unbekanntes Datum",
     ov_load_more: "Load more",
     ov_recent_sync_partial: "Partial sync",
     ov_target_unmatched: "Unmatched · bind mapping",

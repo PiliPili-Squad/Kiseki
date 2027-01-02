@@ -125,9 +125,14 @@ export const sr: typeof zhCN = {
     pl_kill_start: "Заустави при покретању",
     pl_kill_start_desc: "Заустави постојеће процесе плејера при покретању",
     pl_path: "Путања плејера",
-    pl_path_desc: "Опционално — оставите празно за употребу плејера из системског PATH",
+    pl_path_desc:
+        "Опционо; ако је унето, ова путања има предност при покретању, иначе се изабрани плејер тражи у PATH-у",
     pl_browse: "Прегледај…",
     pl_path_error: "Путања није пронађена — проверите унос",
+    pl_path_conflict:
+        "Ова путања одговара плејеру {detected}, што се разликује од изабраног {selected}; путања и даље има предност — проверите тип или обришите путању",
+    pl_path_unrecognized:
+        "Име фајла није препознато као познат плејер; ова путања ће се покренути са аргументима за {selected}",
     pl_progress_support:
         "Извештавање о напретку: mpv / IINA су потпуно подржани — ажурирања у реалном времену током репродукције, бележење позиције за наставак при изласку, означавање као одгледано, синхронизација са Trakt / Bangumi и праћење по епизодама. Остали плејери бележе само финалну позицију и синхронизују при изласку, без извештавања у реалном времену; VLC репродукује цео сезон, MPC и dandanplay — за једну епизоду, а читање позиције у PotPlayer-у ради само на Windows-у",
 
@@ -570,6 +575,7 @@ export const sr: typeof zhCN = {
     net_download_section: "Download & Preload",
     ov_day_today: "Today",
     ov_day_yesterday: "Yesterday",
+    ov_day_unknown: "Непознат датум",
     ov_load_more: "Load more",
     ov_recent_sync_partial: "Partial sync",
     ov_target_unmatched: "Unmatched · bind mapping",

@@ -125,9 +125,14 @@ export const id: typeof zhCN = {
     pl_kill_start: "Tutup Saat Startup",
     pl_kill_start_desc: "Tutup proses pemutar yang ada saat startup",
     pl_path: "Path Pemutar",
-    pl_path_desc: "Opsional — biarkan kosong untuk menggunakan pemutar dari PATH sistem",
+    pl_path_desc:
+        "Opsional; jika diisi jalur ini dijalankan lebih dulu, jika kosong mencari pemutar terpilih di PATH",
     pl_browse: "Telusuri…",
     pl_path_error: "Path tidak ditemukan — periksa input",
+    pl_path_conflict:
+        "Jalur ini mengarah ke {detected}, berbeda dari {selected} yang dipilih; jalur ini tetap diprioritaskan saat dijalankan — periksa tipe atau kosongkan jalur",
+    pl_path_unrecognized:
+        "Nama file tidak dikenali sebagai pemutar umum; jalur ini tetap dijalankan lebih dulu menggunakan argumen {selected}",
     pl_progress_support:
         "Pelaporan kemajuan: mpv / IINA didukung penuh — pembaruan real-time selama pemutaran, simpan posisi lanjut saat keluar, tandai sebagai ditonton, sinkronisasi dengan Trakt / Bangumi, dan pelacakan per episode. Pemutar lain hanya menyimpan posisi akhir dan menyinkronkan saat keluar, tanpa pelaporan real-time; VLC memutar seluruh musim secara berurutan, MPC dan dandanplay untuk satu episode, pembacaan posisi di PotPlayer hanya berfungsi di Windows",
 
@@ -574,6 +579,7 @@ export const id: typeof zhCN = {
     net_download_section: "Download & Preload",
     ov_day_today: "Today",
     ov_day_yesterday: "Yesterday",
+    ov_day_unknown: "Tanggal tidak diketahui",
     ov_load_more: "Load more",
     ov_recent_sync_partial: "Partial sync",
     ov_target_unmatched: "Unmatched · bind mapping",
