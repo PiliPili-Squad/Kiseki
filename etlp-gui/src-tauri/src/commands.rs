@@ -824,8 +824,7 @@ pub struct GuiState {
     /// Reusable channel sender attached to each newly created `AppState`.
     pub sync_notify_tx: Mutex<Option<etlp_server::SyncNotifySender>>,
     /// Reusable playback-failure channel sender, attached to each AppState.
-    pub playback_notify_tx:
-        Mutex<Option<etlp_server::PlaybackNotifySender>>,
+    pub playback_notify_tx: Mutex<Option<etlp_server::PlaybackNotifySender>>,
     /// Session-scoped recent playback failures (newest first, bounded).
     pub(crate) playback_errors: Arc<Mutex<VecDeque<PlaybackErrorRecord>>>,
     pub playback_error_seq: AtomicU64,
@@ -1238,9 +1237,7 @@ pub fn get_recent_playback_errors(
     state
         .playback_errors
         .lock()
-        .map(|errors| {
-            errors.iter().map(|record| record.dto.clone()).collect()
-        })
+        .map(|errors| errors.iter().map(|record| record.dto.clone()).collect())
         .unwrap_or_default()
 }
 
@@ -1370,7 +1367,11 @@ impl From<&Config> for ConfigDto {
             proxy_enabled: c.dev.proxy_enabled,
             redirect_check_host: c.dev.redirect_check_host.clone(),
             allowed_hosts: c.dev.allowed_hosts.clone(),
-            http_server_token: c.dev.http_server_token.clone().unwrap_or_default(),
+            http_server_token: c
+                .dev
+                .http_server_token
+                .clone()
+                .unwrap_or_default(),
             skip_certificate_verify: c.dev.skip_certificate_verify,
             log_level: c.dev.log_level.clone(),
             log_max_size_mb: c.dev.log_max_size_mb,
@@ -1858,7 +1859,18 @@ fn needs_server_reload(section: &str, key: &str) -> bool {
                 | "proxy_enabled"
                 | "skip_certificate_verify"
                 | "user_agent"
-        ) | ("gui", "speed_limit_mb")
+        ) | ("gui", "speed_limit_mb" | "server_cache_path")
+    )
+}
+
+/// Config fields that affect live log masking (either toggling masking itself
+/// or updating one of the secret/username strings registered with `Masker`).
+fn should_refresh_log_masker(section: &str, key: &str) -> bool {
+    matches!(
+        (section, key),
+        ("dev", "mix_log" | "http_server_token")
+            | ("bangumi", "username")
+            | ("trakt", "user_name")
     )
 }
 
@@ -2325,9 +2337,7 @@ pub async fn update_config_field(
             {
                 apply_log_rotation(&state, config);
             }
-            if ((section == "dev" && key == "mix_log")
-                || (section == "bangumi" && key == "username")
-                || (section == "trakt" && key == "user_name"))
+            if should_refresh_log_masker(&section, &key)
                 && let Ok(new_config) = &post_config
                 && let Ok(guard) = state.log_handle.lock()
                 && let Some(handle) = guard.as_ref()
@@ -4086,10 +4096,7 @@ pub async fn get_trakt_account_status(
     let has_effective_client_id = config.trakt.effective_client_id().is_some();
 
     let status = trakt_status_for_config(&config);
-    let authorized = matches!(
-        status.as_str(),
-        "connected" | "refresh_pending"
-    );
+    let authorized = matches!(status.as_str(), "connected" | "refresh_pending");
 
     let pending_auth = active_trakt_pending_auth_at(&state, now_epoch_ms());
 
@@ -9050,7 +9057,7 @@ mod tests {
         effective_update_channel, is_listen_port_field, listen_port_changed,
         needs_server_reload, platform_asset_filename, read_lines_before,
         release_asset_url, resolve_nightly_update, resolve_stable_update,
-        scan_system_fonts, version_gt,
+        scan_system_fonts, should_refresh_log_masker, version_gt,
     };
     use std::io::Write as _;
     use std::sync::Arc;
@@ -9087,6 +9094,7 @@ mod tests {
             ("dev", "skip_certificate_verify"),
             ("dev", "user_agent"),
             ("gui", "speed_limit_mb"),
+            ("gui", "server_cache_path"),
         ] {
             assert!(
                 needs_server_reload(sec, key),
@@ -9095,6 +9103,23 @@ mod tests {
         }
         assert!(!needs_server_reload("emby", "fullscreen"));
         assert!(!needs_server_reload("dev", "log_level"));
+    }
+
+    #[test]
+    fn log_masker_refresh_covers_toggle_users_and_media_token() {
+        for (sec, key) in [
+            ("dev", "mix_log"),
+            ("dev", "http_server_token"),
+            ("bangumi", "username"),
+            ("trakt", "user_name"),
+        ] {
+            assert!(
+                should_refresh_log_masker(sec, key),
+                "expected {sec}.{key} to refresh live log masker"
+            );
+        }
+        assert!(!should_refresh_log_masker("dev", "log_level"));
+        assert!(!should_refresh_log_masker("emby", "player"));
     }
 
     #[test]

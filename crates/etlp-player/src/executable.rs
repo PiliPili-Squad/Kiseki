@@ -180,38 +180,56 @@ fn preview_launch_with_path(
 }
 
 /// Whether `path` names an existing program file, also probing Windows
-/// `PATHEXT` extensions when the extension was omitted.
+/// `PATHEXT` extensions when `path` does not already carry an executable
+/// extension (so dotted names like `mpv.net` still resolve `mpv.net.exe`).
 fn program_exists(path: &Path) -> bool {
     if path.is_file() {
         return true;
     }
-    if cfg!(windows) && path.extension().is_none() {
-        return pathext_candidates(path).iter().any(|p| p.is_file());
+    #[cfg(windows)]
+    {
+        if !has_pathext_extension(path) {
+            return pathext_candidates(path).iter().any(|p| p.is_file());
+        }
     }
     false
 }
 
-/// Windows `PATHEXT` variants of an extension-less program path.
+/// Configured Windows `PATHEXT` entries (lowercased with leading dot).
 #[cfg(windows)]
-fn pathext_candidates(path: &Path) -> Vec<std::path::PathBuf> {
+fn pathext_entries() -> Vec<String> {
     let pathext = std::env::var("PATHEXT")
         .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_owned());
     pathext
         .split(';')
         .map(str::trim)
         .filter(|ext| !ext.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether `path` already ends with one of the configured `PATHEXT` suffixes.
+#[cfg(windows)]
+fn has_pathext_extension(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    pathext_entries().iter().any(|candidate| {
+        candidate.trim_start_matches('.').eq_ignore_ascii_case(ext)
+    })
+}
+
+/// Windows `PATHEXT` variants of a program path.
+#[cfg(windows)]
+fn pathext_candidates(path: &Path) -> Vec<std::path::PathBuf> {
+    pathext_entries()
+        .into_iter()
         .map(|ext| {
             let mut candidate = path.as_os_str().to_owned();
             candidate.push(ext);
             std::path::PathBuf::from(candidate)
         })
         .collect()
-}
-
-#[cfg(not(windows))]
-fn pathext_candidates(path: &Path) -> Vec<std::path::PathBuf> {
-    let _ = path;
-    Vec::new()
 }
 
 /// Whether a bare program name resolves to an existing file in `path_env`.
@@ -325,6 +343,35 @@ mod tests {
                 "mpv",
                 Some(std::ffi::OsString::from("/definitely/not/here"))
             ),
+            LaunchPreview::Missing
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn preview_windows_dotted_name_uses_pathext() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let exe = dir.path().join("mpv.net.exe");
+        std::fs::write(&exe, b"").expect("write");
+
+        // Bare dotted name resolved via PATH.
+        assert_eq!(
+            preview_launch_with_path(
+                "mpv.net",
+                Some(dir.path().as_os_str().to_owned())
+            ),
+            LaunchPreview::Launchable
+        );
+        // Full path omitting `.exe` on a dotted filename.
+        let without_ext = dir.path().join("mpv.net");
+        assert_eq!(
+            preview_launch_with_path(&without_ext.display().to_string(), None),
+            LaunchPreview::Launchable
+        );
+        // Explicit `.exe` that does not exist stays missing.
+        let missing = dir.path().join("mpv.net.missing.exe");
+        assert_eq!(
+            preview_launch_with_path(&missing.display().to_string(), None),
             LaunchPreview::Missing
         );
     }

@@ -26,7 +26,9 @@ fn write_config_str(path: &Path, content: &str) -> Result<(), String> {
 /// resolved here and handed over explicitly. Falling back to the link itself
 /// would make the elevated `Copy-Item` replace the symlink with a regular
 /// file, so a link that cannot be resolved is reported instead.
-pub(crate) fn elevated_target(path: &Path) -> Result<std::path::PathBuf, String> {
+pub(crate) fn elevated_target(
+    path: &Path,
+) -> Result<std::path::PathBuf, String> {
     if !is_symlink(path) {
         return Ok(path.to_path_buf());
     }

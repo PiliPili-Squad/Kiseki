@@ -19,6 +19,12 @@ import {
     type PlaybackErrorDto,
     type TraktStatus,
 } from "./settings/types";
+import {
+    PLAYBACK_ERROR_LIMIT,
+    acknowledgePlaybackErrors,
+    countUnreadPlaybackErrors,
+    mergePlaybackErrors,
+} from "./playbackErrors";
 import { useWindowActivity } from "../hooks/useWindowActivity";
 import { useServerUptimeOrNull } from "../hooks/useServerUptime";
 import { prefersReducedMotion } from "../display";
@@ -123,15 +129,13 @@ interface SyncConfigFlags {
 
 // ── Recent playback errors (session-scoped; backend keeps the bounded list) ──
 
-/** Upper bound mirrored from the backend so the drawer can never grow unbounded. */
-const PLAYBACK_ERROR_LIMIT = 50;
-
 /**
- * Error ids acknowledged in this app session. Module-scoped so remounting
- * Overview (e.g. leaving and returning to the tab) does not resurrect a badge
- * for failures the user already looked at.
+ * Error ids the user has explicitly acknowledged in this app session (by
+ * opening or clearing the drawer, or while the drawer was already open).
+ * Module-scoped so remounting Overview neither resurrects acknowledged badges
+ * nor drops unacknowledged ones.
  */
-const SEEN_PLAYBACK_ERRORS = new Set<number>();
+const ACKNOWLEDGED_PLAYBACK_ERRORS = new Set<number>();
 
 /** Localized playback failure reasons keyed by backend error code. */
 const PLAYBACK_ERROR_REASONS: Record<string, I18nKey> = {
@@ -678,9 +682,13 @@ export default function Overview({
     const [confirmClearSyncs, setConfirmClearSyncs] = useState(false);
     const [playbackErrors, setPlaybackErrors] = useState<PlaybackErrorDto[]>([]);
     const [playbackErrorsOpen, setPlaybackErrorsOpen] = useState(false);
-    const [playbackErrorsUnread, setPlaybackErrorsUnread] = useState(0);
     const playbackErrorsRef = useRef<PlaybackErrorDto[]>([]);
     const playbackErrorsOpenRef = useRef(false);
+    const playbackErrorsUnread = countUnreadPlaybackErrors(
+        playbackErrors,
+        ACKNOWLEDGED_PLAYBACK_ERRORS,
+        playbackErrorsOpen,
+    );
     const syncsEpochRef = useRef(0);
     const syncsInFlightRef = useRef<Promise<"ok" | "empty" | "error" | "stale"> | null>(
         null,
@@ -735,36 +743,12 @@ export default function Overview({
         let cancelled = false;
         let unlisten: (() => void) | undefined;
         const apply = (incoming: PlaybackErrorDto[]) => {
-            setPlaybackErrors((prev) => {
-                // Same session/item failures replace the previous row instead
-                // of flooding the bounded list.
-                const kept = prev.filter(
-                    (e) =>
-                        !incoming.some(
-                            (rec) =>
-                                e.id === rec.id ||
-                                (e.dedupe_key.length > 0 &&
-                                    e.dedupe_key === rec.dedupe_key) ||
-                                (e.dedupe_key.length === 0 &&
-                                    rec.dedupe_key.length === 0 &&
-                                    e.item_title === rec.item_title &&
-                                    e.episode === rec.episode),
-                        ),
-                );
-                const merged = [...incoming, ...kept].sort(
-                    (a, b) => b.timestamp_ms - a.timestamp_ms,
-                );
-                return merged.slice(0, PLAYBACK_ERROR_LIMIT);
-            });
-            const fresh = incoming.filter((rec) => !SEEN_PLAYBACK_ERRORS.has(rec.id));
-            if (fresh.length === 0) return;
-            // Mark ids as seen even while the drawer is closed; otherwise a
-            // failure delivered by the live event and then again by the
-            // snapshot would be counted twice.
-            for (const rec of fresh) SEEN_PLAYBACK_ERRORS.add(rec.id);
-            if (!playbackErrorsOpenRef.current) {
-                setPlaybackErrorsUnread((count) => count + fresh.length);
+            if (playbackErrorsOpenRef.current) {
+                acknowledgePlaybackErrors(incoming, ACKNOWLEDGED_PLAYBACK_ERRORS);
             }
+            setPlaybackErrors((prev) =>
+                mergePlaybackErrors(prev, incoming, PLAYBACK_ERROR_LIMIT),
+            );
         };
         const fetchStored = () => {
             void invoke<PlaybackErrorDto[]>("get_recent_playback_errors")
@@ -804,9 +788,11 @@ export default function Overview({
     const handleClearPlaybackErrors = useCallback(async () => {
         try {
             await invoke("clear_recent_playback_errors");
-            for (const rec of playbackErrorsRef.current) SEEN_PLAYBACK_ERRORS.add(rec.id);
+            acknowledgePlaybackErrors(
+                playbackErrorsRef.current,
+                ACKNOWLEDGED_PLAYBACK_ERRORS,
+            );
             setPlaybackErrors([]);
-            setPlaybackErrorsUnread(0);
             setPlaybackErrorsOpen(false);
             addToast(t("ov_pb_errors_cleared"));
         } catch (e) {
@@ -3419,12 +3405,12 @@ export default function Overview({
                             const next = !playbackErrorsOpen;
                             // Opening the drawer acknowledges the failures: the
                             // unread badge only counts records the user has not
-                            // seen yet, and staying open keeps it at zero.
+                            // opened yet, and staying open keeps it at zero.
                             if (next) {
-                                for (const rec of playbackErrorsRef.current) {
-                                    SEEN_PLAYBACK_ERRORS.add(rec.id);
-                                }
-                                setPlaybackErrorsUnread(0);
+                                acknowledgePlaybackErrors(
+                                    playbackErrors,
+                                    ACKNOWLEDGED_PLAYBACK_ERRORS,
+                                );
                             }
                             setPlaybackErrorsOpen(next);
                         }}

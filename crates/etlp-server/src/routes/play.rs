@@ -4,7 +4,8 @@
 //! entry points called by the Tampermonkey userscript. Both respond with
 //! HTTP 200 immediately and then drive the full play chain in a spawned task.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::extract::State;
@@ -346,6 +347,17 @@ pub(crate) fn emit_playback_failure_with_key(
     );
     failure.dedupe_key = dedupe_key.into();
     state.emit_playback_failure(failure);
+}
+
+/// Whether an early exit observed during background playlist fetching should be
+/// surfaced as a `player_exited` failure. Once the player has rendered its
+/// first frame (or moved to another playlist item), closing it is a normal user
+/// exit rather than a launch failure.
+fn should_report_early_exit(
+    player_exited_early: bool,
+    playback_ready: bool,
+) -> bool {
+    player_exited_early && !playback_ready
 }
 
 /// Map a spawn error message to a stable failure code.
@@ -870,8 +882,10 @@ async fn run_player_chain(
     // so its first non-null read marks playback-ready. Once the initial file is
     // open, clear `options/start` and `start` so subsequent playlist entries
     // begin from 0 without losing the initial CLI `--start` seek.
+    let playback_ready = Arc::new(AtomicBool::new(false));
     if let PlayerHandle::Mpv(ref h) = mgr.handle {
         let client = h.client.clone();
+        let ready_flag = Arc::clone(&playback_ready);
         let sid = session_id;
         let spawn_ms = metrics.player_spawn_ms;
         let chain_start_for_task = chain_start;
@@ -910,6 +924,7 @@ async fn run_player_chain(
                         session_id = sid,
                         "playback_started: playlist switched before initial frame; clearing start props"
                     );
+                    ready_flag.store(true, Ordering::Release);
                     clear_mpv_start_props(&client, clear_osd_msg).await;
                     break;
                 }
@@ -917,6 +932,7 @@ async fn run_player_chain(
                 {
                     // First non-null position → media loaded and ready.
                     Ok(Some(ref v)) if !v.is_null() => {
+                        ready_flag.store(true, Ordering::Release);
                         let url_to_ready_ms = spawn_done.elapsed().as_millis();
                         let click_to_play_ms =
                             chain_start_for_task.elapsed().as_millis();
@@ -1034,7 +1050,10 @@ async fn run_player_chain(
     } else {
         vec![data.clone()]
     };
-    if player_exited_early {
+    if should_report_early_exit(
+        player_exited_early,
+        playback_ready.load(Ordering::Acquire),
+    ) {
         // mpv exited before the first frame: the request was already answered
         // 200, so surface it through the host failure channel.
         emit_playback_failure(
@@ -6612,6 +6631,14 @@ mod tests {
     use crate::state::test_helpers::{
         set_player_path_on_disk, test_state, use_local_test_player,
     };
+
+    #[test]
+    fn early_exit_only_reports_before_playback_ready() {
+        assert!(super::should_report_early_exit(true, false));
+        assert!(!super::should_report_early_exit(true, true));
+        assert!(!super::should_report_early_exit(false, false));
+        assert!(!super::should_report_early_exit(false, true));
+    }
 
     #[test]
     fn launch_failure_code_maps_endpoint_and_owner_errors() {

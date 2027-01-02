@@ -63,23 +63,43 @@ pub fn open_media_file(
     }
 }
 
-/// Replace a `token=` query value in a URL for logging. Local paths are
-/// returned unchanged.
+/// Replace every `token=` query parameter value in a URL for logging. Local
+/// paths and non-query occurrences (such as a path segment or `foo_token=`)
+/// are left untouched so an earlier substring can never shield the real token.
 fn redact_url_token(value: &str) -> String {
     if !(value.starts_with("http://") || value.starts_with("https://")) {
         return value.to_owned();
     }
-    let Some(start) = value.find("token=") else {
+    let Some((before_q, rest)) = value.split_once('?') else {
         return value.to_owned();
     };
-    let value_start = start + "token=".len();
-    let end = value[value_start..]
-        .find(['&', '#'])
-        .map(|offset| value_start + offset)
-        .unwrap_or(value.len());
-    let mut out = value.to_owned();
-    out.replace_range(value_start..end, "_redacted_");
-    out
+    let (query, fragment) = match rest.split_once('#') {
+        Some((q, frag)) => (q, Some(frag)),
+        None => (rest, None),
+    };
+    let mut changed = false;
+    let mut out = String::with_capacity(value.len());
+    out.push_str(before_q);
+    out.push('?');
+    for (idx, pair) in query.split('&').enumerate() {
+        if idx > 0 {
+            out.push('&');
+        }
+        if let Some((key, _val)) = pair.split_once('=')
+            && key.eq_ignore_ascii_case("token")
+        {
+            out.push_str(key);
+            out.push_str("=_redacted_");
+            changed = true;
+        } else {
+            out.push_str(pair);
+        }
+    }
+    if let Some(frag) = fragment {
+        out.push('#');
+        out.push_str(frag);
+    }
+    if changed { out } else { value.to_owned() }
 }
 
 /// Open `url` in the platform's default web browser.
@@ -195,6 +215,21 @@ mod tests {
         assert_eq!(
             redact_url_token("D:\\media\\token=keep.mkv"),
             "D:\\media\\token=keep.mkv"
+        );
+        // Earlier `token=` substrings in path or another param name must not
+        // prevent masking the real `token` query parameter.
+        assert_eq!(
+            redact_url_token(
+                "http://nas:58000/token=dir/send_media_file?foo_token=keep&token=secret#frag"
+            ),
+            "http://nas:58000/token=dir/send_media_file?foo_token=keep&token=_redacted_#frag"
+        );
+        // Multiple token query params are all redacted.
+        assert_eq!(
+            redact_url_token(
+                "https://nas:58000/send_media_file?token=s1&file_path=a.mkv&Token=s2"
+            ),
+            "https://nas:58000/send_media_file?token=_redacted_&file_path=a.mkv&Token=_redacted_"
         );
     }
 

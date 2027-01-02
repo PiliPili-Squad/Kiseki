@@ -9,8 +9,7 @@ pub mod webview_memory;
 use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{
-    Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize,
-    WindowEvent,
+    Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WindowEvent,
 };
 use tauri_plugin_autostart::MacosLauncher;
 
@@ -2597,9 +2596,10 @@ pub fn run() {
             });
 
             // ── Playback failure notification & Overview history consumer ─────
-            let (playback_tx, mut playback_rx) = tokio::sync::mpsc::unbounded_channel::<
-                etlp_server::PlaybackFailure,
-            >();
+            let (playback_tx, mut playback_rx) =
+                tokio::sync::mpsc::unbounded_channel::<
+                    etlp_server::PlaybackFailure,
+                >();
             {
                 let state = app.state::<GuiState>();
                 if let Ok(mut slot) = state.playback_notify_tx.lock() {
@@ -2610,20 +2610,17 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 while let Some(failure) = playback_rx.recv().await {
                     let gui_state = playback_app.state::<GuiState>();
-                    let dto =
-                        commands::push_playback_error(gui_state.inner(), failure);
+                    let dto = commands::push_playback_error(
+                        gui_state.inner(),
+                        failure,
+                    );
                     if let Err(e) = playback_app.emit("playback-failed", &dto) {
                         tracing::debug!(error = %e, "emit playback-failed");
                     }
                     let (title, body) = playback_notification_text(&dto);
                     let app_handle = playback_app.clone();
                     drop(tauri::async_runtime::spawn_blocking(move || {
-                        notify_with_mode(
-                            &app_handle,
-                            &title,
-                            &body,
-                            etlp_config::SyncNotifyMode::FailureOnly,
-                        );
+                        notify(&app_handle, &title, &body);
                     }));
                 }
             });

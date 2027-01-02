@@ -495,31 +495,37 @@ pub async fn play_media_file(
         );
     }
 
-    let (configured_player, path_pairs, server_side_href, http_server_token) =
-        match state.config.read() {
-            Ok(cfg) => {
-                let player = cfg
-                    .dev
-                    .player_path
-                    .clone()
-                    .filter(|p| !p.trim().is_empty())
-                    .unwrap_or_else(|| cfg.emby.player.clone());
-                (
-                    player,
-                    cfg.path_translation_pairs(),
-                    cfg.dev.server_side_href.clone(),
-                    cfg.dev.http_server_token.clone().unwrap_or_default(),
-                )
-            }
-            Err(e) => {
-                tracing::warn!("play_media_file: config lock poisoned: {e}");
-                return playback_error_response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "config_unavailable",
-                    "configuration is unavailable",
-                );
-            }
-        };
+    let (
+        configured_player,
+        emby_player,
+        path_pairs,
+        server_side_href,
+        http_server_token,
+    ) = match state.config.read() {
+        Ok(cfg) => {
+            let player = cfg
+                .dev
+                .player_path
+                .clone()
+                .filter(|p| !p.trim().is_empty())
+                .unwrap_or_else(|| cfg.emby.player.clone());
+            (
+                player,
+                cfg.emby.player.clone(),
+                cfg.path_translation_pairs(),
+                cfg.dev.server_side_href.clone(),
+                cfg.dev.http_server_token.clone().unwrap_or_default(),
+            )
+        }
+        Err(e) => {
+            tracing::warn!("play_media_file: config lock poisoned: {e}");
+            return playback_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "config_unavailable",
+                "configuration is unavailable",
+            );
+        }
+    };
 
     let translated =
         etlp_media_server::translate_path(trimmed_file, &path_pairs);
@@ -542,7 +548,7 @@ pub async fn play_media_file(
 
     let resolved_player =
         etlp_player::resolve_player_executable(configured_player.trim());
-    let player_kind = detect_player_kind(&resolved_player, &configured_player);
+    let player_kind = detect_player_kind(&resolved_player, &emby_player);
     // DandanPlay is launched through a `ddplay:` URI / its own launcher, so a
     // non-runnable configured exe must not reject playback. Every other kind
     // needs an executable we can actually spawn.
@@ -1121,6 +1127,22 @@ mod tests {
             body.pointer("/error/code").and_then(|v| v.as_str()),
             Some("player_missing")
         );
+    }
+
+    #[tokio::test]
+    async fn play_media_file_falls_back_to_emby_player_kind_for_dandanplay() {
+        let (state, _dir) = test_state();
+        {
+            let mut cfg = state.config.write().unwrap();
+            cfg.emby.player = "dandanplay".to_owned();
+            cfg.dev.player_path = Some("/no/such/custom-launcher".to_owned());
+        }
+        let (status, _body) = play_media_file_call(
+            state,
+            serde_json::json!({"file_path": "/tmp/test.mkv"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
     }
 
     #[tokio::test]
