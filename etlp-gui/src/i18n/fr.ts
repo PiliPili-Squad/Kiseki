@@ -26,6 +26,7 @@ export const fr: typeof zhCN = {
     ov_pb_errors_clear_failed: "Failed to clear playback errors",
     ov_pb_errors_close: "Close",
     ov_pb_episode: "Episode {episode}",
+    ov_pb_episode_unknown: "Episode unknown",
     pb_reason_player_missing: "Player executable not found",
     pb_reason_player_init_failed: "Player initialization failed",
     pb_reason_playback_parse_failed:
