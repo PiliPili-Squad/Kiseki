@@ -8,11 +8,10 @@ use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
 use axum::http::header::HOST;
 use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
-use tower_http::trace::{
-    DefaultMakeSpan, DefaultOnFailure, DefaultOnResponse, TraceLayer,
-};
+use serde_json::json;
+use tower_http::trace::{DefaultOnFailure, DefaultOnResponse, TraceLayer};
 use tracing::Level;
 
 use crate::routes::download::{action_route, dl_route, gui_route, pl_route};
@@ -96,11 +95,23 @@ pub fn build_router_for_bind(state: SharedState, bind_ip: IpAddr) -> Router {
         .layer(DefaultBodyLimit::max(32 * 1024 * 1024))
         // Log every request/response at INFO so 422 rejections and routing
         // mismatches are visible even when the handler itself is never called.
+        // Redact `token=` query values before formatting the span so
+        // `http_server_token` never leaks even when `dev.mix_log = false`.
         // Note: NormalizePathLayer is applied in main.rs, wrapping this Router
         // as the outermost service so it runs before routing decisions are made.
         .layer(
             TraceLayer::new_for_http()
-                .make_span_with(DefaultMakeSpan::new().level(Level::INFO))
+                .make_span_with(|request: &Request| {
+                    let uri = crate::platform::redact_uri_token(
+                        &request.uri().to_string(),
+                    );
+                    tracing::info_span!(
+                        "request",
+                        method = %request.method(),
+                        uri = %uri,
+                        version = ?request.version(),
+                    )
+                })
                 .on_response(DefaultOnResponse::new().level(Level::INFO))
                 .on_failure(DefaultOnFailure::new().level(Level::ERROR)),
         )
@@ -133,6 +144,11 @@ async fn validate_host(
         .read()
         .ok()
         .map(|cfg| {
+            if cfg.dev.allowed_hosts.is_empty()
+                && cfg.dev.server_side_href.is_none()
+            {
+                return Vec::new();
+            }
             let mut hosts: Vec<String> = cfg
                 .dev
                 .allowed_hosts
@@ -156,7 +172,16 @@ async fn validate_host(
             is_allowed_host(h, &configured_hosts, strict_loopback)
         }) && hosts.next().is_none();
         if !valid {
-            return StatusCode::FORBIDDEN.into_response();
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": {
+                        "code": "host_not_allowed",
+                        "message": "request Host header is not allowed; add it to [dev].allowed_hosts in Kiseki settings",
+                    }
+                })),
+            )
+                .into_response();
         }
     }
     next.run(req).await
@@ -328,6 +353,26 @@ mod tests {
                 .expect("oneshot");
             assert_eq!(res.status(), StatusCode::OK, "host={host}");
         }
+    }
+
+    #[tokio::test]
+    async fn host_check_rejection_returns_structured_json_error() {
+        let (state, _dir) = test_state();
+        let app = build_router(state);
+        let res = app
+            .oneshot(health_request(Some("evil.example:58000")))
+            .await
+            .expect("oneshot");
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let val: serde_json::Value =
+            serde_json::from_slice(&bytes).expect("json");
+        assert_eq!(
+            val.pointer("/error/code").and_then(|v| v.as_str()),
+            Some("host_not_allowed")
+        );
     }
 
     #[tokio::test]

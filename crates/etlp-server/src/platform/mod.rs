@@ -13,6 +13,7 @@ pub use dirs::{
     portable_requested, portable_update_dir,
 };
 pub use kill::kill_matching_processes;
+pub(crate) use path::redact_uri_token;
 pub use path::{
     open_folder, open_media_file, open_url, warn_if_not_exists, windows_to_wsl,
     wsl_to_windows,

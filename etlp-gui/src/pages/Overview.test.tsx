@@ -102,7 +102,10 @@ function makeRecord(id = 101): SyncRecordFixture {
 let syncHoldNext = false;
 let syncGate: (() => void) | null = null;
 
-function setupInvoke(records: SyncRecordFixture[], opts: { todayTotal?: number } = {}) {
+function setupInvoke(
+    records: SyncRecordFixture[],
+    opts: { todayTotal?: number; config?: Record<string, unknown> } = {},
+) {
     syncHoldNext = false;
     syncGate = null;
     const page = () => ({
@@ -112,7 +115,11 @@ function setupInvoke(records: SyncRecordFixture[], opts: { todayTotal?: number }
     });
     invokeMock.mockImplementation((command: string) => {
         if (command === "get_config") {
-            return Promise.resolve({ bangumi_enabled: true, bangumi_access_token: "t" });
+            return Promise.resolve({
+                bangumi_enabled: true,
+                bangumi_access_token: "t",
+                ...(opts.config ?? {}),
+            });
         }
         if (command === "get_recent_syncs_page") {
             if (syncHoldNext) {
@@ -140,12 +147,14 @@ function Harness({
     dialPaused = false,
     running = true,
     initialJump = null,
+    onOpenSync = noop,
 }: {
     apiRef: { current: JumpApi | null };
     staticMotion?: boolean;
     dialPaused?: boolean;
     running?: boolean;
     initialJump?: { seq: number } | null;
+    onOpenSync?: () => void;
 }) {
     const [jump, setJump] = useState<{ seq: number } | null>(initialJump ?? null);
     const seqRef = useRef(initialJump?.seq ?? 0);
@@ -161,7 +170,7 @@ function Harness({
             staticMotion={staticMotion}
             dialPaused={dialPaused}
             onOpenBangumiMapping={noop}
-            onOpenSync={noop}
+            onOpenSync={onOpenSync}
             onToggleService={noop}
             pendingTimelineJump={jump}
             onConsumeTimelineJump={(seq) => {
@@ -549,6 +558,54 @@ describe("Overview notification timeline jump", () => {
         expect(
             container.querySelector(".dial-hero")?.classList.contains("is-spinning"),
         ).toBe(false);
+        await unmount();
+    });
+
+    it("surfaces Trakt refresh_pending and reauth_required restrainedly and stays quiet when connected", async () => {
+        const apiRef: { current: JumpApi | null } = { current: null };
+
+        // Connected: zero daily noise (no Trakt chip rendered).
+        setupInvoke([makeRecord()], {
+            config: { trakt_enabled: true, trakt_status: "connected" },
+        });
+        await mount(<Harness apiRef={apiRef} />);
+        await waitFor(() => expect(stage()).not.toBeNull());
+        expect(container.querySelector(".ov-trakt-chip")).toBeNull();
+        await unmount();
+
+        // Refresh pending: muted neutral chip with tooltip, no failure diamond.
+        setupInvoke([makeRecord()], {
+            config: { trakt_enabled: true, trakt_status: "refresh_pending" },
+        });
+        await mount(<Harness apiRef={apiRef} />);
+        await waitFor(() =>
+            expect(container.querySelector(".ov-trakt-chip")).not.toBeNull(),
+        );
+        const pendingChip = container.querySelector(
+            ".ov-trakt-chip",
+        ) as HTMLButtonElement;
+        expect(pendingChip.classList.contains("is-reauth")).toBe(false);
+        expect(pendingChip.querySelector(".ov-trakt-dot")).not.toBeNull();
+        expect(pendingChip.getAttribute("data-tip")).toBeTruthy();
+        await unmount();
+
+        // Reauth required: diamond indicator + clicking navigates to sync settings.
+        const openSync = vi.fn();
+        setupInvoke([makeRecord()], {
+            config: { trakt_enabled: true, trakt_status: "reauth_required" },
+        });
+        await mount(<Harness apiRef={apiRef} onOpenSync={openSync} />);
+        await waitFor(() =>
+            expect(container.querySelector(".ov-trakt-chip.is-reauth")).not.toBeNull(),
+        );
+        const reauthChip = container.querySelector(
+            ".ov-trakt-chip.is-reauth",
+        ) as HTMLButtonElement;
+        expect(reauthChip.querySelector(".day-fail-diamond")).not.toBeNull();
+        await act(async () => {
+            reauthChip.click();
+        });
+        expect(openSync).toHaveBeenCalledTimes(1);
         await unmount();
     });
 });

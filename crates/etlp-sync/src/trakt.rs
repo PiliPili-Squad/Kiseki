@@ -531,6 +531,18 @@ fn write_token_file_atomic(path: &Path, token: &TraktToken) -> Result<()> {
     use std::io::Write as _;
     let json = serde_json::to_string_pretty(token)?;
     let target = resolve_token_write_target(path);
+    if std::fs::symlink_metadata(&target)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err(SyncError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "cannot preserve cyclic or unreadable symlink {}",
+                path.display()
+            ),
+        )));
+    }
     let dir = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

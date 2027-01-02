@@ -119,7 +119,8 @@ fn write_file_bytes_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
     // Replace the file a symlink points at so the link itself survives.
-    let path = &etlp_config::resolve_atomic_write_target(path);
+    let path = etlp_config::resolve_atomic_write_target_checked(path)?;
+    let path = &path;
 
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;

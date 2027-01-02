@@ -63,13 +63,9 @@ pub fn open_media_file(
     }
 }
 
-/// Replace every `token=` query parameter value in a URL for logging. Local
-/// paths and non-query occurrences (such as a path segment or `foo_token=`)
-/// are left untouched so an earlier substring can never shield the real token.
-fn redact_url_token(value: &str) -> String {
-    if !(value.starts_with("http://") || value.starts_with("https://")) {
-        return value.to_owned();
-    }
+/// Replace every `token=` query parameter value in an HTTP URI or URL for
+/// logging, preserving path segments, non-`token` parameters, and fragments.
+pub(crate) fn redact_uri_token(value: &str) -> String {
     let Some((before_q, rest)) = value.split_once('?') else {
         return value.to_owned();
     };
@@ -100,6 +96,15 @@ fn redact_url_token(value: &str) -> String {
         out.push_str(frag);
     }
     if changed { out } else { value.to_owned() }
+}
+
+/// Replace every `token=` query parameter value in a remote URL for logging.
+/// Local paths are returned unchanged.
+fn redact_url_token(value: &str) -> String {
+    if !(value.starts_with("http://") || value.starts_with("https://")) {
+        return value.to_owned();
+    }
+    redact_uri_token(value)
 }
 
 /// Open `url` in the platform's default web browser.
@@ -230,6 +235,13 @@ mod tests {
                 "https://nas:58000/send_media_file?token=s1&file_path=a.mkv&Token=s2"
             ),
             "https://nas:58000/send_media_file?token=_redacted_&file_path=a.mkv&Token=_redacted_"
+        );
+        // Relative request URIs (as seen by TraceLayer) are also redacted.
+        assert_eq!(
+            redact_uri_token(
+                "/send_media_file?file_path=%2Fmedia%2Fa.mkv&token=secret"
+            ),
+            "/send_media_file?file_path=%2Fmedia%2Fa.mkv&token=_redacted_"
         );
     }
 

@@ -33,6 +33,8 @@ log_max_files = 7
 
 # Log file path for the CLI; leave commented to log to stderr only.
 # log_file = "./log.txt"
+# On startup, kill existing player processes matched by executable name
+# (terminates all matching player instances; renamed player binaries are not matched).
 kill_process_at_start = false
 
 # Prepend the Emby title to the player window title (mpv / PotPlayer only).

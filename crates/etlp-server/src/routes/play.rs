@@ -64,11 +64,18 @@ pub async fn emby_to_local_player(
         );
     }
 
-    reload_config(&state);
-
-    // Reject a definitively missing player before answering 200 so the calling
-    // web page can show the reason instead of claiming a hand-off.
-    if let Some(err) = playback_launch_error(&state) {
+    // Offload config reload and PATH preflight onto the blocking pool so
+    // filesystem I/O (including slow PATH entries) never stalls an async
+    // worker thread before answering 200.
+    let preflight_state = state.clone();
+    let preflight_err = tokio::task::spawn_blocking(move || {
+        reload_config(&preflight_state);
+        playback_launch_error(&preflight_state)
+    })
+    .await
+    .ok()
+    .flatten();
+    if let Some(err) = preflight_err {
         return err;
     }
 
@@ -86,9 +93,15 @@ pub async fn plex_to_local_player(
     Json(received): Json<PlexReceivedData>,
 ) -> (StatusCode, Json<Value>) {
     info!("POST /plexToLocalPlayer received");
-    reload_config(&state);
-
-    if let Some(err) = playback_launch_error(&state) {
+    let preflight_state = state.clone();
+    let preflight_err = tokio::task::spawn_blocking(move || {
+        reload_config(&preflight_state);
+        playback_launch_error(&preflight_state)
+    })
+    .await
+    .ok()
+    .flatten();
+    if let Some(err) = preflight_err {
         return err;
     }
 

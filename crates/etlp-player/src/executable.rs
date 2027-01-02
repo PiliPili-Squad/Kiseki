@@ -129,8 +129,13 @@ fn preview_launch_with_path(
         return LaunchPreview::Missing;
     }
 
+    #[cfg(windows)]
+    let pathext = pathext_entries();
+    #[cfg(not(windows))]
+    let pathext: [String; 0] = [];
+
     let candidate = Path::new(resolved);
-    if program_exists(candidate) {
+    if program_exists(candidate, &pathext) {
         return LaunchPreview::Launchable;
     }
 
@@ -156,12 +161,12 @@ fn preview_launch_with_path(
     {
         if let Ok(exe) = std::env::current_exe()
             && let Some(dir) = exe.parent()
-            && program_exists(&dir.join(resolved))
+            && program_exists(&dir.join(resolved), &pathext)
         {
             return LaunchPreview::Launchable;
         }
         if let Ok(cwd) = std::env::current_dir()
-            && program_exists(&cwd.join(resolved))
+            && program_exists(&cwd.join(resolved), &pathext)
         {
             return LaunchPreview::Launchable;
         }
@@ -172,30 +177,37 @@ fn preview_launch_with_path(
     let Some(path_env) = path_env.filter(|v| !v.is_empty()) else {
         return LaunchPreview::Uncertain;
     };
-    if in_path(&path_env, resolved) {
+    if in_path(&path_env, resolved, &pathext) {
         LaunchPreview::Launchable
     } else {
         LaunchPreview::Missing
     }
 }
 
-/// Whether `path` names an existing program file, also probing Windows
-/// `PATHEXT` extensions when `path` does not already carry an executable
-/// extension (so dotted names like `mpv.net` still resolve `mpv.net.exe`).
-fn program_exists(path: &Path) -> bool {
+/// Whether `path` names an existing program file, also probing pre-parsed
+/// Windows `PATHEXT` extensions when `path` does not already carry one (so
+/// dotted names like `mpv.net` still resolve `mpv.net.exe`).
+fn program_exists(path: &Path, pathext: &[String]) -> bool {
     if path.is_file() {
         return true;
     }
     #[cfg(windows)]
     {
-        if !has_pathext_extension(path) {
-            return pathext_candidates(path).iter().any(|p| p.is_file());
+        if !has_pathext_extension(path, pathext) {
+            return pathext.iter().any(|ext| {
+                let mut candidate = path.as_os_str().to_owned();
+                candidate.push(ext);
+                Path::new(&candidate).is_file()
+            });
         }
     }
+    #[cfg(not(windows))]
+    let _ = pathext;
     false
 }
 
-/// Configured Windows `PATHEXT` entries (lowercased with leading dot).
+/// Configured Windows `PATHEXT` entries (trimmed, non-empty). Parsed once per
+/// launch preview so scanning a long `PATH` never repeats `env::var` lookups.
 #[cfg(windows)]
 fn pathext_entries() -> Vec<String> {
     let pathext = std::env::var("PATHEXT")
@@ -210,33 +222,20 @@ fn pathext_entries() -> Vec<String> {
 
 /// Whether `path` already ends with one of the configured `PATHEXT` suffixes.
 #[cfg(windows)]
-fn has_pathext_extension(path: &Path) -> bool {
+fn has_pathext_extension(path: &Path, pathext: &[String]) -> bool {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
         return false;
     };
-    pathext_entries().iter().any(|candidate| {
+    pathext.iter().any(|candidate| {
         candidate.trim_start_matches('.').eq_ignore_ascii_case(ext)
     })
 }
 
-/// Windows `PATHEXT` variants of a program path.
-#[cfg(windows)]
-fn pathext_candidates(path: &Path) -> Vec<std::path::PathBuf> {
-    pathext_entries()
-        .into_iter()
-        .map(|ext| {
-            let mut candidate = path.as_os_str().to_owned();
-            candidate.push(ext);
-            std::path::PathBuf::from(candidate)
-        })
-        .collect()
-}
-
 /// Whether a bare program name resolves to an existing file in `path_env`.
-fn in_path(path_env: &std::ffi::OsStr, name: &str) -> bool {
+fn in_path(path_env: &std::ffi::OsStr, name: &str, pathext: &[String]) -> bool {
     std::env::split_paths(path_env)
         .filter(|dir| !dir.as_os_str().is_empty())
-        .any(|dir| program_exists(&dir.join(name)))
+        .any(|dir| program_exists(&dir.join(name), pathext))
 }
 
 /// Case-insensitive check for a `.app` suffix.

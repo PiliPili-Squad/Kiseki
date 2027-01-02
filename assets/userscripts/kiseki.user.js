@@ -149,6 +149,8 @@
                 "请关闭已打开的播放器，或不要配置静态 mpv IPC 端点。",
             playerSpawnFailed:
                 "播放器启动失败。请检查 Kiseki 设置中的播放器路径是否正确、是否有执行权限。",
+            hostNotAllowed:
+                "当前访问域名未在 Kiseki 允许列表中。请在 Kiseki 设置 → 网络的“允许主机”中添加该域名后重试。",
             playbackFailed:
                 "Kiseki 无法开始播放，请在 Kiseki 概览中查看最近错误。",
             portTitle: "端口设置",
@@ -195,6 +197,8 @@
                 "請關閉已開啟的播放器，或不要設定靜態 mpv IPC 端點。",
             playerSpawnFailed:
                 "播放器啟動失敗。請檢查 Kiseki 設定中的播放器路徑是否正確、是否有執行權限。",
+            hostNotAllowed:
+                "目前存取網域不在 Kiseki 允許清單中。請在 Kiseki 設定 → 網路的「允許主機」中加入該網域後重試。",
             playbackFailed:
                 "Kiseki 無法開始播放，請在 Kiseki 概覽中查看最近錯誤。",
             portTitle: "連接埠設定",
@@ -245,6 +249,8 @@
                 "Close the running player or clear the static mpv IPC endpoint.",
             playerSpawnFailed:
                 "The player failed to start. Check the player path and execute permission in Kiseki settings.",
+            hostNotAllowed:
+                "This host is not in the Kiseki allowlist. Add it under Settings → Network → Allowed hosts and try again.",
             playbackFailed:
                 "Kiseki could not start playback. See recent errors in Kiseki Overview.",
             portTitle: "Port setting",
@@ -667,6 +673,7 @@
         player_endpoint_in_use: "playerEndpointInUse",
         player_endpoint_owner_mismatch: "playerEndpointInUse",
         player_spawn_failed: "playerSpawnFailed",
+        host_not_allowed: "hostNotAllowed",
     });
 
     function isDeterministicLocalError(error) {

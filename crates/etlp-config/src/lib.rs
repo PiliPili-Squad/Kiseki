@@ -809,6 +809,28 @@ pub fn resolve_atomic_write_target(path: &Path) -> PathBuf {
     current
 }
 
+/// Like [`resolve_atomic_write_target`], but rejects cyclic or unreadable
+/// symbolic links instead of allowing an atomic rename to replace the link
+/// itself with a regular file.
+pub fn resolve_atomic_write_target_checked(
+    path: &Path,
+) -> std::io::Result<PathBuf> {
+    let target = resolve_atomic_write_target(path);
+    if std::fs::symlink_metadata(&target)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "cannot preserve cyclic or unreadable symlink {}",
+                path.display()
+            ),
+        ));
+    }
+    Ok(target)
+}
+
 /// Write TOML config text to `path` with platform-appropriate encoding,
 /// creating any missing parent directories.
 ///
@@ -820,7 +842,7 @@ pub fn resolve_atomic_write_target(path: &Path) -> PathBuf {
 /// OS — a config saved on Windows still parses on macOS/Linux and vice versa.
 pub fn write_config_str(path: &Path, content: &str) -> std::io::Result<()> {
     // Replace the real file, not a symlink pointing at it.
-    let target = resolve_atomic_write_target(path);
+    let target = resolve_atomic_write_target_checked(path)?;
     let dir = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -1381,6 +1403,27 @@ speed_dummy = 1.5
         let mode = std::fs::metadata(&real).expect("meta").permissions().mode()
             & 0o777;
         assert_eq!(mode, 0o600, "config must stay owner-only");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_config_str_rejects_cyclic_symlink_without_replacing_it() {
+        let dir = tempdir().expect("tempdir");
+        let a = dir.path().join("a.toml");
+        let b = dir.path().join("b.toml");
+        std::os::unix::fs::symlink(&b, &a).expect("symlink a");
+        std::os::unix::fs::symlink(&a, &b).expect("symlink b");
+
+        let err = write_config_str(&a, "[emby]\nplayer = \"mpv\"\n")
+            .expect_err("cyclic symlink must fail");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(
+            std::fs::symlink_metadata(&a)
+                .expect("meta")
+                .file_type()
+                .is_symlink(),
+            "cyclic symlink must remain a symlink"
+        );
     }
 
     #[test]

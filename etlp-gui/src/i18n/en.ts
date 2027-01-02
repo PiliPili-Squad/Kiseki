@@ -93,7 +93,8 @@ export const en: typeof zhCN = {
     pl_pretty_title: "Pretty Title",
     pl_pretty_title_desc: "Prepend server name to the player window title",
     pl_kill_start: "Kill on Startup",
-    pl_kill_start_desc: "Clear port usage and kill existing player processes on startup",
+    pl_kill_start_desc:
+        "Kill all running player processes matching the executable name on startup (renamed binaries are not affected)",
     pl_path: "Player Path",
     pl_path_desc: "Optional — leave empty to use the player from system PATH",
     pl_browse: "Browse…",

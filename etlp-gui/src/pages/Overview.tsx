@@ -675,6 +675,9 @@ export default function Overview({
     const [todayTotal, setTodayTotal] = useState<number | null>(null);
     const [todayCutoff, setTodayCutoff] = useState<number>(() => startOfTodayMs());
     const [syncConfigured, setSyncConfigured] = useState(false);
+    const [traktNoticeState, setTraktNoticeState] = useState<
+        "refresh_pending" | "reauth_required" | null
+    >(null);
     const [initialLoaded, setInitialLoaded] = useState(false);
     const [expanded, setExpanded] = useState<Record<number, boolean>>({});
     const [copyingId, setCopyingId] = useState<number | null>(null);
@@ -1481,6 +1484,15 @@ export default function Overview({
                 Boolean(cfg.trakt_enable_host?.trim());
             const next = bangumiReady || traktReady;
             setSyncConfigured((prev) => (prev === next ? prev : next));
+            const nextTraktNotice =
+                Boolean(cfg.trakt_enabled) &&
+                (cfg.trakt_status === "reauth_required" ||
+                    cfg.trakt_status === "refresh_pending")
+                    ? cfg.trakt_status
+                    : null;
+            setTraktNoticeState((prev) =>
+                prev === nextTraktNotice ? prev : nextTraktNotice,
+            );
         } catch (e) {
             const msg = mapBackendError(e, t);
             if (lastConfigErrorRef.current !== msg) {
@@ -3324,9 +3336,9 @@ export default function Overview({
                 {dialFacade}
             </section>
 
-            {playbackErrors.length > 0 && (
+            {(playbackErrors.length > 0 || traktNoticeState !== null) && (
                 <div className={`ov-pb-errors${playbackErrorsOpen ? " is-open" : ""}`}>
-                    {playbackErrorsOpen && (
+                    {playbackErrors.length > 0 && playbackErrorsOpen && (
                         <div
                             className="ov-pb-panel"
                             role="region"
@@ -3387,41 +3399,78 @@ export default function Overview({
                             </ul>
                         </div>
                     )}
-                    <button
-                        type="button"
-                        className={`ov-pb-chip${
-                            playbackErrorsUnread > 0 ? " has-unread" : ""
-                        }`}
-                        aria-expanded={playbackErrorsOpen}
-                        aria-label={
-                            playbackErrorsUnread > 0
-                                ? `${t("ov_pb_errors_chip")} · ${t(
-                                      "ov_pb_errors_unread",
-                                      { count: playbackErrorsUnread },
-                                  )}`
-                                : t("ov_pb_errors_chip")
-                        }
-                        onClick={() => {
-                            const next = !playbackErrorsOpen;
-                            // Opening the drawer acknowledges the failures: the
-                            // unread badge only counts records the user has not
-                            // opened yet, and staying open keeps it at zero.
-                            if (next) {
-                                acknowledgePlaybackErrors(
-                                    playbackErrors,
-                                    ACKNOWLEDGED_PLAYBACK_ERRORS,
-                                );
-                            }
-                            setPlaybackErrorsOpen(next);
-                        }}
-                    >
-                        <span className="ov-pb-chip-label">{t("ov_pb_errors_chip")}</span>
-                        {playbackErrorsUnread > 0 && (
-                            <span className="ov-pb-badge" aria-hidden="true">
-                                {playbackErrorsUnread}
-                            </span>
+                    <div className="ov-pb-chips">
+                        {traktNoticeState !== null && (
+                            <button
+                                type="button"
+                                className={`ov-pb-chip ov-trakt-chip${
+                                    traktNoticeState === "reauth_required"
+                                        ? " is-reauth"
+                                        : ""
+                                }`}
+                                data-tip={
+                                    traktNoticeState === "reauth_required"
+                                        ? t("trakt_reauth_required_desc")
+                                        : t("trakt_refresh_pending_desc")
+                                }
+                                onClick={onOpenSync}
+                            >
+                                {traktNoticeState === "reauth_required" ? (
+                                    <span
+                                        className="day-fail-diamond"
+                                        aria-hidden="true"
+                                    />
+                                ) : (
+                                    <span className="ov-trakt-dot" aria-hidden="true" />
+                                )}
+                                <span className="ov-pb-chip-label">
+                                    Trakt ·{" "}
+                                    {traktNoticeState === "reauth_required"
+                                        ? t("trakt_state_reauth_required")
+                                        : t("trakt_state_refresh_pending")}
+                                </span>
+                            </button>
                         )}
-                    </button>
+                        {playbackErrors.length > 0 && (
+                            <button
+                                type="button"
+                                className={`ov-pb-chip${
+                                    playbackErrorsUnread > 0 ? " has-unread" : ""
+                                }`}
+                                aria-expanded={playbackErrorsOpen}
+                                aria-label={
+                                    playbackErrorsUnread > 0
+                                        ? `${t("ov_pb_errors_chip")} · ${t(
+                                              "ov_pb_errors_unread",
+                                              { count: playbackErrorsUnread },
+                                          )}`
+                                        : t("ov_pb_errors_chip")
+                                }
+                                onClick={() => {
+                                    const next = !playbackErrorsOpen;
+                                    // Opening the drawer acknowledges the failures: the
+                                    // unread badge only counts records the user has not
+                                    // opened yet, and staying open keeps it at zero.
+                                    if (next) {
+                                        acknowledgePlaybackErrors(
+                                            playbackErrors,
+                                            ACKNOWLEDGED_PLAYBACK_ERRORS,
+                                        );
+                                    }
+                                    setPlaybackErrorsOpen(next);
+                                }}
+                            >
+                                <span className="ov-pb-chip-label">
+                                    {t("ov_pb_errors_chip")}
+                                </span>
+                                {playbackErrorsUnread > 0 && (
+                                    <span className="ov-pb-badge" aria-hidden="true">
+                                        {playbackErrorsUnread}
+                                    </span>
+                                )}
+                            </button>
+                        )}
+                    </div>
                 </div>
             )}
         </div>

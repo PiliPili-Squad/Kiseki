@@ -2620,7 +2620,15 @@ pub fn run() {
                     let (title, body) = playback_notification_text(&dto);
                     let app_handle = playback_app.clone();
                     drop(tauri::async_runtime::spawn_blocking(move || {
-                        notify(&app_handle, &title, &body);
+                        // Playback failures are independent of `[gui].sync_notify_mode`:
+                        // register the Windows AUMID so the OS toast still fires reliably
+                        // even if sync notifications have always been set to `off`.
+                        notify_with_mode(
+                            &app_handle,
+                            &title,
+                            &body,
+                            etlp_config::SyncNotifyMode::FailureOnly,
+                        );
                     }));
                 }
             });

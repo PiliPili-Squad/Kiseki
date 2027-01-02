@@ -6004,6 +6004,26 @@ body.platform-macos .app.nav-console .sidebar {
     pointer-events: none;
 }
 
+.ov-pb-chips {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+}
+
+.ov-trakt-chip.is-reauth {
+    color: var(--text-1);
+    border-color: color-mix(in srgb, var(--err-text) 36%, var(--line-soft));
+}
+
+.ov-trakt-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--text-3);
+    flex-shrink: 0;
+}
+
 .ov-pb-chip {
     pointer-events: auto;
     display: inline-flex;

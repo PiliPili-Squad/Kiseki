@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tracing::info;
 
-use crate::platform::{open_folder, open_media_file, warn_if_not_exists};
+use crate::platform::{open_folder, open_media_file};
 use crate::routes::play::{
     ERR_PLAYER_MISSING, detect_player_kind, emit_playback_failure_with_key,
     playback_error_response,
@@ -560,10 +560,24 @@ pub async fn play_media_file(
             "no player executable is configured",
         );
     }
-    if player_kind != etlp_core::PlayerKind::DandanPlay
-        && etlp_player::preview_player_launch(&resolved_player)
-            == etlp_player::LaunchPreview::Missing
-    {
+    let probe_player = resolved_player.clone();
+    let probe_translated = translated.to_owned();
+    let (player_missing, local_exists) =
+        tokio::task::spawn_blocking(move || {
+            let missing = player_kind != etlp_core::PlayerKind::DandanPlay
+                && etlp_player::preview_player_launch(&probe_player)
+                    == etlp_player::LaunchPreview::Missing;
+            let exists = if missing {
+                false
+            } else {
+                std::path::Path::new(&probe_translated).exists()
+            };
+            (missing, exists)
+        })
+        .await
+        .unwrap_or((false, false));
+
+    if player_missing {
         tracing::warn!(
             player = %resolved_player,
             "play_media_file: player executable not found"
@@ -575,7 +589,7 @@ pub async fn play_media_file(
         );
     }
 
-    let target = if !std::path::Path::new(translated).exists() {
+    let target = if !local_exists {
         let remote_href = server_side_href
             .as_deref()
             .map(str::trim)
@@ -603,12 +617,12 @@ pub async fn play_media_file(
                     http_server_token.trim(),
                 )
                 .unwrap_or_else(|| {
-                    warn_if_not_exists(translated);
+                    tracing::warn!("path does not exist: {translated:?}");
                     translated.to_owned()
                 })
             }
             None => {
-                warn_if_not_exists(translated);
+                tracing::warn!("path does not exist: {translated:?}");
                 translated.to_owned()
             }
         }
