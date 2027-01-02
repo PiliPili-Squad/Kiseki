@@ -10,7 +10,7 @@ use tracing::info;
 
 use crate::platform::{open_folder, open_media_file, warn_if_not_exists};
 use crate::routes::play::{
-    ERR_PLAYER_MISSING, detect_player_kind, emit_playback_failure,
+    ERR_PLAYER_MISSING, detect_player_kind, emit_playback_failure_with_key,
     playback_error_response,
 };
 use crate::state::SharedState;
@@ -565,7 +565,7 @@ pub async fn play_media_file(
         return playback_error_response(
             StatusCode::BAD_REQUEST,
             ERR_PLAYER_MISSING,
-            "player executable not found; choose a player in Kiseki settings",
+            "player executable not found; check the player path in Kiseki settings or PATH",
         );
     }
 
@@ -612,13 +612,14 @@ pub async fn play_media_file(
 
     if let Err(e) = open_media_file(&target, &resolved_player) {
         tracing::warn!("play_media_file: {e}");
-        emit_playback_failure(
+        emit_playback_failure_with_key(
             &state,
             0,
             media_file_title(trimmed_file),
             None,
             "player_spawn_failed",
             format!("failed to launch the player: {e}"),
+            format!("media|{trimmed_file}"),
         );
         return playback_error_response(
             StatusCode::INTERNAL_SERVER_ERROR,

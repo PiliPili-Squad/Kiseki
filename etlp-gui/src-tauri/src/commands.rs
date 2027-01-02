@@ -771,6 +771,8 @@ pub struct PlaybackErrorDto {
     pub code: String,
     pub reason: String,
     pub timestamp_ms: u64,
+    /// Backend dedupe key (`session|episode|title`, or a caller-supplied key).
+    pub dedupe_key: String,
 }
 
 #[derive(Debug, Clone)]
@@ -1209,6 +1211,7 @@ pub(crate) fn push_playback_error(
         code: failure.code,
         reason: failure.reason,
         timestamp_ms: failure.timestamp_ms,
+        dedupe_key: failure.dedupe_key.clone(),
     };
     let mut errors = state
         .playback_errors
@@ -1502,7 +1505,7 @@ fn apply_live_log_settings(
         handle.set_mask_users(&[
             &config.bangumi.username,
             &config.trakt.user_name,
-            config.dev.http_server_token.as_deref().unwrap_or(""),
+            config.dev.http_server_token.as_deref().unwrap_or("").trim(),
         ]);
     }
     Ok(())
@@ -2333,7 +2336,12 @@ pub async fn update_config_field(
                 handle.set_mask_users(&[
                     &new_config.bangumi.username,
                     &new_config.trakt.user_name,
-                    new_config.dev.http_server_token.as_deref().unwrap_or(""),
+                    new_config
+                        .dev
+                        .http_server_token
+                        .as_deref()
+                        .unwrap_or("")
+                        .trim(),
                 ]);
                 info!(
                     enabled = new_config.dev.mix_log,

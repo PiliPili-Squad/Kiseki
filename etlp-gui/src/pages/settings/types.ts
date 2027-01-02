@@ -87,6 +87,7 @@ export interface PlaybackErrorDto {
     code: string;
     reason: string;
     timestamp_ms: number;
+    dedupe_key: string;
 }
 
 // ── Delta patch ────────────────────────────────────────────────────────────────

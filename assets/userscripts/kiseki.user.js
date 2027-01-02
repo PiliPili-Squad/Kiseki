@@ -140,7 +140,7 @@
             errorBody: "请启动配套程序后再试。",
             playbackErrorTitle: "Kiseki · 无法播放",
             playerMissing:
-                "未找到播放器。请在 Kiseki 设置中选择播放器后重试。",
+                "未找到播放器。请检查 Kiseki 设置中的播放器路径或 PATH 后重试。",
             mediaTokenRequired:
                 "远程播放需要访问令牌。" +
                 "请在 Kiseki 设置中填写 http_server_token 后重试。",
@@ -148,7 +148,7 @@
                 "播放器控制接口已被占用。" +
                 "请关闭已打开的播放器，或不要配置静态 mpv IPC 端点。",
             playerSpawnFailed:
-                "播放器启动失败。请检查 Kiseki 播放器设置后重试。",
+                "播放器启动失败。请检查 Kiseki 设置中的播放器路径是否正确、是否有执行权限。",
             playbackFailed:
                 "Kiseki 无法开始播放，请在 Kiseki 概览中查看最近错误。",
             portTitle: "端口设置",
@@ -186,7 +186,7 @@
             errorBody: "請啟動配套程式後再試。",
             playbackErrorTitle: "Kiseki · 無法播放",
             playerMissing:
-                "找不到播放器。請在 Kiseki 設定中選擇播放器後重試。",
+                "找不到播放器。請檢查 Kiseki 設定中的播放器路徑或 PATH 後重試。",
             mediaTokenRequired:
                 "遠端播放需要存取權杖。" +
                 "請在 Kiseki 設定中填寫 http_server_token 後重試。",
@@ -194,7 +194,7 @@
                 "播放器控制介面已被占用。" +
                 "請關閉已開啟的播放器，或不要設定靜態 mpv IPC 端點。",
             playerSpawnFailed:
-                "播放器啟動失敗。請檢查 Kiseki 播放器設定後重試。",
+                "播放器啟動失敗。請檢查 Kiseki 設定中的播放器路徑是否正確、是否有執行權限。",
             playbackFailed:
                 "Kiseki 無法開始播放，請在 Kiseki 概覽中查看最近錯誤。",
             portTitle: "連接埠設定",
@@ -236,7 +236,7 @@
             errorBody: "Start the companion app and try again.",
             playbackErrorTitle: "Kiseki · Playback failed",
             playerMissing:
-                "No player found. Choose a player in Kiseki settings and try again.",
+                "No player found. Check the player path or PATH in Kiseki settings and try again.",
             mediaTokenRequired:
                 "Remote playback needs an access token. " +
                 "Set http_server_token in Kiseki settings and try again.",
@@ -244,7 +244,7 @@
                 "The player control endpoint is already in use. " +
                 "Close the running player or clear the static mpv IPC endpoint.",
             playerSpawnFailed:
-                "The player failed to start. Check the Kiseki player settings and try again.",
+                "The player failed to start. Check the player path and execute permission in Kiseki settings.",
             playbackFailed:
                 "Kiseki could not start playback. See recent errors in Kiseki Overview.",
             portTitle: "Port setting",
@@ -626,7 +626,7 @@
             log("debug", "local-http", "Skipped duplicate local request.", {
                 route,
             });
-            return Promise.resolve(null);
+            return Promise.resolve({ skipped: true });
         }
 
         if (route === ROUTES.embyPrimary) {
@@ -1776,7 +1776,8 @@
         );
         armPlaybackErrorSuppression();
         return postLocal(payload, ROUTES.embyPrimary)
-            .then(() => {
+            .then((result) => {
+                if (result && result.skipped) return;
                 runtime.firstPlay = false;
                 showNotice("normal", noticeSubtitle(extraData));
             })
@@ -3004,7 +3005,10 @@
                 };
                 return postLocal(data, ROUTES.plex);
             })
-            .then(() => showNotice("normal", "Plex playback handed to Kiseki"))
+            .then((result) => {
+                if (result && result.skipped) return;
+                showNotice("normal", "Plex playback handed to Kiseki");
+            })
             .catch((error) => showLocalError(ROUTES.plex, error));
     }
 

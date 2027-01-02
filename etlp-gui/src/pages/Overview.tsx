@@ -144,7 +144,7 @@ const PLAYBACK_ERROR_REASONS: Record<string, I18nKey> = {
     // Compatibility aliases for older/other emitters.
     player_init_failed: "pb_reason_player_init_failed",
     player_exited: "pb_reason_player_exited",
-    playback_parse_failed: "pb_reason_player_init_failed",
+    playback_parse_failed: "pb_reason_playback_parse_failed",
     spawn_failed: "pb_reason_spawn_failed",
     endpoint_in_use: "pb_reason_endpoint_in_use",
     endpoint_owner_mismatch: "pb_reason_endpoint_owner_mismatch",
@@ -743,7 +743,11 @@ export default function Overview({
                         !incoming.some(
                             (rec) =>
                                 e.id === rec.id ||
-                                (e.item_title === rec.item_title &&
+                                (e.dedupe_key.length > 0 &&
+                                    e.dedupe_key === rec.dedupe_key) ||
+                                (e.dedupe_key.length === 0 &&
+                                    rec.dedupe_key.length === 0 &&
+                                    e.item_title === rec.item_title &&
                                     e.episode === rec.episode),
                         ),
                 );
@@ -754,9 +758,11 @@ export default function Overview({
             });
             const fresh = incoming.filter((rec) => !SEEN_PLAYBACK_ERRORS.has(rec.id));
             if (fresh.length === 0) return;
-            if (playbackErrorsOpenRef.current) {
-                for (const rec of fresh) SEEN_PLAYBACK_ERRORS.add(rec.id);
-            } else {
+            // Mark ids as seen even while the drawer is closed; otherwise a
+            // failure delivered by the live event and then again by the
+            // snapshot would be counted twice.
+            for (const rec of fresh) SEEN_PLAYBACK_ERRORS.add(rec.id);
+            if (!playbackErrorsOpenRef.current) {
                 setPlaybackErrorsUnread((count) => count + fresh.length);
             }
         };
@@ -3367,7 +3373,7 @@ export default function Overview({
                                     const reasonKey = PLAYBACK_ERROR_REASONS[rec.code];
                                     const episodeLabel =
                                         rec.episode === null
-                                            ? t("ov_recent_sync_movie")
+                                            ? t("ov_pb_episode_unknown")
                                             : t("ov_pb_episode", {
                                                   episode: rec.episode,
                                               });

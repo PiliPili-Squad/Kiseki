@@ -56,10 +56,15 @@ export const en: typeof zhCN = {
     ov_pb_errors_clear_failed: "Failed to clear playback errors",
     ov_pb_errors_close: "Close",
     ov_pb_episode: "Episode {episode}",
-    pb_reason_player_missing: "Player executable not found",
+    ov_pb_episode_unknown: "Episode unknown",
+    pb_reason_player_missing:
+        "Player not found: check the player path in Settings or PATH",
     pb_reason_player_init_failed: "Player initialization failed",
     pb_reason_player_exited: "Player exited right after launch",
-    pb_reason_spawn_failed: "Player process failed to launch",
+    pb_reason_spawn_failed:
+        "Player failed to launch: check the player path and execute permission",
+    pb_reason_playback_parse_failed:
+        "Failed to parse playback information: check the media server response or network",
     pb_reason_media_token_required:
         "Remote media requires a media access token in Settings",
     pb_reason_endpoint_in_use: "Player control endpoint is already in use",

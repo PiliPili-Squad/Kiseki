@@ -1287,12 +1287,18 @@ fn playback_notification_text(
         "Kiseki · Playback failed".to_owned()
     };
     let reason = match (chinese, error.code.as_str()) {
-        (true, "player_missing") => "未找到播放器，请在设置中选择播放器",
-        (false, "player_missing") => {
-            "Player not found; choose a player in Settings"
+        (true, "player_missing") => {
+            "未找到播放器：请检查设置中的播放器路径或 PATH"
         }
-        (true, "player_spawn_failed") => "播放器启动失败",
-        (false, "player_spawn_failed") => "Failed to start the player",
+        (false, "player_missing") => {
+            "Player not found: check the player path or PATH in Settings"
+        }
+        (true, "player_spawn_failed") => {
+            "播放器启动失败：请检查播放器路径是否正确、是否有执行权限"
+        }
+        (false, "player_spawn_failed") => {
+            "Player failed to launch: check the player path and execute permission"
+        }
         (true, "player_endpoint_in_use")
         | (true, "player_endpoint_owner_mismatch") => {
             "播放器 IPC 端点已被占用或无法验证"
@@ -1307,9 +1313,11 @@ fn playback_notification_text(
         (false, "player_exited_early") | (false, "player_exited") => {
             "The player exited immediately"
         }
-        (true, "playback_parse_failed") => "播放信息解析失败",
+        (true, "playback_parse_failed") => {
+            "播放信息解析失败：请检查媒体服务器响应或网络"
+        }
         (false, "playback_parse_failed") => {
-            "Failed to parse playback information"
+            "Failed to parse playback information: check the media server response or network"
         }
         (true, "media_token_required") => "远程播放需要配置媒体令牌",
         (false, "media_token_required") => {
@@ -2476,7 +2484,7 @@ pub fn run() {
         masker.set_users(&[
             &cfg.bangumi.username,
             &cfg.trakt.user_name,
-            cfg.dev.http_server_token.as_deref().unwrap_or(""),
+            cfg.dev.http_server_token.as_deref().unwrap_or("").trim(),
         ]);
     }
     let log_handle = etlp_logging::init(

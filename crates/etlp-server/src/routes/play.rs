@@ -302,7 +302,7 @@ pub(crate) fn playback_launch_error(
     Some(playback_error_response(
         StatusCode::BAD_REQUEST,
         ERR_PLAYER_MISSING,
-        "player executable not found; choose a player in Kiseki settings",
+        "player executable not found; check the player path in Kiseki settings or PATH",
     ))
 }
 
@@ -323,6 +323,29 @@ pub(crate) fn emit_playback_failure(
         code,
         reason,
     ));
+}
+
+/// Like [`emit_playback_failure`], but with an explicit dedupe key. Used by
+/// `/playMediaFile`, where the same basename in different directories must not
+/// collapse into one Overview row.
+pub(crate) fn emit_playback_failure_with_key(
+    state: &SharedState,
+    session_id: usize,
+    item_title: impl Into<String>,
+    episode: Option<i64>,
+    code: &str,
+    reason: impl Into<String>,
+    dedupe_key: impl Into<String>,
+) {
+    let mut failure = crate::playback_notify::PlaybackFailure::new(
+        u64::try_from(session_id).unwrap_or(u64::MAX),
+        item_title,
+        episode,
+        code,
+        reason,
+    );
+    failure.dedupe_key = dedupe_key.into();
+    state.emit_playback_failure(failure);
 }
 
 /// Map a spawn error message to a stable failure code.
