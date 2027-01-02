@@ -116,6 +116,7 @@ export default function Settings({
             setLoadError(null);
             loaded.current = true;
             loadedRevRef.current = configRev;
+            lastLoadErrorToastRef.current = null;
         } catch {
             /* keep the existing view when the reread itself fails */
         }

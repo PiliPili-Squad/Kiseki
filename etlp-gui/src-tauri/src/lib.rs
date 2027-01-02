@@ -187,38 +187,145 @@ impl WindowStateSaver {
 
 // ── Language helpers ──────────────────────────────────────────────────────────
 
-/// Detects whether the system UI language is Chinese using platform-native
-/// Detect the OS locale mapped onto the three-tier native shell language.
-/// Uses native OS APIs (via `sys-locale`), falling back to `LANG`/`LANGUAGE`/
-/// `LC_ALL`/`LC_MESSAGES` env vars when the native API is unavailable.
-pub fn detect_system_lang() -> etlp_server::NotifyLang {
+/// All 20 frontend-supported locales for system tray menu labels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TrayLocale {
+    ZhCn = 1,
+    ZhTw = 2,
+    En = 3,
+    Ja = 4,
+    Ko = 5,
+    De = 6,
+    It = 7,
+    Fr = 8,
+    Ar = 9,
+    Es = 10,
+    Ru = 11,
+    Pt = 12,
+    Sk = 13,
+    Uk = 14,
+    Sr = 15,
+    Tr = 16,
+    He = 17,
+    Th = 18,
+    Pl = 19,
+    Id = 20,
+}
+
+impl TrayLocale {
+    /// Resolve a locale tag (or POSIX colon-separated `LANGUAGE` list) onto
+    /// the closest supported tray locale, mirroring frontend `resolveLocale`.
+    #[must_use]
+    pub fn from_locale_tag(tag: &str) -> Self {
+        let primary = tag.split(':').next().unwrap_or(tag);
+        let cleaned = primary
+            .split('.')
+            .next()
+            .unwrap_or(primary)
+            .split('@')
+            .next()
+            .unwrap_or(primary)
+            .trim()
+            .to_ascii_lowercase()
+            .replace('_', "-");
+        if cleaned.starts_with("zh") {
+            let is_hant = cleaned.contains("-tw")
+                || cleaned.contains("-hk")
+                || cleaned.contains("-mo")
+                || cleaned.contains("-hant");
+            return if is_hant { Self::ZhTw } else { Self::ZhCn };
+        }
+        let base = cleaned.split('-').next().unwrap_or(cleaned.as_str());
+        match base {
+            "ja" => Self::Ja,
+            "ko" => Self::Ko,
+            "de" => Self::De,
+            "it" => Self::It,
+            "fr" => Self::Fr,
+            "ar" => Self::Ar,
+            "es" => Self::Es,
+            "ru" => Self::Ru,
+            "pt" => Self::Pt,
+            "sk" => Self::Sk,
+            "uk" => Self::Uk,
+            "sr" => Self::Sr,
+            "tr" => Self::Tr,
+            "he" | "iw" => Self::He,
+            "th" => Self::Th,
+            "pl" => Self::Pl,
+            "id" | "in" => Self::Id,
+            _ => Self::En,
+        }
+    }
+
+    #[must_use]
+    pub const fn to_notify_lang(self) -> etlp_server::NotifyLang {
+        match self {
+            Self::ZhCn => etlp_server::NotifyLang::ZhHans,
+            Self::ZhTw => etlp_server::NotifyLang::ZhHant,
+            _ => etlp_server::NotifyLang::En,
+        }
+    }
+
+    const fn from_u8(code: u8) -> Option<Self> {
+        match code {
+            1 => Some(Self::ZhCn),
+            2 => Some(Self::ZhTw),
+            3 => Some(Self::En),
+            4 => Some(Self::Ja),
+            5 => Some(Self::Ko),
+            6 => Some(Self::De),
+            7 => Some(Self::It),
+            8 => Some(Self::Fr),
+            9 => Some(Self::Ar),
+            10 => Some(Self::Es),
+            11 => Some(Self::Ru),
+            12 => Some(Self::Pt),
+            13 => Some(Self::Sk),
+            14 => Some(Self::Uk),
+            15 => Some(Self::Sr),
+            16 => Some(Self::Tr),
+            17 => Some(Self::He),
+            18 => Some(Self::Th),
+            19 => Some(Self::Pl),
+            20 => Some(Self::Id),
+            _ => None,
+        }
+    }
+}
+
+/// Detect the OS locale mapped onto the closest supported [`TrayLocale`].
+/// Uses native OS APIs (via `sys-locale`), falling back to POSIX env vars
+/// (`LC_ALL` > `LC_MESSAGES` > `LANGUAGE` > `LANG`).
+pub fn detect_system_tray_locale() -> TrayLocale {
     let native = sys_locale::get_locale()
         .or_else(|| sys_locale::get_locales().next())
         .unwrap_or_default();
     if !native.trim().is_empty() {
-        return etlp_server::NotifyLang::from_locale_tag(&native);
+        return TrayLocale::from_locale_tag(&native);
     }
     for key in ["LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"] {
         let val = std::env::var(key).unwrap_or_default();
         if !val.trim().is_empty() {
-            return etlp_server::NotifyLang::from_locale_tag(&val);
+            return TrayLocale::from_locale_tag(&val);
         }
     }
-    etlp_server::NotifyLang::En
+    TrayLocale::En
 }
 
-/// Resolve a persisted app language tag (`"system"`, `"zh-CN"`, `"zh-TW"`,
-/// `"en"`, `"ja"`, etc.) into the three-tier native shell language.
+/// Resolve a persisted app language tag (`"system"`, `"zh-CN"`, `"ja"`, etc.)
+/// into the active [`TrayLocale`].
 #[must_use]
-pub fn resolve_app_lang_tag(
+pub fn resolve_tray_locale_tag(
     tag: &str,
-    system_lang: etlp_server::NotifyLang,
-) -> etlp_server::NotifyLang {
+    system_locale: TrayLocale,
+) -> TrayLocale {
     let trimmed = tag.trim();
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("system") {
-        system_lang
+        system_locale
     } else {
-        etlp_server::NotifyLang::from_locale_tag(trimmed)
+        TrayLocale::from_locale_tag(trimmed)
     }
 }
 
@@ -231,36 +338,35 @@ fn normalize_persisted_lang_tag(raw: &str) -> String {
     }
 }
 
-// 0 = uninitialized, 1 = ZhHans, 2 = ZhHant, 3 = En.
-static APP_LANG_CACHE: std::sync::atomic::AtomicU8 =
+// 0 = uninitialized; 1..=20 = TrayLocale discriminant.
+static APP_TRAY_LOCALE_CACHE: std::sync::atomic::AtomicU8 =
     std::sync::atomic::AtomicU8::new(0);
 
-fn encode_app_lang(lang: etlp_server::NotifyLang) -> u8 {
-    match lang {
-        etlp_server::NotifyLang::ZhHans => 1,
-        etlp_server::NotifyLang::ZhHant => 2,
-        etlp_server::NotifyLang::En => 3,
-    }
+fn store_tray_locale_cache(locale: TrayLocale) {
+    APP_TRAY_LOCALE_CACHE
+        .store(locale as u8, std::sync::atomic::Ordering::Relaxed);
 }
 
-fn decode_app_lang(code: u8) -> Option<etlp_server::NotifyLang> {
-    match code {
-        1 => Some(etlp_server::NotifyLang::ZhHans),
-        2 => Some(etlp_server::NotifyLang::ZhHant),
-        3 => Some(etlp_server::NotifyLang::En),
-        _ => None,
-    }
+/// Active 20-locale tray language (in-memory cache, zero disk I/O).
+pub fn current_tray_locale() -> TrayLocale {
+    TrayLocale::from_u8(
+        APP_TRAY_LOCALE_CACHE.load(std::sync::atomic::Ordering::Relaxed),
+    )
+    .unwrap_or_else(detect_system_tray_locale)
 }
 
-fn store_app_lang_cache(lang: etlp_server::NotifyLang) {
-    APP_LANG_CACHE
-        .store(encode_app_lang(lang), std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Active three-tier native shell language (in-memory cache, zero disk I/O).
+/// Active three-tier native notification/error language derived from the
+/// shared in-memory language cache.
 pub fn current_app_lang() -> etlp_server::NotifyLang {
-    decode_app_lang(APP_LANG_CACHE.load(std::sync::atomic::Ordering::Relaxed))
-        .unwrap_or_else(detect_system_lang)
+    current_tray_locale().to_notify_lang()
+}
+
+fn app_lang_dir(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    if etlp_server::platform::is_portable() {
+        etlp_server::platform::data_dir()
+    } else {
+        app.path().app_config_dir().ok()
+    }
 }
 
 fn read_app_lang_tag_in_dir(dir: &std::path::Path) -> Option<String> {
@@ -274,44 +380,27 @@ fn write_app_lang_tag_in_dir(
     dir: &std::path::Path,
     tag: &str,
 ) -> Result<(), String> {
-    std::fs::create_dir_all(dir)
-        .map_err(|e| format!("create app lang dir: {e}"))?;
     let normalized = normalize_persisted_lang_tag(tag);
     let state = AppLangState { lang: normalized };
     let body = serde_json::to_string_pretty(&state)
         .map_err(|e| format!("serialize app lang: {e}"))?;
     let dest = dir.join(APP_LANG_FILE);
-    let tmp = dir.join(format!("{APP_LANG_FILE}.tmp"));
-    std::fs::write(&tmp, &body)
-        .map_err(|e| format!("write app lang tmp: {e}"))?;
-    if std::fs::rename(&tmp, &dest).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        std::fs::write(&dest, body)
-            .map_err(|e| format!("write app lang: {e}"))?;
-    }
-    Ok(())
+    config_patch::write_file_bytes_atomic(&dest, body.as_bytes())
+        .map_err(|e| format!("write app lang: {e}"))
 }
 
-pub(crate) fn init_app_language(
-    app: &tauri::AppHandle,
-) -> etlp_server::NotifyLang {
-    let tag = app
-        .path()
-        .app_config_dir()
-        .ok()
+pub(crate) fn init_app_language(app: &tauri::AppHandle) -> TrayLocale {
+    let tag = app_lang_dir(app)
         .and_then(|dir| read_app_lang_tag_in_dir(&dir))
         .unwrap_or_else(|| "system".to_owned());
-    let resolved = resolve_app_lang_tag(&tag, detect_system_lang());
-    store_app_lang_cache(resolved);
+    let resolved = resolve_tray_locale_tag(&tag, detect_system_tray_locale());
+    store_tray_locale_cache(resolved);
     resolved
 }
 
-fn apply_app_language(
-    app: &tauri::AppHandle,
-    lang: &str,
-) -> etlp_server::NotifyLang {
+fn apply_app_language(app: &tauri::AppHandle, lang: &str) -> TrayLocale {
     let normalized = normalize_persisted_lang_tag(lang);
-    if let Ok(dir) = app.path().app_config_dir() {
+    if let Some(dir) = app_lang_dir(app) {
         let existing = read_app_lang_tag_in_dir(&dir);
         if existing.as_deref() != Some(normalized.as_str())
             && let Err(e) = write_app_lang_tag_in_dir(&dir, &normalized)
@@ -319,13 +408,14 @@ fn apply_app_language(
             eprintln!("[etlp] persist app lang failed: {e}");
         }
     }
-    let prev = current_app_lang();
-    let next = resolve_app_lang_tag(&normalized, detect_system_lang());
-    store_app_lang_cache(next);
+    let prev = current_tray_locale();
+    let next =
+        resolve_tray_locale_tag(&normalized, detect_system_tray_locale());
+    store_tray_locale_cache(next);
     if next != prev
         && let Some(tray) = app.tray_by_id(TRAY_ICON_ID)
     {
-        let labels = TrayLabels::for_lang(next);
+        let labels = TrayLabels::for_locale(next);
         if let Ok(menu) = build_tray_menu(app, &labels)
             && let Err(e) = tray.set_menu(Some(menu))
         {
@@ -345,28 +435,147 @@ struct TrayLabels {
 }
 
 impl TrayLabels {
-    const fn for_lang(lang: etlp_server::NotifyLang) -> Self {
-        match lang {
-            etlp_server::NotifyLang::ZhHans => Self {
+    const fn for_locale(locale: TrayLocale) -> Self {
+        match locale {
+            TrayLocale::ZhCn => Self {
                 tooltip: "Kiseki",
                 show: "显示主窗口",
                 reload: "重载配置",
                 about: "关于",
                 quit: "退出",
             },
-            etlp_server::NotifyLang::ZhHant => Self {
+            TrayLocale::ZhTw => Self {
                 tooltip: "Kiseki",
                 show: "顯示主視窗",
                 reload: "重新載入設定",
                 about: "關於",
                 quit: "結束",
             },
-            etlp_server::NotifyLang::En => Self {
+            TrayLocale::En => Self {
                 tooltip: "Kiseki",
                 show: "Show Window",
                 reload: "Reload Config",
                 about: "About",
                 quit: "Quit",
+            },
+            TrayLocale::Ja => Self {
+                tooltip: "Kiseki",
+                show: "ウィンドウを表示",
+                reload: "設定を再読み込み",
+                about: "Kiseki について",
+                quit: "終了",
+            },
+            TrayLocale::Ko => Self {
+                tooltip: "Kiseki",
+                show: "창 표시",
+                reload: "설정 다시 불러오기",
+                about: "정보",
+                quit: "종료",
+            },
+            TrayLocale::De => Self {
+                tooltip: "Kiseki",
+                show: "Fenster anzeigen",
+                reload: "Konfiguration neu laden",
+                about: "Über",
+                quit: "Beenden",
+            },
+            TrayLocale::It => Self {
+                tooltip: "Kiseki",
+                show: "Mostra finestra",
+                reload: "Ricarica configurazione",
+                about: "Informazioni",
+                quit: "Esci",
+            },
+            TrayLocale::Fr => Self {
+                tooltip: "Kiseki",
+                show: "Afficher la fenêtre",
+                reload: "Recharger la configuration",
+                about: "À propos",
+                quit: "Quitter",
+            },
+            TrayLocale::Ar => Self {
+                tooltip: "Kiseki",
+                show: "إظهار النافذة",
+                reload: "إعادة تحميل الإعدادات",
+                about: "حول",
+                quit: "خروج",
+            },
+            TrayLocale::Es => Self {
+                tooltip: "Kiseki",
+                show: "Mostrar ventana",
+                reload: "Recargar configuración",
+                about: "Acerca de",
+                quit: "Salir",
+            },
+            TrayLocale::Ru => Self {
+                tooltip: "Kiseki",
+                show: "Показать окно",
+                reload: "Перезагрузить конфигурацию",
+                about: "О программе",
+                quit: "Выход",
+            },
+            TrayLocale::Pt => Self {
+                tooltip: "Kiseki",
+                show: "Mostrar janela",
+                reload: "Recarregar configuração",
+                about: "Sobre",
+                quit: "Sair",
+            },
+            TrayLocale::Sk => Self {
+                tooltip: "Kiseki",
+                show: "Zobraziť okno",
+                reload: "Znova načítať nastavenia",
+                about: "O aplikácii",
+                quit: "Ukončiť",
+            },
+            TrayLocale::Uk => Self {
+                tooltip: "Kiseki",
+                show: "Показати вікно",
+                reload: "Перезавантажити налаштування",
+                about: "Про програму",
+                quit: "Вихід",
+            },
+            TrayLocale::Sr => Self {
+                tooltip: "Kiseki",
+                show: "Прикажи прозор",
+                reload: "Поново учитај подешавања",
+                about: "О програму",
+                quit: "Излаз",
+            },
+            TrayLocale::Tr => Self {
+                tooltip: "Kiseki",
+                show: "Pencereyi Göster",
+                reload: "Yapılandırmayı Yenile",
+                about: "Hakkında",
+                quit: "Çıkış",
+            },
+            TrayLocale::He => Self {
+                tooltip: "Kiseki",
+                show: "הצג חלון",
+                reload: "טען הגדרות מחדש",
+                about: "אודות",
+                quit: "יציאה",
+            },
+            TrayLocale::Th => Self {
+                tooltip: "Kiseki",
+                show: "แสดงหน้าต่าง",
+                reload: "โหลดการตั้งค่าใหม่",
+                about: "เกี่ยวกับ",
+                quit: "ออก",
+            },
+            TrayLocale::Pl => Self {
+                tooltip: "Kiseki",
+                show: "Pokaż okno",
+                reload: "Przeładuj konfigurację",
+                about: "O programie",
+                quit: "Zakończ",
+            },
+            TrayLocale::Id => Self {
+                tooltip: "Kiseki",
+                show: "Tampilkan Jendela",
+                reload: "Muat Ulang Konfigurasi",
+                about: "Tentang",
+                quit: "Keluar",
             },
         }
     }
@@ -2723,8 +2932,8 @@ pub fn run() {
             // Load persisted app language before building the tray menu or
             // running startup notifications so silent-start honours the user's
             // chosen in-app language without needing a WebView.
-            let initial_lang = init_app_language(app.handle());
-            let labels = TrayLabels::for_lang(initial_lang);
+            let initial_locale = init_app_language(app.handle());
+            let labels = TrayLabels::for_locale(initial_locale);
             // Migrate the legacy AppleScript launch-at-login backend to
             // LaunchAgent (best-effort, runs once). LaunchAgent reports its own
             // state reliably, so afterwards the OS registration is the single
@@ -3662,43 +3871,99 @@ mod autostart_migration_tests {
     }
 
     #[test]
-    fn app_lang_persistence_roundtrip_and_resolution_are_independent_of_config()
+    fn app_lang_persistence_roundtrip_and_20_locale_tray_labels()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         assert_eq!(super::read_app_lang_tag_in_dir(dir.path()), None);
 
+        // Atomic create + atomic overwrite of an existing app-lang.json.
         super::write_app_lang_tag_in_dir(dir.path(), "zh-TW")?;
         assert_eq!(
             super::read_app_lang_tag_in_dir(dir.path()).as_deref(),
             Some("zh-TW")
         );
+        super::write_app_lang_tag_in_dir(dir.path(), "ja")?;
+        assert_eq!(
+            super::read_app_lang_tag_in_dir(dir.path()).as_deref(),
+            Some("ja")
+        );
         assert!(dir.path().join(super::APP_LANG_FILE).exists());
         assert!(!dir.path().join("config.toml").exists());
 
         assert_eq!(
-            super::resolve_app_lang_tag(
-                "system",
-                etlp_server::NotifyLang::ZhHant
+            super::resolve_tray_locale_tag("system", super::TrayLocale::Ja),
+            super::TrayLocale::Ja
+        );
+        assert_eq!(
+            super::resolve_tray_locale_tag("zh-TW", super::TrayLocale::En),
+            super::TrayLocale::ZhTw
+        );
+        assert_eq!(
+            super::resolve_tray_locale_tag(
+                "fr-FR.UTF-8",
+                super::TrayLocale::En
             ),
-            etlp_server::NotifyLang::ZhHant
+            super::TrayLocale::Fr
         );
         assert_eq!(
-            super::resolve_app_lang_tag("zh-TW", etlp_server::NotifyLang::En),
-            etlp_server::NotifyLang::ZhHant
+            super::resolve_tray_locale_tag("ja:zh_CN", super::TrayLocale::En),
+            super::TrayLocale::Ja
         );
         assert_eq!(
-            super::resolve_app_lang_tag("zh-CN", etlp_server::NotifyLang::En),
-            etlp_server::NotifyLang::ZhHans
-        );
-        assert_eq!(
-            super::resolve_app_lang_tag("ja", etlp_server::NotifyLang::ZhHans),
+            super::TrayLocale::Ja.to_notify_lang(),
             etlp_server::NotifyLang::En
         );
+        assert_eq!(
+            super::TrayLocale::ZhTw.to_notify_lang(),
+            etlp_server::NotifyLang::ZhHant
+        );
+        assert_eq!(
+            super::TrayLocale::ZhCn.to_notify_lang(),
+            etlp_server::NotifyLang::ZhHans
+        );
 
-        let hant_labels =
-            super::TrayLabels::for_lang(etlp_server::NotifyLang::ZhHant);
-        assert_eq!(hant_labels.show, "顯示主視窗");
-        assert_eq!(hant_labels.quit, "結束");
+        let all_locales = [
+            super::TrayLocale::ZhCn,
+            super::TrayLocale::ZhTw,
+            super::TrayLocale::En,
+            super::TrayLocale::Ja,
+            super::TrayLocale::Ko,
+            super::TrayLocale::De,
+            super::TrayLocale::It,
+            super::TrayLocale::Fr,
+            super::TrayLocale::Ar,
+            super::TrayLocale::Es,
+            super::TrayLocale::Ru,
+            super::TrayLocale::Pt,
+            super::TrayLocale::Sk,
+            super::TrayLocale::Uk,
+            super::TrayLocale::Sr,
+            super::TrayLocale::Tr,
+            super::TrayLocale::He,
+            super::TrayLocale::Th,
+            super::TrayLocale::Pl,
+            super::TrayLocale::Id,
+        ];
+        for loc in all_locales {
+            assert_eq!(super::TrayLocale::from_u8(loc as u8), Some(loc));
+            let labels = super::TrayLabels::for_locale(loc);
+            assert!(!labels.show.is_empty());
+            assert!(!labels.reload.is_empty());
+            assert!(!labels.about.is_empty());
+            assert!(!labels.quit.is_empty());
+        }
+        assert_eq!(
+            super::TrayLabels::for_locale(super::TrayLocale::Ja).show,
+            "ウィンドウを表示"
+        );
+        assert_eq!(
+            super::TrayLabels::for_locale(super::TrayLocale::Fr).quit,
+            "Quitter"
+        );
+        assert_eq!(
+            super::TrayLabels::for_locale(super::TrayLocale::ZhTw).show,
+            "顯示主視窗"
+        );
 
         let (tray_title, _) =
             super::close_tray_notice_copy(etlp_server::NotifyLang::ZhHant);

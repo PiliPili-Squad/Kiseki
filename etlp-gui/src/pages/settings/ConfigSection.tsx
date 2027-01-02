@@ -139,12 +139,6 @@ function ConfigSection({
 
         try {
             await invoke("restore_config", { path });
-            await onConfigRestored();
-            settled = true;
-            clearRestoreModalTimer();
-            setRestoreProgress(null);
-            addToast(t("cfg_restore_done"));
-            await refreshBackups();
         } catch (e) {
             settled = true;
             clearRestoreModalTimer();
@@ -152,8 +146,25 @@ function ConfigSection({
                 status: "failed",
                 error: mapRestoreError(e, t),
             });
-        } finally {
+            setBusy(false);
+            return;
+        }
+
+        try {
+            try {
+                await onConfigRestored();
+            } catch {
+                /* restore already succeeded; reload errors are handled by caller */
+            }
+            settled = true;
             clearRestoreModalTimer();
+            setRestoreProgress(null);
+            addToast(t("cfg_restore_done"));
+            await refreshBackups();
+        } finally {
+            settled = true;
+            clearRestoreModalTimer();
+            setRestoreProgress(null);
             setBusy(false);
         }
     };

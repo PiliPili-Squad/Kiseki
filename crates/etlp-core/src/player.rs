@@ -46,10 +46,11 @@ impl PlayerKind {
     /// a file name containing both is resolved deterministically.
     #[must_use]
     pub fn detect_from_path(path: &str) -> Option<PlayerKind> {
-        let file_name = path
+        let trimmed = path.trim().trim_end_matches(['/', '\\']);
+        let file_name = trimmed
             .rsplit(['/', '\\'])
             .next()
-            .unwrap_or(path)
+            .unwrap_or(trimmed)
             .to_lowercase();
         // Order matters: longer / more specific aliases first.
         const CANDIDATES: &[(&str, PlayerKind)] = &[
@@ -87,6 +88,14 @@ mod tests {
         assert_eq!(
             PlayerKind::detect_from_path("/Applications/IINA.app/iina-cli"),
             Some(PlayerKind::Iina)
+        );
+        assert_eq!(
+            PlayerKind::detect_from_path("/Applications/IINA.app/"),
+            Some(PlayerKind::Iina)
+        );
+        assert_eq!(
+            PlayerKind::detect_from_path(r"C:\Apps\mpv.exe\"),
+            Some(PlayerKind::Mpv)
         );
     }
 
