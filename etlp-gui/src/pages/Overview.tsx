@@ -290,6 +290,7 @@ function formatDayDate(
     locale: string,
     formatter?: Intl.DateTimeFormat | null,
 ): string {
+    if (!Number.isFinite(date.getTime())) return "";
     try {
         const dtf =
             formatter ??
@@ -309,6 +310,7 @@ function formatDayWeekday(
     locale: string,
     formatter?: Intl.DateTimeFormat | null,
 ): string {
+    if (!Number.isFinite(date.getTime())) return "";
     try {
         const dtf =
             formatter ??
@@ -323,8 +325,9 @@ function formatDayWeekday(
 
 /**
  * Smart relative day heading for the last week (0..6 days ago).
- * Keeps localized Today/Yesterday for 0..1 and delegates 2..6 to
- * `Intl.RelativeTimeFormat` (`auto`) across all locales.
+ * Uses `Intl.RelativeTimeFormat` (`auto`) uniformly across all locales so
+ * 0..1 and 2..6 never mix languages, with `ov_day_today` / `ov_day_yesterday`
+ * kept as fallback if `Intl.RelativeTimeFormat` is unavailable.
  */
 function formatRelativeDayLabel(
     diffDays: number,
@@ -332,14 +335,21 @@ function formatRelativeDayLabel(
     t: T,
     formatter?: Intl.RelativeTimeFormat | null,
 ): string | null {
-    if (diffDays === 0) return t("ov_day_today");
-    if (diffDays === 1) return t("ov_day_yesterday");
-    if (diffDays < 2 || diffDays > SMART_RELATIVE_MAX_DAYS) return null;
+    if (
+        !Number.isFinite(diffDays) ||
+        diffDays < 0 ||
+        diffDays > SMART_RELATIVE_MAX_DAYS
+    ) {
+        return null;
+    }
     try {
         const rtf = formatter ?? new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
-        const raw = rtf.format(-diffDays, "day");
+        const value = diffDays === 0 ? 0 : -diffDays;
+        const raw = rtf.format(value, "day");
         return raw.replace(/^\p{L}/u, (ch) => ch.toLocaleUpperCase(locale));
     } catch {
+        if (diffDays === 0) return t("ov_day_today");
+        if (diffDays === 1) return t("ov_day_yesterday");
         return null;
     }
 }
@@ -1852,22 +1862,29 @@ export default function Overview({
 
         const groups: {
             key: string;
-            year: number;
+            year: number | null;
             showYearDivider: boolean;
             label: string;
             metaPrefix: string;
             records: SyncRecord[];
         }[] = [];
+        let lastValidYear: number | null = null;
         for (const rec of visibleRecords) {
             const key = dayKey(rec.timestamp_ms);
             const when = new Date(rec.timestamp_ms);
             let last = groups[groups.length - 1];
             if (!last || last.key !== key) {
-                const year = when.getFullYear();
-                const prevYear = last ? last.year : null;
+                const validDate = Number.isFinite(when.getTime());
+                const year = validDate ? when.getFullYear() : null;
                 const showYearDivider =
-                    prevYear === null ? year !== currentYear : year !== prevYear;
-                const diffDays = calendarDayDiff(today, when);
+                    year !== null &&
+                    (lastValidYear === null
+                        ? year !== currentYear
+                        : year !== lastValidYear);
+                if (year !== null) {
+                    lastValidYear = year;
+                }
+                const diffDays = validDate ? calendarDayDiff(today, when) : Number.NaN;
                 const dateLabel = formatDayDate(when, locale, dateFormatter);
                 const relativeLabel = formatRelativeDayLabel(diffDays, locale, t, rtf);
                 const metaPrefix =
@@ -2175,7 +2192,7 @@ export default function Overview({
                             const groupFailures = group.records.filter(recordHasFailure);
                             return (
                                 <div className="day-block" key={group.key}>
-                                    {group.showYearDivider && (
+                                    {group.showYearDivider && group.year !== null && (
                                         <div
                                             className="day-year-divider"
                                             role="separator"

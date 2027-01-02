@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: openUrlMock }));
 
 import Overview from "./Overview";
 import { I18nContext, LocaleContext, makeT } from "../i18n";
+import { de } from "../i18n/de";
 import { en } from "../i18n/en";
 
 const HOME_CURTAIN_KEY = "kiseki-home-curtain";
@@ -185,17 +186,21 @@ function Harness({
 
 let container: HTMLDivElement;
 let root: Root;
+let mounted = false;
 
 async function mount(node: ReactNode) {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
+    mounted = true;
     await act(async () => {
         root.render(node);
     });
 }
 
 async function unmount() {
+    if (!mounted) return;
+    mounted = false;
     await act(async () => {
         root.unmount();
     });
@@ -203,7 +208,7 @@ async function unmount() {
 }
 
 async function waitFor(check: () => void, timeout = 2000) {
-    const start = Date.now();
+    const start = performance.now();
     let lastError: unknown;
     for (;;) {
         try {
@@ -211,7 +216,7 @@ async function waitFor(check: () => void, timeout = 2000) {
             return;
         } catch (error) {
             lastError = error;
-            if (Date.now() - start > timeout) throw lastError;
+            if (performance.now() - start > timeout) throw lastError;
             await act(async () => {
                 await new Promise((resolve) => setTimeout(resolve, 15));
             });
@@ -219,9 +224,9 @@ async function waitFor(check: () => void, timeout = 2000) {
     }
 }
 
-const stage = () => container.querySelector<HTMLElement>(".ov-stage");
-const trail = () => container.querySelector<HTMLElement>(".ov-trail");
-const curtain = () => container.querySelector<HTMLElement>(".ov-curtain");
+const stage = () => container?.querySelector<HTMLElement>(".ov-stage") ?? null;
+const trail = () => container?.querySelector<HTMLElement>(".ov-trail") ?? null;
+const curtain = () => container?.querySelector<HTMLElement>(".ov-curtain") ?? null;
 
 describe("Overview notification timeline jump", () => {
     beforeEach(() => {
@@ -636,16 +641,16 @@ describe("Overview notification timeline jump", () => {
 
             await mount(<Harness apiRef={apiRef} />);
             await waitFor(() => {
-                expect(container.querySelectorAll(".day-block").length).toBe(7);
+                expect(container?.querySelectorAll(".day-block").length).toBe(7);
             });
 
-            const blocks = Array.from(container.querySelectorAll(".day-block")).map(
-                (el) => ({
-                    divider: el.querySelector(".day-year-divider")?.textContent ?? null,
-                    tag: el.querySelector(".day-tag")?.textContent ?? "",
-                    meta: el.querySelector(".day-date")?.textContent ?? "",
-                }),
-            );
+            const blocks = Array.from(
+                container?.querySelectorAll(".day-block") ?? [],
+            ).map((el) => ({
+                divider: el.querySelector(".day-year-divider")?.textContent ?? null,
+                tag: el.querySelector(".day-tag")?.textContent ?? "",
+                meta: el.querySelector(".day-date")?.textContent ?? "",
+            }));
 
             expect(blocks).toEqual([
                 { divider: null, tag: "今天", meta: "1月2日 · 2 条" },
@@ -656,8 +661,8 @@ describe("Overview notification timeline jump", () => {
                 { divider: null, tag: "12月26日", meta: "周六 · 1 条" },
                 { divider: "2025", tag: "12月15日", meta: "周一 · 1 条" },
             ]);
-            await unmount();
         } finally {
+            await unmount();
             vi.useRealTimers();
         }
     });
@@ -684,17 +689,17 @@ describe("Overview notification timeline jump", () => {
                 </LocaleContext.Provider>,
             );
             await waitFor(() => {
-                expect(container.querySelectorAll(".day-block").length).toBe(2);
+                expect(container?.querySelectorAll(".day-block").length).toBe(2);
             });
 
-            const blocks = Array.from(container.querySelectorAll(".day-block")).map(
-                (el) => ({
-                    divider: el.querySelector(".day-year-divider")?.textContent ?? null,
-                    tag: el.querySelector(".day-tag")?.textContent ?? "",
-                    meta: el.querySelector(".day-date")?.textContent ?? "",
-                    hasClear: el.querySelector(".tl-clear-btn") !== null,
-                }),
-            );
+            const blocks = Array.from(
+                container?.querySelectorAll(".day-block") ?? [],
+            ).map((el) => ({
+                divider: el.querySelector(".day-year-divider")?.textContent ?? null,
+                tag: el.querySelector(".day-tag")?.textContent ?? "",
+                meta: el.querySelector(".day-date")?.textContent ?? "",
+                hasClear: el.querySelector(".tl-clear-btn") !== null,
+            }));
 
             expect(blocks).toEqual([
                 {
@@ -710,8 +715,66 @@ describe("Overview notification timeline jump", () => {
                     hasClear: false,
                 },
             ]);
-            await unmount();
         } finally {
+            await unmount();
+            vi.useRealTimers();
+        }
+    });
+
+    it("keeps 0..6d relative headings consistently localized in non-zh/en locales and guards invalid/future timestamps", async () => {
+        vi.useFakeTimers({
+            now: new Date(2027, 0, 2, 12, 0, 0),
+            toFake: ["Date"],
+        });
+        try {
+            localStorage.setItem(HOME_CURTAIN_KEY, "open");
+            const recAt = (id: number, y: number, m: number, d: number) => ({
+                ...makeRecord(id),
+                timestamp_ms: new Date(y, m - 1, d, 10, 0, 0).getTime(),
+            });
+            setupInvoke([
+                { ...makeRecord(90), timestamp_ms: Number.NaN },
+                recAt(91, 2027, 1, 5),
+                recAt(92, 2027, 1, 2),
+                recAt(93, 2027, 1, 1),
+                recAt(94, 2026, 12, 31),
+                recAt(95, 2026, 12, 30),
+            ]);
+            const apiRef: { current: JumpApi | null } = { current: null };
+
+            await mount(
+                <LocaleContext.Provider value="de">
+                    <I18nContext.Provider value={makeT(de, "de")}>
+                        <Harness apiRef={apiRef} />
+                    </I18nContext.Provider>
+                </LocaleContext.Provider>,
+            );
+            await waitFor(() => {
+                expect(container?.querySelectorAll(".day-block").length).toBe(6);
+            });
+
+            const blocks = Array.from(
+                container?.querySelectorAll(".day-block") ?? [],
+            ).map((el) => ({
+                divider: el.querySelector(".day-year-divider")?.textContent ?? null,
+                tag: el.querySelector(".day-tag")?.textContent ?? "",
+                meta: el.querySelector(".day-date")?.textContent ?? "",
+            }));
+
+            expect(blocks).toEqual([
+                { divider: null, tag: "", meta: "1 Einträge" },
+                { divider: null, tag: "5. Januar", meta: "Di · 1 Einträge" },
+                { divider: null, tag: "Heute", meta: "2. Januar · 1 Einträge" },
+                { divider: null, tag: "Gestern", meta: "1. Januar · 1 Einträge" },
+                { divider: "2026", tag: "Vorgestern", meta: "31. Dezember · 1 Einträge" },
+                {
+                    divider: null,
+                    tag: "Vor 3 Tagen",
+                    meta: "30. Dezember · 1 Einträge",
+                },
+            ]);
+        } finally {
+            await unmount();
             vi.useRealTimers();
         }
     });

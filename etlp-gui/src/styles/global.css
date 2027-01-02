@@ -1234,15 +1234,22 @@ body.platform-unknown .right-area {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
+    gap: 12px;
     margin-bottom: 24px;
 }
 
 .day-heading {
     display: flex;
     align-items: baseline;
-    gap: 10px;
+    flex-wrap: wrap;
+    gap: 4px 10px;
     padding-inline-start: 68px;
     min-width: 0;
+}
+
+.tl-clear-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
 }
 
 .day-tag {
