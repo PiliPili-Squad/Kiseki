@@ -30,10 +30,12 @@ export function mergePlaybackErrors(
 
 function isSameErrorSlot(a: PlaybackErrorDto, b: PlaybackErrorDto): boolean {
     if (a.id === b.id) return true;
-    if (a.dedupe_key.length > 0 && a.dedupe_key === b.dedupe_key) return true;
+    const keyA = a.dedupe_key ?? "";
+    const keyB = b.dedupe_key ?? "";
+    if (keyA.length > 0 && keyA === keyB) return true;
     return (
-        a.dedupe_key.length === 0 &&
-        b.dedupe_key.length === 0 &&
+        keyA.length === 0 &&
+        keyB.length === 0 &&
         a.item_title === b.item_title &&
         a.episode === b.episode
     );

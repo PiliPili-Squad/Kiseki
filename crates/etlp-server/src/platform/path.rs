@@ -101,7 +101,13 @@ pub(crate) fn redact_uri_token(value: &str) -> String {
 /// Replace every `token=` query parameter value in a remote URL for logging.
 /// Local paths are returned unchanged.
 fn redact_url_token(value: &str) -> String {
-    if !(value.starts_with("http://") || value.starts_with("https://")) {
+    let is_http = value
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+        || value
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("https://"));
+    if !is_http {
         return value.to_owned();
     }
     redact_uri_token(value)
@@ -235,6 +241,13 @@ mod tests {
                 "https://nas:58000/send_media_file?token=s1&file_path=a.mkv&Token=s2"
             ),
             "https://nas:58000/send_media_file?token=_redacted_&file_path=a.mkv&Token=_redacted_"
+        );
+        // Uppercase schemes are also redacted.
+        assert_eq!(
+            redact_url_token(
+                "HTTP://nas:58000/send_media_file?file_path=x&token=secret"
+            ),
+            "HTTP://nas:58000/send_media_file?file_path=x&token=_redacted_"
         );
         // Relative request URIs (as seen by TraceLayer) are also redacted.
         assert_eq!(

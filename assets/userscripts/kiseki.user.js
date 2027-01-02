@@ -5,7 +5,7 @@
 // @homepageURL  https://github.com/PiliPili-Squad/Kiseki
 // @downloadURL  https://raw.githubusercontent.com/PiliPili-Squad/Kiseki/main/assets/userscripts/kiseki.user.js
 // @updateURL    https://raw.githubusercontent.com/PiliPili-Squad/Kiseki/main/assets/userscripts/kiseki.user.js
-// @version      2026.12.29
+// @version      2027.01.02
 // @description  Launch local mpv / IINA from Emby & Jellyfin web UI via Kiseki, with Bangumi & Trakt sync.
 // @description:zh-CN 通过 Kiseki 在 Emby / Jellyfin 网页端唤起本地 mpv / IINA，并自动同步 Bangumi 与 Trakt。
 // @author       PiliPili-Squad

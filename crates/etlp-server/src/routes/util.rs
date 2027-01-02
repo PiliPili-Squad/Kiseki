@@ -1145,6 +1145,10 @@ mod tests {
 
     #[tokio::test]
     async fn play_media_file_falls_back_to_emby_player_kind_for_dandanplay() {
+        // Verifies only that preflight infers `PlayerKind::DandanPlay` from
+        // `[emby].player` and does not reject with 400 `player_missing` when
+        // `[dev].player_path` is a custom/missing path (in test builds
+        // `open_media_file` is a no-op stub returning Ok).
         let (state, _dir) = test_state();
         {
             let mut cfg = state.config.write().unwrap();

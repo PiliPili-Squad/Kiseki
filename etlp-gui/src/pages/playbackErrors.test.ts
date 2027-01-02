@@ -118,4 +118,18 @@ describe("playbackErrors", () => {
         const merged = mergePlaybackErrors([newer], [older]);
         expect(merged.map((r) => r.id)).toEqual([2]);
     });
+
+    it("tolerates missing dedupe_key on legacy or malformed payloads", () => {
+        const legacyA = {
+            ...makeError(1, { timestamp_ms: 1000 }),
+            dedupe_key: undefined as unknown as string,
+        };
+        const legacyB = {
+            ...makeError(2, { timestamp_ms: 2000 }),
+            dedupe_key: undefined as unknown as string,
+        };
+
+        const merged = mergePlaybackErrors([legacyA], [legacyB]);
+        expect(merged.map((r) => r.id)).toEqual([2]);
+    });
 });
